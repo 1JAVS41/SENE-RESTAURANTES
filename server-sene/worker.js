@@ -352,7 +352,7 @@ async function redeemCode(request, env) {
   const db = env.DB;
   const row = await db.prepare(`
     SELECT ac.id AS code_id, ac.code_hash, ac.consumed_at, ac.invalidated_at,
-           ac.attempt_count, ac.locked_at, ar.id AS request_id, ar.business_id,
+           ac.attempt_count, ac.locked_at, ar.id AS request_id, ar.folio, ar.business_id,
            ar.request_type, ar.status AS request_status, ar.expires_at AS request_expires,
            ar.amount_cents, ar.created_at, b.installation_id,
            b.business_name, b.holder_name, b.whatsapp,
