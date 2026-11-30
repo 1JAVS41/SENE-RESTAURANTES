@@ -139,6 +139,24 @@ class SeneSyncTest {
     }
 
     @Test
+    fun packageIsSnapshotOfQueueAtBuildTime() {
+        // El paquete es una foto de la cola al construirlo: un evento emitido
+        // DESPUÉS no viaja en ese paquete. Por eso el cierre de caja (CC) se
+        // emite ANTES de construir el paquete al finalizar el turno, y la
+        // apertura (CA) se envía luego luego al iniciar el turno.
+        val before = listOf(
+            "[EC] ID=E1-001|T=V|TS=1000|D=T1|P=12:2|TOT=50.00"
+        )
+        val pkg = SeneSyncCore.buildPackage(before, 7L, "instalacion")
+        val after = before + "[EC] ID=E1-002|T=CC|TS=1001|TUR=T1|ESP=120.00"
+        assertFalse(pkg!!.contains("T=CC"))
+        assertTrue(pkg.contains("N=1"))
+        val pkg2 = SeneSyncCore.buildPackage(after, 8L, "instalacion")
+        assertTrue(pkg2!!.contains("T=CC"))
+        assertTrue(pkg2.contains("N=2"))
+    }
+
+    @Test
     fun differentEventsAreBothKept() {
         val a = "[EC] ID=E1-001|T=V|TS=1000|TOT=10.00"
         val b = "[EC] ID=E1-002|T=V|TS=1001|TOT=20.00"
