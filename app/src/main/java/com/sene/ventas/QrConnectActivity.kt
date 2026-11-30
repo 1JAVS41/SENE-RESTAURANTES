@@ -257,8 +257,8 @@ class QrConnectActivity : Activity() {
                 .setTitle("QR DE ${conn.business}")
                 .setMessage(
                     "Este QR es de tu negocio \"${conn.business}\".\n\n" +
-                    "Al continuar, este teléfono sustituirá al anterior: el dispositivo anterior perderá el acceso. Tu suscripción y fecha de vencimiento se conservan.\n\n" +
-                    "Tu Muse se conectará después: el dueño te mandará un QR nuevo para tu Muse en este teléfono."
+                    "Al continuar, si ya tenías vinculado un equipo, este QR sustituirá al anterior: el dispositivo anterior perderá el acceso. Tu suscripción y fecha de vencimiento se conservan.\n\n" +
+                    "Si deseas tener tu asistente Muse envíale este QR"
                 )
                 .setPositiveButton("SÍ, TRANSFERIR") { _, _ -> activate(conn) }
                 .setNegativeButton("CANCELAR", null)
@@ -356,7 +356,7 @@ class QrConnectActivity : Activity() {
             content.addView(body("Licencia activa hasta $dateText"))
         }
         content.addView(section("Tu Muse en este teléfono"))
-        content.addView(body("La conexión de Muse era del teléfono anterior. El dueño te mandará un QR nuevo para conectar tu Muse en este teléfono."))
+        content.addView(body("Si deseas tener tu asistente Muse en este teléfono, envíale este QR."))
         content.addView(action("VOLVER", false) { finish() })
     }
 
