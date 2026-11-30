@@ -49,13 +49,11 @@ object SeneQr {
 
     private val FOLIO_RE = Regex("^SENE-[A-Z0-9-]{8,40}$")
     private val CODE_RE = Regex("^[A-HJ-NP-Z2-9]{10}$")
-    private const val MAX_EXP_SECONDS = 4102444800L // año 2100: un exp mayor es inválido.
 
     class QrException(message: String) : Exception(message)
 
     data class Outer(
         val business: String,
-        val expiresAtSeconds: Long,
         val installationId: String,
         val museReadToken: String,
         val enc: String
@@ -70,7 +68,6 @@ object SeneQr {
 
     data class Connection(
         val business: String,
-        val expiresAtSeconds: Long,
         val installationId: String,
         val museReadToken: String,
         val folio: String,
@@ -156,7 +153,7 @@ object SeneQr {
         }
     }
 
-    /** Lee la capa externa. No verifica vigencia ni teléfono: eso lo hace validate. */
+    /** Lee la capa externa. No verifica el teléfono: eso lo hace validate. */
     fun parseOuter(text: String): Outer {
         val clean = text.trim()
         if (!clean.startsWith(PREFIX)) throw QrException("Este QR no es de SENE.")
@@ -168,16 +165,15 @@ object SeneQr {
         if (json.optInt("v", -1) != 1) throw QrException("Este QR es de otra versión de SENE.")
         if (json.optString("kind") != KIND) throw QrException("Este QR no es de conexión SENE.")
         val business = json.optString("business")
-        val exp = json.optLong("exp", 0L)
         val installationId = json.optString("installationId")
         val museReadToken = json.optString("museReadToken")
         val enc = json.optString("enc")
-        if (business.isBlank() || exp <= 0L || exp > MAX_EXP_SECONDS || installationId.isBlank() ||
+        if (business.isBlank() || installationId.isBlank() ||
             museReadToken.isBlank() || enc.isBlank()
         ) {
             throw QrException("QR incompleto o inválido.")
         }
-        return Outer(business, exp, installationId, museReadToken, enc)
+        return Outer(business, installationId, museReadToken, enc)
     }
 
     fun parseInner(jsonText: String): Inner {
@@ -199,31 +195,28 @@ object SeneQr {
 
     /**
      * Valida un texto de QR completo contra este teléfono y devuelve la conexión.
-     * Verifica prefijo, vigencia (exp en segundos Unix) y que el installationId
-     * del QR sea el de este teléfono; luego descifra la capa interna.
+     * Verifica prefijo y que el installationId del QR sea el de este teléfono;
+     * luego descifra la capa interna. El QR no caduca: no hay vigencia que validar.
      */
-    fun validate(text: String, myInstallationId: String, nowMillis: Long): Connection {
+    fun validate(text: String, myInstallationId: String): Connection {
         val outer = parseOuter(text)
-        if (outer.expiresAtSeconds * 1000L <= nowMillis) {
-            throw QrException("Este QR ya venció. Pide uno nuevo.")
-        }
         if (outer.installationId != myInstallationId) {
             throw QrException("Este QR no es para este teléfono.")
         }
         val inner = parseInner(decryptInnerToString(outer.enc, myInstallationId))
         return Connection(
-            outer.business, outer.expiresAtSeconds, outer.installationId,
+            outer.business, outer.installationId,
             outer.museReadToken, inner.folio, inner.code, inner.ingestToken, inner.sharedKey
         )
     }
 
     /**
      * Valida un QR para traspaso a un teléfono NUEVO (desde "YA SOY CLIENTE SENE").
-     * A diferencia de validate():
-     * - NO exige que el installationId del QR sea el de este teléfono: el QR
-     *   se hizo para el teléfono viejo. La capa interna se descifra con la
-     *   llave derivada del installationId DEL QR (que viene en texto plano).
-     * - NO valida vigencia: por orden del usuario el QR no caduca.
+     * A diferencia de validate(), NO exige que el installationId del QR sea el
+     * de este teléfono: el QR se hizo para el teléfono viejo. La capa interna
+     * se descifra con la llave derivada del installationId DEL QR (que viene
+     * en texto plano). Como en validate(), no hay vigencia que validar: por
+     * orden del usuario el QR no caduca.
      * Solo verifica prefijo, versión y tipo, y que la capa interna descifre
      * bien con la llave del QR. El folio y el código los verifica el servidor
      * en /account/device/transfer.
@@ -232,7 +225,7 @@ object SeneQr {
         val outer = parseOuter(text)
         val inner = parseInner(decryptInnerToString(outer.enc, outer.installationId))
         return Connection(
-            outer.business, outer.expiresAtSeconds, outer.installationId,
+            outer.business, outer.installationId,
             outer.museReadToken, inner.folio, inner.code, inner.ingestToken, inner.sharedKey
         )
     }
