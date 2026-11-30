@@ -202,24 +202,51 @@ class PayrollAdminActivity:FragmentActivity(){
   showWorkersScreen(root)
  }
  private fun addWorkerProfile(){
+  val dayLabels=mapOf(Calendar.SUNDAY to "Domingo",Calendar.MONDAY to "Lunes",Calendar.TUESDAY to "Martes",Calendar.WEDNESDAY to "Miércoles",Calendar.THURSDAY to "Jueves",Calendar.FRIDAY to "Viernes",Calendar.SATURDAY to "Sábado")
+  val root=payPage("REGISTRAR TRABAJADOR")
   val name=payInput("Nombre completo del trabajador")
   val phone=payInput("Número de celular (opcional)",true)
   val pin=payInput("Crea un PIN personal de 4 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
   val confirm=payInput("Confirma el PIN de 4 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
-  val box=LinearLayout(this).apply{orientation=1;setPadding(20,8,20,8);addView(name);addView(phone);addView(pin);addView(confirm)}
-  val dialog=AlertDialog.Builder(this).setTitle("AGREGAR TRABAJADOR").setMessage("Crea el perfil y define el PIN que le entregarás para iniciar turno.").setView(box).setPositiveButton("GUARDAR PERFIL",null).setNegativeButton("CANCELAR",null).create()
-  dialog.setOnShowListener{dialog.getButton(-1).setOnClickListener{
-   val code=pin.text.toString()
-   if(name.text.isBlank()){name.error="Escribe el nombre";return@setOnClickListener}
-   if(code.length!=4||code.any{!it.isDigit()}){pin.error="El PIN debe tener exactamente 4 dígitos";return@setOnClickListener}
-   if(code!=confirm.text.toString()){confirm.error="Los PIN no coinciden";return@setOnClickListener}
-   val profile=WorkerProfiles.create(this,name.text.toString(),phone.text.toString(),code)
-   if(profile==null){name.error="Ese nombre ya existe o no se pudo guardar";return@setOnClickListener}
-   dialog.dismiss()
-   AlertDialog.Builder(this).setTitle("PERFIL CREADO").setMessage("Entrega estos datos al trabajador:\n\nNOMBRE: "+profile.name+"\nPIN DE ACCESO: "+code+"\nTELÉFONO: "+profile.phone.ifBlank{"No registrado"}+"\n\nEl PIN no volverá a mostrarse después de cerrar este aviso.").setPositiveButton("ENTENDIDO"){_,_->draw()}.setCancelable(false).show()
-  }}
-  dialog.show()
+  val hours=payInput("Horas diarias (1 a 24)",true).apply{setText("8")}
+  val salary=payInput("Sueldo semanal $",true)
+  val days=listOf(Calendar.MONDAY,Calendar.TUESDAY,Calendar.WEDNESDAY,Calendar.THURSDAY,Calendar.FRIDAY,Calendar.SATURDAY,Calendar.SUNDAY)
+  val labels=listOf("Lunes","Martes","Miércoles","Jueves","Viernes","Sábado","Domingo")
+  val defaultDays=setOf(Calendar.MONDAY,Calendar.TUESDAY,Calendar.WEDNESDAY,Calendar.THURSDAY,Calendar.FRIDAY,Calendar.SATURDAY)
+  val checks=days.mapIndexed{i,d->d to CheckBox(this).apply{text=labels[i];textSize=15f;setTextColor(0xFF172B50.toInt());isChecked=d in defaultDays}}
+  val restValue=payText("Domingo",16f)
+  fun updateRest(){
+   val chosen=checks.filter{it.second.isChecked}.map{it.first}.toSet()
+   val rest=EmployeePayroll.restDaysOfWeek(chosen)
+   restValue.text=if(rest.isEmpty())"Ninguno (trabaja todos los días)" else rest.joinToString(", "){dayLabels[it].orEmpty()}
+  }
+  checks.forEach{it.second.setOnCheckedChangeListener{_,_->updateRest()}}
+  val payLabels=listOf("Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado")
+  val pay=Spinner(this).apply{adapter=ArrayAdapter(this@PayrollAdminActivity,android.R.layout.simple_spinner_dropdown_item,payLabels);setSelection(Calendar.SATURDAY-Calendar.SUNDAY)}
+  root.addView(payText("PERFIL DEL TRABAJADOR",17f,true));root.addView(name);root.addView(phone);root.addView(pin);root.addView(confirm)
+  root.addView(payText("HORARIO Y SUELDO",17f,true));root.addView(hours);root.addView(salary)
+  root.addView(payText("SELECCIONA LOS DÍAS QUE TRABAJA",16f,true));checks.forEach{root.addView(it.second)}
+  root.addView(payText("DÍA DE DESCANSO (SE CALCULA SOLO)"));root.addView(restValue)
+  root.addView(payText("DÍA DE PAGO"));root.addView(pay)
+  root.addView(payButton("GUARDAR"){
+   val h=hours.text.toString().toIntOrNull()
+   val s=salary.text.toString().replace(",",".").toDoubleOrNull()
+   val cents=if(s==null)null else moneyCents(s)
+   val chosen=checks.filter{it.second.isChecked}.map{it.first}.toSet()
+   val error=WorkerRegistration.validate(name.text.toString(),pin.text.toString(),confirm.text.toString(),h,cents,chosen)
+   if(error!=null){Toast.makeText(this,error,Toast.LENGTH_LONG).show();return@payButton}
+   val profile=WorkerProfiles.create(this,name.text.toString(),phone.text.toString(),pin.text.toString())
+   if(profile==null){Toast.makeText(this,"Ese nombre ya existe o no se pudo guardar.",Toast.LENGTH_LONG).show();return@payButton}
+   val cfg=EmployeePayroll.Config(profile.name,h!!,cents!!,chosen.size,EmployeePayroll.restDaysOfWeek(chosen).firstOrNull()?:Calendar.SUNDAY,Calendar.SUNDAY+pay.selectedItemPosition,chosen,profile.id,System.currentTimeMillis())
+   if(!EmployeePayroll.saveConfig(this,cfg)){Toast.makeText(this,"El perfil se creó pero no se pudo guardar su configuración. Ábrelo en la lista para completarla.",Toast.LENGTH_LONG).show();draw();return@payButton}
+   val daysText=chosen.sortedBy{if(it==Calendar.SUNDAY)0 else it}.joinToString(", "){dayLabels[it].orEmpty()}
+   AlertDialog.Builder(this).setTitle("TRABAJADOR REGISTRADO").setMessage("Entrega estos datos al trabajador:\n\nNOMBRE: "+profile.name+"\nPIN DE ACCESO: "+pin.text.toString()+"\nTELÉFONO: "+profile.phone.ifBlank{"No registrado"}+"\nSUELDO SEMANAL: "+EmployeePayroll.money(cents)+"\nDÍAS: "+daysText+"\n\nEl PIN no volverá a mostrarse después de cerrar este aviso.").setPositiveButton("ENTENDIDO"){_,_->draw()}.setCancelable(false).show()
+  })
+  root.addView(payButton("CANCELAR"){draw()})
+  updateRest()
+  showWorkersScreen(root)
  }
+
  private fun addEmployeeConfiguration(root:LinearLayout,profile:WorkerProfiles.Profile,old:EmployeePayroll.Config?,selectedId:String,manage:Boolean){
   val name=payInput("Nombre del empleado").apply{setText(profile.name);isEnabled=false}
   val hours=payInput("Horas diarias (1 a 24)",true).apply{setText((old?.dailyHours?:8).toString())}
