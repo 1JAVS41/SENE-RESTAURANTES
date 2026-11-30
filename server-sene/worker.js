@@ -760,7 +760,7 @@ async function subscriptionStatus(request, env) {
 // problema). Sin secretos en las respuestas. Todo JSON.
 // ---------------------------------------------------------------------------
 
-const SYNC_EVENT_TYPES = new Set(["V", "IE", "IS", "SI", "MC", "PD", "CA", "CC", "AE", "AS", "PR", "AB", "CO", "NP"]);
+const SYNC_EVENT_TYPES = new Set(["V", "IE", "IS", "SI", "MC", "PD", "CA", "CC", "AE", "AS", "PR", "AB", "CO", "NP", "TR"]);
 const SYNC_EVENT_ID = /^E\d+-\d{3}$/;
 const SYNC_BATCH = /^\d{6}$/;
 

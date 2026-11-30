@@ -105,12 +105,16 @@ N=3
 | `AB` | Abono de préstamo | `D`, `EMP`, `IMP` | *(sin emisor: no existe abono en VENTAS)* |
 | `CO` | Consumo de trabajador | `D`, `EMP`, `P`, `Q`, `IMP` | Solicitud de consumo |
 | `NP` | Pago de nómina | `EMP`, `PER`, `NET` | Confirmar pago y cerrar periodo |
+| `TR` * | Trabajador registrado/actualizado | `EMP`, `NOM`, `TEL`, `SUE`, `DIA`, `HOR`, `DLAB`, `FCH`, `PUE` | Registrar / editar trabajador |
 
 \* `SI` y `MC` **no estaban en los ejemplos del dueño**: se agregan en
 este diccionario porque sin ellos SeneAdmin no puede conocer el stock
 inicial ni los cambios de precio/categoría. Si el dueño no los quiere,
 se quitan y sube la versión. `SI` **fija** la existencia (no suma);
-`IE`/`IS` **suman/restan**.
+`IE`/`IS` **suman/restan**. `TR` tampoco estaba en los ejemplos: se
+agrega por orden del dueño 2026-11-30, porque sin él el perfil del
+trabajador nunca sale de SENE VENTAS y SeneAdmin no puede mostrar
+trabajadores, nómina ni asistencias.
 
 ## 6. Detalle y ejemplos por evento
 
@@ -251,6 +255,35 @@ SeneAdmin lo descuenta de su nómina y baja la existencia.
 - `NET`: neto pagado. Los préstamos y consumos del periodo quedan
   liquidados con este pago (no se vuelven a descontar).
 
+### TR — Trabajador registrado/actualizado
+
+```
+[EC] ID=E1732958400000-015|T=TR|TS=1732958400000|EMP=976e2d2b-1a9e-4a1b-99c9-f63eed15dbed|NOM=María Torres|TEL=3312345678|SUE=4800.00|DIA=7|HOR=8|DLAB=2,3,4,5,6,7|FCH=1732958400000|PUE=Auxiliar de Tienda
+```
+
+- `EMP`: id del perfil del trabajador (UUID). Es la clave: SeneAdmin
+  crea el perfil si no existe o lo actualiza si ya existe (mismo `EMP`).
+- `NOM`: nombre completo del trabajador.
+- `TEL`: celular (solo dígitos). Opcional: se omite si no se registró.
+- `SUE`: sueldo semanal en pesos con 2 decimales (en el teléfono se
+  guarda en centavos, como `NET`).
+- `DIA`: día de pago, número de la semana: 1=domingo … 7=sábado
+  (como `Calendar`).
+- `HOR`: horas por jornada (1 a 24).
+- `DLAB`: días laborales, números de la semana separados por coma y
+  ordenados (1=domingo … 7=sábado). Ejemplo: `2,3,4,5,6,7` = lunes
+  a sábado.
+- `FCH`: fecha de creación del perfil, milisegundos epoch. Al editar
+  se conserva la fecha original.
+- `PUE`: puesto (opcional). Se omite si está vacío.
+- El PIN **nunca** viaja en este evento.
+- Se emite al registrar al trabajador y al guardar su configuración
+  (editar). Un `TR` nuevo no borra sus asistencias ni su nómina.
+- SeneAdmin no reactiva con `TR` un perfil dado de baja.
+- Para que el evento llegue, el servidor debe aceptar `TR` (su lista
+  `SYNC_EVENT_TYPES`) y SeneAdmin debe aplicarlo; mientras tanto el
+  evento queda pendiente y se reintenta con el siguiente paquete.
+
 ## 7. Confirmación ACK
 
 ```
@@ -363,3 +396,9 @@ confirmación y consulta local en vivo.
 - **v1 (2026-11-30):** versión inicial. 14 tipos de evento (12 del
   protocolo del dueño + `SI` y `MC` agregados y marcados). Cola local,
   paquete cada 3 horas, ACK por IDs, idempotencia por ID.
+- **v1 + `TR` (2026-11-30):** tipo 15, `TR` (perfil de trabajador:
+  `EMP`, `NOM`, `TEL`, `SUE`, `DIA`, `HOR`, `DLAB`, `FCH`, `PUE`),
+  agregado a v1 sin subir a V=2, como `SI` y `MC`, por orden del dueño:
+  sin él el perfil nunca salía de SENE VENTAS. El servidor acepta `TR`
+  (`SYNC_EVENT_TYPES` en `server-sene/worker.js`); SeneAdmin debe
+  aplicarlo con el mismo contrato.

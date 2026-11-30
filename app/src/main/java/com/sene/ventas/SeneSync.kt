@@ -43,6 +43,7 @@ object SeneSyncCore {
     const val T_LOAN_PAYMENT = "AB"
     const val T_CONSUMPTION = "CO"
     const val T_PAYROLL = "NP"
+    const val T_WORKER_PROFILE = "TR"
 
     /** Quita |, saltos de línea y espacios sobrantes; recorta a 120 caracteres. */
     fun sanitize(value: String): String =
@@ -121,6 +122,32 @@ object SeneSyncCore {
         if (okIds.isEmpty()) return events
         val ok = okIds.toSet()
         return events.filter { eventIdOf(it) !in ok }
+    }
+
+    /**
+     * Campos del evento TR (perfil de trabajador) en el orden del
+     * diccionario §6. DIA y DLAB son números de la semana (1=domingo …
+     * 7=sábado, como Calendar); SUE es el sueldo semanal en pesos con
+     * 2 decimales (en el teléfono se guarda en centavos); FCH es la
+     * fecha de creación en milisegundos epoch. TEL y PUE se omiten
+     * si están vacíos (buildEvent no escribe campos vacíos).
+     */
+    fun workerProfileFields(
+        employeeId: String, name: String, phone: String, salaryCents: Long,
+        payDay: Int, dailyHours: Int, workDaysOfWeek: Set<Int>, createdAt: Long, role: String
+    ): List<Pair<String, String>> {
+        val days = workDaysOfWeek.sorted().joinToString(",") { it.toString() }
+        return listOf(
+            "EMP" to employeeId,
+            "NOM" to name,
+            "TEL" to phone,
+            "SUE" to moneyCents(salaryCents),
+            "DIA" to payDay.toString(),
+            "HOR" to dailyHours.toString(),
+            "DLAB" to days,
+            "FCH" to createdAt.toString(),
+            "PUE" to role
+        )
     }
 }
 
@@ -321,5 +348,17 @@ object SeneSync {
         val now = System.currentTimeMillis()
         return emit(c, SeneSyncCore.T_PAYROLL, now, listOf(
             "EMP" to employeeId, "PER" to period, "NET" to SeneSyncCore.moneyCents(netCents)))
+    }
+
+    /**
+     * Perfil de trabajador (registro o edición): EMP, NOM, TEL, SUE, DIA,
+     * HOR, DLAB, FCH, PUE. El PIN nunca viaja. SeneAdmin crea el perfil
+     * si no existe o lo actualiza si ya existe (mismo EMP).
+     */
+    fun emitWorkerProfile(c: Context, profile: WorkerProfiles.Profile, cfg: EmployeePayroll.Config): String? {
+        val now = System.currentTimeMillis()
+        return emit(c, SeneSyncCore.T_WORKER_PROFILE, now, SeneSyncCore.workerProfileFields(
+            profile.id, profile.name, profile.phone, cfg.weeklySalaryCents, cfg.payDay,
+            cfg.dailyHours, cfg.workDaysOfWeek, cfg.createdAt, profile.role))
     }
 }

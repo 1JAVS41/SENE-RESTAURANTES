@@ -14,7 +14,7 @@ object WorkerProfiles {
     private const val PREFS = "sene_worker_profiles_v1"
     private const val KEY = "profiles"
 
-    data class Profile(val id:String,val name:String,val phone:String,val salt:String,val pinHash:String)
+    data class Profile(val id:String,val name:String,val phone:String,val salt:String,val pinHash:String,val role:String="")
 
     private fun prefs(c:Context)=c.applicationContext.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
     @Synchronized fun all(c:Context):List<Profile>{
@@ -24,13 +24,13 @@ object WorkerProfiles {
             buildList { for(i in 0 until a.length()){
                 val x=a.optJSONObject(i)?:continue
                 val id=x.optString("id");val name=x.optString("name")
-                if(id.isNotBlank()&&name.isNotBlank())add(Profile(id,name,x.optString("phone"),x.optString("salt"),x.optString("pinHash")))
+                if(id.isNotBlank()&&name.isNotBlank())add(Profile(id,name,x.optString("phone"),x.optString("salt"),x.optString("pinHash"),x.optString("role")))
             }}
         } catch(_:Exception){emptyList()}
     }
     private fun save(c:Context,items:List<Profile>):Boolean{
         val a=JSONArray()
-        items.forEach{a.put(JSONObject().put("id",it.id).put("name",it.name).put("phone",it.phone).put("salt",it.salt).put("pinHash",it.pinHash))}
+        items.forEach{a.put(JSONObject().put("id",it.id).put("name",it.name).put("phone",it.phone).put("salt",it.salt).put("pinHash",it.pinHash).put("role",it.role))}
         return prefs(c).edit().putString(KEY,a.toString()).commit()
     }
     private fun digest(salt:String,pin:String):String{
@@ -39,14 +39,20 @@ object WorkerProfiles {
         return try{SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded.joinToString(""){"%02x".format(it)}}
         finally{spec.clearPassword()}
     }
-    @Synchronized fun create(c:Context,name:String,phone:String,pin:String):Profile?{
+    @Synchronized fun create(c:Context,name:String,phone:String,pin:String,role:String=""):Profile?{
         val clean=name.trim()
         if(clean.isBlank()||pin.length!=4||pin.any{!it.isDigit()})return null
         val existing=all(c)
         if(existing.any{it.name.equals(clean,true)})return null
         val salt=ByteArray(16).also{SecureRandom().nextBytes(it)}.joinToString(""){"%02x".format(it)}
-        val profile=Profile(UUID.randomUUID().toString(),clean,phone.filter{it.isDigit()},salt,digest(salt,pin))
+        val profile=Profile(UUID.randomUUID().toString(),clean,phone.filter{it.isDigit()},salt,digest(salt,pin),role.trim())
         return if(save(c,existing+profile)){try{WorkerArchive.ensureProfileFolders(c,profile.id,profile.name)}catch(_:Exception){};profile}else null
+    }
+    /** Cambia solo el puesto de un perfil (el resto queda igual). */
+    @Synchronized fun updateRole(c:Context,id:String,role:String):Boolean{
+        val items=all(c);val i=items.indexOfFirst{it.id==id};if(i<0)return false
+        val updated=items.toMutableList();updated[i]=items[i].copy(role=role.trim())
+        return save(c,updated)
     }
     fun verify(profile:Profile,pin:String):Boolean=pin.length==4&&pin.all{it.isDigit()}&&digest(profile.salt,pin)==profile.pinHash
 }
