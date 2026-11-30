@@ -35,6 +35,12 @@ import javax.crypto.spec.SecretKeySpec
  * Todo lo de este archivo es lógica pura salvo decodeQrImage (galería).
  * Las funciones de cifrado y validación no usan APIs de Android, para que
  * las pruebas unitarias las cubran en la JVM.
+ *
+ * validateForTransfer: para traspaso a un teléfono nuevo (desde
+ * "YA SOY CLIENTE SENE"). No exige el installationId propio — el QR es
+ * del teléfono viejo, así que la capa interna se descifra con la llave
+ * derivada del installationId DEL QR — y no valida vigencia: por orden
+ * del usuario el QR no caduca.
  */
 object SeneQr {
     const val PREFIX = "SENE1."
@@ -205,6 +211,26 @@ object SeneQr {
             throw QrException("Este QR no es para este teléfono.")
         }
         val inner = parseInner(decryptInnerToString(outer.enc, myInstallationId))
+        return Connection(
+            outer.business, outer.expiresAtSeconds, outer.installationId,
+            outer.museReadToken, inner.folio, inner.code, inner.ingestToken, inner.sharedKey
+        )
+    }
+
+    /**
+     * Valida un QR para traspaso a un teléfono NUEVO (desde "YA SOY CLIENTE SENE").
+     * A diferencia de validate():
+     * - NO exige que el installationId del QR sea el de este teléfono: el QR
+     *   se hizo para el teléfono viejo. La capa interna se descifra con la
+     *   llave derivada del installationId DEL QR (que viene en texto plano).
+     * - NO valida vigencia: por orden del usuario el QR no caduca.
+     * Solo verifica prefijo, versión y tipo, y que la capa interna descifre
+     * bien con la llave del QR. El folio y el código los verifica el servidor
+     * en /account/device/transfer.
+     */
+    fun validateForTransfer(text: String): Connection {
+        val outer = parseOuter(text)
+        val inner = parseInner(decryptInnerToString(outer.enc, outer.installationId))
         return Connection(
             outer.business, outer.expiresAtSeconds, outer.installationId,
             outer.museReadToken, inner.folio, inner.code, inner.ingestToken, inner.sharedKey
