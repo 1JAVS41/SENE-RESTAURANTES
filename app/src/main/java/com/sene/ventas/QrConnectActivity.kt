@@ -23,7 +23,7 @@ import java.util.Locale
  * Conexión SENE por código QR (diseño técnico 2026-11-29).
  *
  * El cliente escanea UNA vez el QR que le llegó por WhatsApp y la app:
- * 1. Verifica que el QR sea de SENE, no esté vencido y sea para este teléfono.
+ * 1. Verifica que el QR sea de SENE y sea para este teléfono (el QR no caduca).
  * 2. Descifra la capa interna y activa la licencia con folio + código,
  *    llamando al /redeem que ya existe (sin cambios en el servidor).
  * 3. Guarda la clave de Muse y la clave compartida, sin escribir nada a mano.
@@ -226,10 +226,10 @@ class QrConnectActivity : Activity() {
         Thread {
             val result = try {
                 // En traspaso el QR es del teléfono viejo: no se exige su
-                // installationId ni se valida vigencia (el QR no caduca).
+                // installationId. El QR no caduca: validate ya no recibe fecha.
                 val conn = if (isTransfer) SeneQr.validateForTransfer(text) else {
                     val myId = ActivationApi.installationId(this)
-                    SeneQr.validate(text, myId, System.currentTimeMillis())
+                    SeneQr.validate(text, myId)
                 }
                 Result.success(conn)
             } catch (e: SeneQr.QrException) {
