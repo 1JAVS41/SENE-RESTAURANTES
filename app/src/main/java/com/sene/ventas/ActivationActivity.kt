@@ -106,6 +106,9 @@ class ActivationActivity : Activity() {
         root.addView(holder); root.addView(phone); root.addView(business)
         submit = action("ENVIAR SOLICITUD") { sendRequest() }
         root.addView(submit)
+        root.addView(action("ACTIVAR CON CÓDIGO QR", false) {
+            startActivity(Intent(this, QrConnectActivity::class.java))
+        })
         pending = action("YA REALICÉ EL PAGO", false) { openPayment() }
         root.addView(pending)
         countdownLabel = TextView(this).apply {
