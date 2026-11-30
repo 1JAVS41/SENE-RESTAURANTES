@@ -20,7 +20,7 @@ class MuseConnectActivity : Activity() {
     private fun panel() = GradientDrawable().apply {
         setColor(0xFFFFFFFF.toInt())
         cornerRadius = dp(14).toFloat()
-        setStroke(dp(1), 0xFFDCE3F0.toInt())
+        setStroke(dp(1), SENE_BORDER)
     }
     private fun field(hintText: String) = EditText(this).apply {
         hint = hintText
@@ -28,7 +28,7 @@ class MuseConnectActivity : Activity() {
         setSingleLine(true)
         setPadding(dp(15), dp(13), dp(15), dp(13))
         background = panel()
-        setTextColor(0xFF17213D.toInt())
+        setTextColor(SENE_TEXT)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(7) }
     }
     private fun action(label: String, primary: Boolean = true, click: () -> Unit) = Button(this).apply {
@@ -37,12 +37,12 @@ class MuseConnectActivity : Activity() {
         textSize = 15f
         typeface = Typeface.create("sans-serif", Typeface.BOLD)
         minHeight = dp(54)
-        setTextColor(if (primary) -1 else 0xFF24447C.toInt())
+        setTextColor(if (primary) -1 else GREEN_DARK)
         background = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
-            if (primary) intArrayOf(0xFF315BA5.toInt(), 0xFF173C7B.toInt())
+            if (primary) intArrayOf(GREEN_MAIN, GREEN_MAIN)
             else intArrayOf(0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt())
-        ).apply { cornerRadius = dp(13).toFloat(); if (!primary) setStroke(dp(1), 0xFFD5DEEF.toInt()) }
+        ).apply { cornerRadius = dp(13).toFloat(); if (!primary) setStroke(dp(1), SENE_BORDER) }
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7); bottomMargin = dp(7) }
         setOnClickListener { click() }
     }
@@ -50,20 +50,20 @@ class MuseConnectActivity : Activity() {
         text = titleText
         textSize = 13f
         typeface = Typeface.DEFAULT_BOLD
-        setTextColor(0xFF24447C.toInt())
+        setTextColor(GREEN_DARK)
         setPadding(0, dp(12), 0, dp(4))
     }
     private fun body(textValue: String, bold: Boolean = false) = TextView(this).apply {
         text = textValue
         textSize = 15f
         if (bold) typeface = Typeface.DEFAULT_BOLD
-        setTextColor(0xFF17213D.toInt())
+        setTextColor(SENE_TEXT)
         setPadding(dp(2), dp(2), dp(2), dp(2))
     }
     private fun note(textValue: String) = TextView(this).apply {
         text = textValue
         textSize = 14f
-        setTextColor(0xFF53627E.toInt())
+        setTextColor(SENE_MUTED)
         setPadding(dp(2), dp(6), dp(2), dp(2))
     }
 
@@ -75,13 +75,13 @@ class MuseConnectActivity : Activity() {
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(26))
-            setBackgroundColor(0xFFF3F6FC.toInt())
+            setBackgroundColor(SENE_BG)
         }
         content.addView(TextView(this).apply {
             text = "CONECTAR MI MUSE"
             textSize = 25f
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-            setTextColor(0xFF173C7B.toInt())
+            setTextColor(GREEN_DARK)
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(12))
         })

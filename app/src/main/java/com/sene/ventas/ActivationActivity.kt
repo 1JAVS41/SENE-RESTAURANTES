@@ -19,7 +19,7 @@ class ActivationActivity : Activity() {
     private fun panel() = GradientDrawable().apply {
         setColor(0xFFFFFFFF.toInt())
         cornerRadius = dp(14).toFloat()
-        setStroke(dp(1), 0xFFDCE3F0.toInt())
+        setStroke(dp(1), SENE_BORDER)
     }
     private fun field(hintText: String, phone: Boolean = false) = EditText(this).apply {
         hint = hintText
@@ -27,7 +27,7 @@ class ActivationActivity : Activity() {
         setSingleLine(true)
         setPadding(dp(15), dp(13), dp(15), dp(13))
         background = panel()
-        setTextColor(0xFF17213D.toInt())
+        setTextColor(SENE_TEXT)
         if (phone) inputType = android.text.InputType.TYPE_CLASS_PHONE
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(7) }
     }
@@ -37,12 +37,12 @@ class ActivationActivity : Activity() {
         textSize = 15f
         typeface = Typeface.create("sans-serif", Typeface.BOLD)
         minHeight = dp(54)
-        setTextColor(if (primary) -1 else 0xFF24447C.toInt())
+        setTextColor(if (primary) -1 else GREEN_DARK)
         background = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
-            if (primary) intArrayOf(0xFF315BA5.toInt(), 0xFF173C7B.toInt())
+            if (primary) intArrayOf(GREEN_MAIN, GREEN_MAIN)
             else intArrayOf(0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt())
-        ).apply { cornerRadius = dp(13).toFloat(); if (!primary) setStroke(dp(1), 0xFFD5DEEF.toInt()) }
+        ).apply { cornerRadius = dp(13).toFloat(); if (!primary) setStroke(dp(1), SENE_BORDER) }
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7); bottomMargin = dp(7) }
         setOnClickListener { click() }
     }
@@ -67,20 +67,20 @@ class ActivationActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(26))
-            setBackgroundColor(0xFFF3F6FC.toInt())
+            setBackgroundColor(SENE_BG)
         }
         root.addView(TextView(this).apply {
             text = "VINCULAR SENE VENTAS"
             textSize = 25f
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-            setTextColor(0xFF173C7B.toInt())
+            setTextColor(GREEN_DARK)
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(12))
         })
         root.addView(TextView(this).apply {
             text = "Registra tu negocio o solicita la mensualidad. La suscripción comienza cuando el código de activación sea validado."
             textSize = 14f
-            setTextColor(0xFF53627E.toInt())
+            setTextColor(SENE_MUTED)
             gravity = Gravity.CENTER
             setPadding(dp(5), 0, dp(5), dp(12))
         })
@@ -88,7 +88,7 @@ class ActivationActivity : Activity() {
             text = "TIPO DE SOLICITUD"
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(0xFF24447C.toInt())
+            setTextColor(GREEN_DARK)
         })
         type = RadioGroup(this).apply {
             orientation = RadioGroup.VERTICAL
@@ -115,7 +115,7 @@ class ActivationActivity : Activity() {
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setTextColor(0xFF24447C.toInt())
+            setTextColor(GREEN_DARK)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             background = panel()
             visibility = android.view.View.GONE

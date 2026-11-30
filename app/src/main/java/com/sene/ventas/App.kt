@@ -52,6 +52,14 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 
 private const val GREEN=0xFF168B45.toInt()
+internal const val GREEN_MAIN=0xFF00A651.toInt()
+internal const val GREEN_DARK=0xFF145A43.toInt()
+internal const val GREEN_MID=0xFF237A55.toInt()
+internal const val SENE_BG=0xFFF4F7F4.toInt()
+internal const val SENE_TINT=0xFFDDF4E5.toInt()
+internal const val SENE_BORDER=0xFFD5E5DA.toInt()
+internal const val SENE_TEXT=0xFF1C2B23.toInt()
+internal const val SENE_MUTED=0xFF64748B.toInt()
 private const val DEFAULT_PIN="2910"
 private const val PATRON_PREFS="sene_patron_security"
 private fun currentPatronPin(c:Context)=c.getSharedPreferences(PATRON_PREFS,Context.MODE_PRIVATE).getString("pin",DEFAULT_PIN)?:DEFAULT_PIN
@@ -98,49 +106,49 @@ private fun Activity.page(title:String,logoAction:(()->Unit)?=null):LinearLayout
  val v=LinearLayout(this).apply {
   orientation=LinearLayout.VERTICAL
   setPadding(dp(18),dp(18),dp(18),dp(30))
-  setBackgroundColor(0xFFF4F5FA.toInt())
+  setBackgroundColor(SENE_BG)
  }
  val top=LinearLayout(this).apply{
   orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
   setPadding(dp(16),dp(16),dp(16),dp(16))
-  background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(0xFF111A35.toInt(),0xFF263B70.toInt())).apply{cornerRadius=dp(22).toFloat()}
+  background=rounded(0xFFFFFFFF.toInt(),22,SENE_BORDER)
   elevation=dp(4).toFloat()
  }
- val logoFrame=FrameLayout(this).apply{background=rounded(0xFF344A82.toInt(),17);setPadding(dp(6),dp(6),dp(6),dp(6))}
+ val logoFrame=FrameLayout(this).apply{background=rounded(SENE_TINT,17);setPadding(dp(6),dp(6),dp(6),dp(6))}
  val logo=ImageView(this).apply{setImageResource(R.drawable.logo_sene_pv);adjustViewBounds=true;scaleType=ImageView.ScaleType.FIT_CENTER}
  logoFrame.addView(logo,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
  if(logoAction!=null){logoFrame.isClickable=true;logoFrame.isFocusable=true;logoFrame.setOnClickListener{logoAction()};logoFrame.contentDescription="Abrir menú SENE"}
  top.addView(logoFrame,LinearLayout.LayoutParams(dp(58),dp(58)))
  val brandColumn=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(13),0,0,0)}
- brandColumn.addView(TextView(this).apply{text="SENE / VENTAS";textSize=20f;letterSpacing=.07f;setTextColor(-1);typeface=Typeface.create("sans-serif",Typeface.BOLD)})
- brandColumn.addView(TextView(this).apply{text="GESTIÓN INTELIGENTE";textSize=10f;letterSpacing=.16f;setTextColor(0xFFB9C9F8.toInt());setPadding(0,dp(5),0,0)})
+ brandColumn.addView(TextView(this).apply{text="SENE / VENTAS";textSize=20f;letterSpacing=.07f;setTextColor(SENE_TEXT);typeface=Typeface.create("sans-serif",Typeface.BOLD)})
+ brandColumn.addView(TextView(this).apply{text="GESTIÓN INTELIGENTE";textSize=10f;letterSpacing=.16f;setTextColor(GREEN_DARK);setPadding(0,dp(5),0,0)})
  top.addView(brandColumn,LinearLayout.LayoutParams(0,-2,1f))
  v.addView(top,LinearLayout.LayoutParams(-1,-2))
  val accent=View(this).apply{background=rounded(0xFFFFB547.toInt(),3)}
  val accentParams=LinearLayout.LayoutParams(dp(42),dp(5));accentParams.topMargin=dp(23);accentParams.bottomMargin=dp(10);v.addView(accent,accentParams)
- v.addView(TextView(this).apply{text=title;textSize=27f;setTextColor(0xFF17213D.toInt());typeface=Typeface.create("sans-serif",Typeface.BOLD);setPadding(0,0,0,dp(3))})
- v.addView(TextView(this).apply{text="Todo bajo control.";textSize=13f;setTextColor(0xFF7A8298.toInt());setPadding(0,0,0,dp(17))})
+ v.addView(TextView(this).apply{text=title;textSize=27f;setTextColor(SENE_TEXT);typeface=Typeface.create("sans-serif",Typeface.BOLD);setPadding(0,0,0,dp(3))})
+ v.addView(TextView(this).apply{text="Todo bajo control.";textSize=13f;setTextColor(SENE_MUTED);setPadding(0,0,0,dp(17))})
  return v
 }
 private fun Activity.txt(s:String,size:Float=17f)=TextView(this).apply{
- text=s;textSize=size;setTextColor(if(size>=17f)0xFF202B49.toInt() else 0xFF66708A.toInt())
+ text=s;textSize=size;setTextColor(if(size>=17f)SENE_TEXT else SENE_MUTED)
  typeface=Typeface.create(if(size>=17f)"sans-serif-medium" else "sans-serif",Typeface.NORMAL)
- setPadding(dp(15),dp(13),dp(15),dp(13));background=rounded(0xFFFFFFFF.toInt(),14,0xFFE2E6F0.toInt())
+ setPadding(dp(15),dp(13),dp(15),dp(13));background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER)
  setLineSpacing(dp(2).toFloat(),1f)
  val p=LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(5);p.bottomMargin=dp(5);layoutParams=p
 }
 private fun Activity.input(h:String,num:Boolean=false)=EditText(this).apply{
  hint=h;textSize=16f;setSingleLine(true);imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
- setTextColor(0xFF17213D.toInt());setHintTextColor(0xFF929BB0.toInt())
- setPadding(dp(17),dp(15),dp(17),dp(15));background=rounded(0xFFFFFFFF.toInt(),14,0xFFDCE2EF.toInt())
+ setTextColor(SENE_TEXT);setHintTextColor(0xFF929BB0.toInt())
+ setPadding(dp(17),dp(15),dp(17),dp(15));background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER)
  if(num)inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
  val p=LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(7);p.bottomMargin=dp(9);layoutParams=p
  setOnFocusChangeListener{view,hasFocus->if(hasFocus)view.postDelayed({var parent:android.view.ViewParent?=view.parent;while(parent!=null && parent !is ScrollView)parent=parent.parent;if(parent is ScrollView){val rect=Rect(0,0,view.width,view.height);parent.offsetDescendantRectToMyCoords(view,rect);val bottom=parent.height-parent.paddingBottom-dp(20);val delta=when{rect.bottom>bottom->rect.bottom-bottom+dp(28);rect.top<parent.scrollY+dp(12)->rect.top-parent.scrollY-dp(12);else->0};if(delta!=0)parent.smoothScrollBy(0,delta)}},250)}
 }
 private fun Activity.button(s:String,green:Boolean=true,f:()->Unit)=Button(this).apply{
  text=s;textSize=15f;typeface=Typeface.create("sans-serif",Typeface.BOLD);isAllCaps=false;letterSpacing=.025f
- minHeight=dp(54);setPadding(dp(18),dp(12),dp(18),dp(12));setTextColor(if(green)-1 else 0xFF293A68.toInt())
- background=if(green)GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(0xFF435FAD.toInt(),0xFF283D78.toInt())).apply{cornerRadius=dp(14).toFloat()} else rounded(0xFFFFFFFF.toInt(),14,0xFFD9E0F0.toInt())
+ minHeight=dp(54);setPadding(dp(18),dp(12),dp(18),dp(12));setTextColor(if(green)-1 else SENE_TEXT)
+ background=if(green)rounded(GREEN_MAIN,14) else rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER)
  elevation=dp(if(green)3 else 0).toFloat()
  val p=LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(7);p.bottomMargin=dp(7);layoutParams=p
  setOnClickListener{f()}
@@ -162,7 +170,7 @@ private fun Activity.display(v:LinearLayout){
  WindowCompat.setDecorFitsSystemWindows(window,false)
  window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
  val sc=ScrollView(this)
- sc.setBackgroundColor(0xFFF4F5FA.toInt())
+ sc.setBackgroundColor(SENE_BG)
  sc.isFillViewport=true
  sc.isSmoothScrollingEnabled=true
  sc.isVerticalScrollBarEnabled=true
@@ -744,19 +752,19 @@ class MainActivity:FragmentActivity(){
   }.start()
  }
  private fun showPrinterSetup(){
-  val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(12));setBackgroundColor(0xFFF4F6FB.toInt())}
-  panel.addView(TextView(this).apply{text="IMPRESORAS BLUETOOTH COMPATIBLES";textSize=16f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF1D315B.toInt());setPadding(0,dp(4),0,dp(8))})
+  val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(12));setBackgroundColor(SENE_BG)}
+  panel.addView(TextView(this).apply{text="IMPRESORAS BLUETOOTH COMPATIBLES";textSize=16f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);setPadding(0,dp(4),0,dp(8))})
   fun legend(label:String,detail:String,color:Int){
-   val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(10),dp(12),dp(10));background=rounded(0xFFFFFFFF.toInt(),12,0xFFDCE3F0.toInt())}
+   val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(10),dp(12),dp(10));background=rounded(0xFFFFFFFF.toInt(),12,SENE_BORDER)}
    card.addView(TextView(this).apply{text=label;textSize=13f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(color)})
-   card.addView(TextView(this).apply{text=detail;textSize=12f;setTextColor(0xFF66738E.toInt());setPadding(0,dp(3),0,0)})
+   card.addView(TextView(this).apply{text=detail;textSize=12f;setTextColor(SENE_MUTED);setPadding(0,dp(3),0,0)})
    val lp=LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);panel.addView(card,lp)
   }
   legend("COMPATIBLE","Térmicas ESC/POS Bluetooth clásico SPP; formatos de 58 mm y 80 mm.",0xFF168B45.toInt())
   legend("COMPATIBLE POR FORMATO","Papel térmico de 58 mm y 80 mm en equipos que acepten comandos ESC/POS.",0xFF168B45.toInt())
   legend("NO GARANTIZADA","Bluetooth BLE y protocolos propietarios no se conectan directamente en esta versión; requieren compatibilidad específica del fabricante.",0xFFB3261E.toInt())
-  panel.addView(TextView(this).apply{text="Primero vincula la impresora desde los ajustes Bluetooth de Android. Después vuelve aquí y selecciona el dispositivo vinculado.";textSize=12f;setTextColor(0xFF65718A.toInt());setPadding(0,dp(8),0,dp(8))})
-  val status=TextView(this).apply{text="Impresora: "+(getSharedPreferences("sene_ventas_local",0).getString("printer_name",null)?: "Sin configurar");textSize=13f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF263D70.toInt());setPadding(dp(12),dp(10),dp(12),dp(10));background=rounded(0xFFE9EFFB.toInt(),12)}
+  panel.addView(TextView(this).apply{text="Primero vincula la impresora desde los ajustes Bluetooth de Android. Después vuelve aquí y selecciona el dispositivo vinculado.";textSize=12f;setTextColor(SENE_MUTED);setPadding(0,dp(8),0,dp(8))})
+  val status=TextView(this).apply{text="Impresora: "+(getSharedPreferences("sene_ventas_local",0).getString("printer_name",null)?: "Sin configurar");textSize=13f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);setPadding(dp(12),dp(10),dp(12),dp(10));background=rounded(SENE_TINT,12)}
   panel.addView(status)
   val dialog=AlertDialog.Builder(this).setTitle("CONECTE SU IMPRESORA").setView(ScrollView(this).apply{addView(panel)}).setNegativeButton("CERRAR",null).create()
   panel.addView(button("ABRIR AJUSTES BLUETOOTH",false){try{startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))}catch(_:Exception){msg("No se pudieron abrir los ajustes Bluetooth")}})
@@ -868,7 +876,7 @@ class MainActivity:FragmentActivity(){
   var newPrice=0.0;var newName=""
   if(newCode!=null){val products=Store.products(this);for(i in 0 until products.length()){val item=products.optJSONObject(i)?:continue;if(item.optString("code")==newCode){newPrice=item.optDouble("price");newName=item.optString("name");break}}}
   val summary=if(newCode==null)"PRODUCTO: "+(original?.optString("name")?:"-")+"\nVALOR A DEVOLVER: "+Store.money(oldPrice)+"\nEl producto regresará al inventario." else "PRODUCTO ORIGINAL: "+(original?.optString("name")?:"-")+"\nVALOR ORIGINAL: "+Store.money(oldPrice)+"\nPRODUCTO NUEVO: "+newName+"\nVALOR NUEVO: "+Store.money(newPrice)+"\n"+if(newPrice>oldPrice)"DIFERENCIA A COBRAR: "+Store.money(newPrice-oldPrice) else if(newPrice<oldPrice)"DIFERENCIA A DEVOLVER: "+Store.money(oldPrice-newPrice) else "SIN DIFERENCIA DE PRECIO"
-  val damaged=CheckBox(this).apply{text="El producto está dañado (no regresa al inventario disponible)";textSize=13f;setTextColor(0xFFB3261E.toInt());isChecked=false;visibility=if(newCode==null)View.VISIBLE else View.GONE};val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8));addView(TextView(this@MainActivity).apply{text=summary;textSize=13f;setTextColor(0xFF263D70.toInt());setPadding(0,0,0,dp(10))});addView(damaged);addView(TextView(this@MainActivity).apply{text="MOTIVO DE LA CORRECCIÓN";textSize=12f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF53617A.toInt())});addView(reason)}
+  val damaged=CheckBox(this).apply{text="El producto está dañado (no regresa al inventario disponible)";textSize=13f;setTextColor(0xFFB3261E.toInt());isChecked=false;visibility=if(newCode==null)View.VISIBLE else View.GONE};val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8));addView(TextView(this@MainActivity).apply{text=summary;textSize=13f;setTextColor(SENE_TEXT);setPadding(0,0,0,dp(10))});addView(damaged);addView(TextView(this@MainActivity).apply{text="MOTIVO DE LA CORRECCIÓN";textSize=12f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_MUTED)});addView(reason)}
   val dialog=AlertDialog.Builder(this).setTitle("MOTIVO DE LA CORRECCIÓN").setView(content)
    .setPositiveButton("CONFIRMAR",null).setNegativeButton("CANCELAR"){_,_->correctionStage=0}.create()
   dialog.setOnShowListener{
@@ -912,10 +920,10 @@ class MainActivity:FragmentActivity(){
    for(y in 0 until 560)for(x in 0 until 560)pixels[y*560+x]=if(matrix.get(x,y))0xFF111111.toInt() else 0xFFFFFFFF.toInt()
    val bitmap=Bitmap.createBitmap(pixels,560,560,Bitmap.Config.ARGB_8888)
    val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(16),dp(8),dp(16),dp(8))}
-   panel.addView(TextView(this).apply{text="TICKET REGISTRADO";textSize=16f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF1C315B.toInt());gravity=Gravity.CENTER})
+   panel.addView(TextView(this).apply{text="TICKET REGISTRADO";textSize=16f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);gravity=Gravity.CENTER})
    panel.addView(TextView(this).apply{text="TOTAL: "+Store.money(total);textSize=20f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF168B45.toInt());gravity=Gravity.CENTER;setPadding(0,dp(8),0,dp(6))})
    panel.addView(ImageView(this).apply{setImageBitmap(bitmap);adjustViewBounds=true;scaleType=ImageView.ScaleType.FIT_CENTER})
-   panel.addView(TextView(this).apply{text="Conserva este código QR. Se necesita para corregir esta venta.";textSize=12f;setTextColor(0xFF65718A.toInt());gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
+   panel.addView(TextView(this).apply{text="Conserva este código QR. Se necesita para corregir esta venta.";textSize=12f;setTextColor(SENE_MUTED);gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
    AlertDialog.Builder(this).setTitle("COMPROBANTE SENE").setView(panel).setPositiveButton("CERRAR",null).setNeutralButton("IMPRIMIR TICKET"){_,_->
     if(getSharedPreferences("sene_ventas_local",0).getString("printer_address",null).isNullOrBlank())showPrinterSetup() else printReceiptIfConfigured(ticketId,total,items)
    }.show()
@@ -1017,9 +1025,9 @@ class MainActivity:FragmentActivity(){
   val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
   val dialog=AlertDialog.Builder(this).setTitle("MI TURNO").setView(ScrollView(this).apply{addView(panel)}).setNegativeButton("CERRAR",null).create()
   fun option(title:String,description:String,action:()->Unit){
-   val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(15),dp(13),dp(15),dp(13));background=rounded(0xFFFFFFFF.toInt(),16,0xFFDCE5F2.toInt());isClickable=true;isFocusable=true;elevation=dp(1).toFloat()}
-   card.addView(TextView(this).apply{text=title;textSize=15f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF1C315B.toInt())})
-   card.addView(TextView(this).apply{text=description;textSize=12f;setTextColor(0xFF74809A.toInt());setPadding(0,dp(4),0,0)})
+   val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(15),dp(13),dp(15),dp(13));background=rounded(0xFFFFFFFF.toInt(),16,SENE_BORDER);isClickable=true;isFocusable=true;elevation=dp(1).toFloat()}
+   card.addView(TextView(this).apply{text=title;textSize=15f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT)})
+   card.addView(TextView(this).apply{text=description;textSize=12f;setTextColor(SENE_MUTED);setPadding(0,dp(4),0,0)})
    panel.addView(card,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})
    card.setOnClickListener{dialog.dismiss();action()}
   }
@@ -1030,7 +1038,7 @@ class MainActivity:FragmentActivity(){
   dialog.show()
  }
  private fun showToolsMenu(){
-  val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(10),dp(16),dp(12));setBackgroundColor(0xFFF4F6FB.toInt())}
+  val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(10),dp(16),dp(12));setBackgroundColor(SENE_BG)}
   val scroll=ScrollView(this).apply{isFillViewport=true;addView(panel)}
   val dialog=AlertDialog.Builder(this).setTitle("HERRAMIENTAS SENE").setView(scroll).setNegativeButton("CERRAR",null).create()
   val items=listOf(
@@ -1045,9 +1053,9 @@ class MainActivity:FragmentActivity(){
    Triple("GUARDAR REPORTE TXT","Exportar el reporte organizado",6)
   )
   for((label,description,action) in items){
-   val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(13),dp(16),dp(13));background=rounded(0xFFFFFFFF.toInt(),16,0xFFDCE3F0.toInt());isClickable=true;isFocusable=true;elevation=dp(1).toFloat()}
-   card.addView(TextView(this).apply{text=label;textSize=15f;setTextColor(0xFF1C315B.toInt());typeface=Typeface.create("sans-serif",Typeface.BOLD);letterSpacing=.025f})
-   card.addView(TextView(this).apply{text=description;textSize=12f;setTextColor(0xFF74809A.toInt());setPadding(0,dp(5),0,0)})
+   val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(13),dp(16),dp(13));background=rounded(0xFFFFFFFF.toInt(),16,SENE_BORDER);isClickable=true;isFocusable=true;elevation=dp(1).toFloat()}
+   card.addView(TextView(this).apply{text=label;textSize=15f;setTextColor(SENE_TEXT);typeface=Typeface.create("sans-serif",Typeface.BOLD);letterSpacing=.025f})
+   card.addView(TextView(this).apply{text=description;textSize=12f;setTextColor(SENE_MUTED);setPadding(0,dp(5),0,0)})
    val lp=LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(9);panel.addView(card,lp)
    card.setOnClickListener{dialog.dismiss();when(action){
     0->showCurrentSalesSummary()
@@ -1094,10 +1102,10 @@ class MainActivity:FragmentActivity(){
   fun summaryLine(label:String,value:String,emphasis:Boolean=false){
    val line=TextView(this).apply{
     text=label+"\n"+value;textSize=if(emphasis)21f else 16f
-    setTextColor(if(emphasis)0xFF173B72.toInt() else 0xFF263653.toInt())
+    setTextColor(if(emphasis)GREEN_DARK else SENE_TEXT)
     typeface=Typeface.create("sans-serif",if(emphasis)Typeface.BOLD else Typeface.NORMAL)
     setPadding(dp(15),dp(12),dp(15),dp(12))
-    background=rounded(if(emphasis)0xFFE8F0FF.toInt() else 0xFFF5F7FC.toInt(),14,0xFFDCE4F1.toInt())
+    background=rounded(if(emphasis)SENE_TINT else SENE_BG,14,SENE_BORDER)
     setLineSpacing(dp(3).toFloat(),1f)
    }
    val lp=LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(5);lp.bottomMargin=dp(5);report.addView(line,lp)
@@ -1109,7 +1117,7 @@ class MainActivity:FragmentActivity(){
   summaryLine("VENTAS ACUMULADAS DEL DÍA",Store.money(dayTotal)+"\n"+dayTickets.size+" ventas · "+dayUnits+" piezas")
   report.addView(TextView(this).apply{
    text="La caja actual suma la caja inicial y las ventas del turno, y resta los pagos registrados a proveedores."
-   textSize=12f;setTextColor(0xFF7A8298.toInt());setPadding(dp(5),dp(9),dp(5),dp(4))
+   textSize=12f;setTextColor(SENE_MUTED);setPadding(dp(5),dp(9),dp(5),dp(4))
   })
   AlertDialog.Builder(this).setTitle("VENTAS HASTA EL MOMENTO").setView(report)
    .setPositiveButton("CERRAR",null).show()
@@ -1143,7 +1151,7 @@ class MainActivity:FragmentActivity(){
   v.addView(button("ESCANEAR PRODUCTO"){openScanner()})
   code=input("Código de barras");v.addView(code)
   v.addView(button("AGREGAR AL TICKET",false){addCode(code.text.toString());code.setText("")})
-  ticketView=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8));background=rounded(0xFFFFFFFF.toInt(),14,0xFFE2E6F0.toInt())};v.addView(ticketView)
+  ticketView=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8));background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER)};v.addView(ticketView)
   paid=input("¿Con cuánto te pagan?",true);v.addView(paid)
   totalView=txt("TOTAL: $0.00\nCambio: $0.00 | Falta: $0.00",22f);v.addView(totalView)
   paid.addTextChangedListener(object:android.text.TextWatcher{override fun beforeTextChanged(s:CharSequence?,a:Int,c:Int,d:Int){};override fun onTextChanged(s:CharSequence?,a:Int,b:Int,c:Int){refresh()};override fun afterTextChanged(s:android.text.Editable?) {}})
@@ -1153,10 +1161,10 @@ class MainActivity:FragmentActivity(){
   countdownView=txt("",13f).apply{gravity=Gravity.CENTER;setTypeface(null,Typeface.BOLD);setPadding(dp(8),dp(9),dp(8),dp(9))};v.addView(countdownView)
   Store.shift(this)?.let{shift->
    val start=shift.optLong("startTs",0L);val end=shift.optLong("expectedEndTs",start+shift.optInt("workHours",configuredWorkHours(this))*3600000L)
-   val info=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(15),dp(12),dp(15),dp(12));background=rounded(0xFFF7F9FE.toInt(),15,0xFFDCE5F2.toInt())}
-   info.addView(TextView(this).apply{text="COMENZASTE TU TURNO A";textSize=11f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF71809A.toInt())})
-   info.addView(TextView(this).apply{text=shift.optString("started","—");textSize=17f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF24569A.toInt());setPadding(0,dp(3),0,dp(10))})
-   info.addView(TextView(this).apply{text="DEBERÍAS SALIR A";textSize=11f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF71809A.toInt())})
+   val info=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(15),dp(12),dp(15),dp(12));background=rounded(SENE_BG,15,SENE_BORDER)}
+   info.addView(TextView(this).apply{text="COMENZASTE TU TURNO A";textSize=11f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_MUTED)})
+   info.addView(TextView(this).apply{text=shift.optString("started","—");textSize=17f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(GREEN_DARK);setPadding(0,dp(3),0,dp(10))})
+   info.addView(TextView(this).apply{text="DEBERÍAS SALIR A";textSize=11f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_MUTED)})
    info.addView(TextView(this).apply{text=shift.optString("expectedEnd",SimpleDateFormat("dd/MM/yyyy HH:mm:ss",Locale("es","MX")).format(Date(end)));textSize=17f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF16804A.toInt());setPadding(0,dp(3),0,0)})
    v.addView(info)
   }
@@ -1168,14 +1176,14 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
   if(codes.isEmpty()){msg("No se escanearon productos");return}
   val products=Store.products(this)
   val list=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(8),dp(16),dp(8))}
-  val intro=TextView(this).apply{text="Compara cada renglón con los productos que el cliente dejó en el mostrador. Marca únicamente los que coincidan.";textSize=14f;setTextColor(0xFF43564A.toInt());setPadding(0,0,0,dp(12))}
+  val intro=TextView(this).apply{text="Compara cada renglón con los productos que el cliente dejó en el mostrador. Marca únicamente los que coincidan.";textSize=14f;setTextColor(SENE_TEXT);setPadding(0,0,0,dp(12))}
   list.addView(intro)
   val boxes=ArrayList<CheckBox>()
   for((index,codeValue) in codes.withIndex()){
    var productName:String?=null
    for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;if(p.optString("code")==codeValue){productName=p.optString("name");break}}
    val label=if(productName!=null)productName+"  •  "+codeValue else "NO REGISTRADO  •  "+codeValue
-   val cb=CheckBox(this).apply{text="${index+1}. $label";textSize=14f;setTextColor(if(productName!=null)0xFF203A2B.toInt() else 0xFFB3261E.toInt());isChecked=false;setPadding(dp(4),dp(8),dp(4),dp(8))}
+   val cb=CheckBox(this).apply{text="${index+1}. $label";textSize=14f;setTextColor(if(productName!=null)SENE_TEXT else 0xFFB3261E.toInt());isChecked=false;setPadding(dp(4),dp(8),dp(4),dp(8))}
    boxes.add(cb);list.addView(cb)
    val divider=View(this).apply{setBackgroundColor(0xFFE2EAE4.toInt())}
    list.addView(divider,LinearLayout.LayoutParams(-1,dp(1)))
@@ -1215,7 +1223,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
   }
   offerSupplierInventory(c,null)
  }
- private fun refresh(){if(!::ticketView.isInitialized)return;val p=Store.products(this);ticketView.removeAllViews();var sum=0.0;if(ticket.isEmpty())ticketView.addView(TextView(this).apply{text="Ticket vacío";textSize=16f;setTextColor(0xFF66708A.toInt());setPadding(dp(8),dp(8),dp(8),dp(8))});for((c,q) in ticket.toMap()){var product:JSONObject?=null;for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==c){product=x;break}};val x=product?:continue;val sub=x.optDouble("price")*q;sum+=sub;val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(4),dp(6),dp(4),dp(6))};val name=TextView(this).apply{text=x.optString("name")+"\n"+Store.money(x.optDouble("price"))+" c/u";textSize=13f;setTextColor(0xFF263D70.toInt())};row.addView(name,LinearLayout.LayoutParams(0,-2,1f));val minus=Button(this).apply{text="−";textSize=18f;minWidth=dp(42);setOnClickListener{val n=(ticket[c]?:0)-1;if(n<=0)ticket.remove(c)else ticket[c]=n;refresh()}};row.addView(minus);row.addView(TextView(this).apply{text=q.toString();textSize=16f;gravity=Gravity.CENTER;setTextColor(0xFF17213D.toInt());setPadding(dp(8),0,dp(8),0)});val plus=Button(this).apply{text="+";textSize=18f;minWidth=dp(42);setOnClickListener{val current=ticket[c]?:0;val stock=x.optInt("stock");if(current>=stock)msg("No puedes agregar más unidades. Stock disponible: $stock")else{ticket[c]=current+1;refresh()}}};row.addView(plus);ticketView.addView(row);ticketView.addView(View(this).apply{setBackgroundColor(0xFFE7EAF1.toInt())},LinearLayout.LayoutParams(-1,dp(1)))};val entered=parseAmount(paid.text.toString());val diff=(entered?:0.0)-sum;totalView.text="TOTAL: "+Store.money(sum)+"\n"+if(diff>=0)"Cambio a dar: "+Store.money(diff) else "Falta: "+Store.money(-diff);if(::sell.isInitialized){val ready=entered!=null&&entered>=sum&&sum>0.0&&!due();sell.text="COBRAR";sell.background=if(ready)GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(0xFF39F36B.toInt(),0xFF00C853.toInt())).apply{cornerRadius=dp(14).toFloat()}else GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(0xFFE53935.toInt(),0xFFB71C1C.toInt())).apply{cornerRadius=dp(14).toFloat()};sell.setTextColor(0xFFFFFFFF.toInt());sell.isEnabled=!due();sell.alpha=if(due())0.45f else 1f};if(::paid.isInitialized&&entered!=null)paid.background=rounded(0xFFFFFFFF.toInt(),14,0xFFDCE2EF.toInt())}
+ private fun refresh(){if(!::ticketView.isInitialized)return;val p=Store.products(this);ticketView.removeAllViews();var sum=0.0;if(ticket.isEmpty())ticketView.addView(TextView(this).apply{text="Ticket vacío";textSize=16f;setTextColor(SENE_MUTED);setPadding(dp(8),dp(8),dp(8),dp(8))});for((c,q) in ticket.toMap()){var product:JSONObject?=null;for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==c){product=x;break}};val x=product?:continue;val sub=x.optDouble("price")*q;sum+=sub;val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(4),dp(6),dp(4),dp(6))};val name=TextView(this).apply{text=x.optString("name")+"\n"+Store.money(x.optDouble("price"))+" c/u";textSize=13f;setTextColor(SENE_TEXT)};row.addView(name,LinearLayout.LayoutParams(0,-2,1f));val minus=Button(this).apply{text="−";textSize=18f;minWidth=dp(42);setOnClickListener{val n=(ticket[c]?:0)-1;if(n<=0)ticket.remove(c)else ticket[c]=n;refresh()}};row.addView(minus);row.addView(TextView(this).apply{text=q.toString();textSize=16f;gravity=Gravity.CENTER;setTextColor(SENE_TEXT);setPadding(dp(8),0,dp(8),0)});val plus=Button(this).apply{text="+";textSize=18f;minWidth=dp(42);setOnClickListener{val current=ticket[c]?:0;val stock=x.optInt("stock");if(current>=stock)msg("No puedes agregar más unidades. Stock disponible: $stock")else{ticket[c]=current+1;refresh()}}};row.addView(plus);ticketView.addView(row);ticketView.addView(View(this).apply{setBackgroundColor(SENE_BORDER)},LinearLayout.LayoutParams(-1,dp(1)))};val entered=parseAmount(paid.text.toString());val diff=(entered?:0.0)-sum;totalView.text="TOTAL: "+Store.money(sum)+"\n"+if(diff>=0)"Cambio a dar: "+Store.money(diff) else "Falta: "+Store.money(-diff);if(::sell.isInitialized){val ready=entered!=null&&entered>=sum&&sum>0.0&&!due();sell.text="COBRAR";sell.background=if(ready)rounded(GREEN_MAIN,14)else GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(0xFFE53935.toInt(),0xFFB71C1C.toInt())).apply{cornerRadius=dp(14).toFloat()};sell.setTextColor(0xFFFFFFFF.toInt());sell.isEnabled=!due();sell.alpha=if(due())0.45f else 1f};if(::paid.isInitialized&&entered!=null)paid.background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER)}
  private fun sellTicket(){
   if(due()){showReportAlert();return}
   if(ticket.isEmpty()){msg("Ticket vacío. Escanea un producto.");return}
@@ -1382,19 +1390,19 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
  }
  private fun stock(){
   val products=Store.products(this)
-  val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(8),dp(14),dp(8));setBackgroundColor(0xFFF4F6FB.toInt())}
+  val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(8),dp(14),dp(8));setBackgroundColor(SENE_BG)}
   val scroll=ScrollView(this).apply{isFillViewport=true;addView(panel)}
   var low=0;var total=0
   for(i in 0 until products.length()){
    val item=products.optJSONObject(i)?:continue;total++
    val quantity=item.optInt("stock");if(quantity<=5)low++
-   val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=rounded(0xFFFFFFFF.toInt(),15,0xFFDCE3F0.toInt())}
-   card.addView(TextView(this).apply{text=item.optString("name");textSize=16f;setTextColor(0xFF1B2E53.toInt());typeface=Typeface.create("sans-serif",Typeface.BOLD)})
-   card.addView(TextView(this).apply{text="CÓDIGO  "+item.optString("code")+"   •   PRECIO  "+Store.money(item.optDouble("price"));textSize=12f;setTextColor(0xFF73809A.toInt());setPadding(0,dp(5),0,dp(7))})
+   val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=rounded(0xFFFFFFFF.toInt(),15,SENE_BORDER)}
+   card.addView(TextView(this).apply{text=item.optString("name");textSize=16f;setTextColor(SENE_TEXT);typeface=Typeface.create("sans-serif",Typeface.BOLD)})
+   card.addView(TextView(this).apply{text="CÓDIGO  "+item.optString("code")+"   •   PRECIO  "+Store.money(item.optDouble("price"));textSize=12f;setTextColor(SENE_MUTED);setPadding(0,dp(5),0,dp(7))})
    card.addView(TextView(this).apply{text="EXISTENCIA:  "+quantity+" "+if(quantity==1)"pieza" else "piezas";textSize=14f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(if(quantity<=5)0xFFB3261E.toInt() else 0xFF168B45.toInt());background=rounded(if(quantity<=5)0xFFFFEEEE.toInt() else 0xFFEAF6EF.toInt(),10);setPadding(dp(10),dp(8),dp(10),dp(8))})
    val lp=LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(8);panel.addView(card,lp)
   }
-  panel.addView(TextView(this).apply{text="PRODUCTOS: "+total+"     •     STOCK BAJO: "+low;textSize=13f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF314B7C.toInt());setPadding(dp(5),dp(5),dp(5),dp(10))},0)
+  panel.addView(TextView(this).apply{text="PRODUCTOS: "+total+"     •     STOCK BAJO: "+low;textSize=13f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(GREEN_DARK);setPadding(dp(5),dp(5),dp(5),dp(10))},0)
   AlertDialog.Builder(this).setTitle("INVENTARIO · EXISTENCIAS").setView(scroll).setPositiveButton("CERRAR",null).show()
  }
  override fun onActivityResult(r:Int,c:Int,d:Intent?){super.onActivityResult(r,c,d);if(r==TREE_REPORT_REQUEST&&c==RESULT_OK){val tree=d?.data?:return;try{contentResolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION);getSharedPreferences("sene_ventas_local",0).edit().putString("report_tree_uri",tree.toString()).apply();WorkerProfiles.all(this).forEach{WorkerArchive.ensureProfileFolders(this,it.id,it.name)};completeReport(pendingFinalReport,tree)}catch(e:Exception){msg("No se pudo guardar el acceso a la carpeta: "+(e.message?:"error"))};return};if(r==SAVE_REPORT_REQUEST&&c==RESULT_OK){val uri=d?.data?:return;try{val file=ReportFile.update(this);contentResolver.openOutputStream(uri)?.use{out->file.inputStream().use{it.copyTo(out)}};msg("Reporte TXT guardado en la ubicación que elegiste")}catch(e:Exception){msg("No se pudo guardar el TXT: "+(e.message?:"error"))};return};if(r==SCAN_REQUEST&&c==RESULT_OK){val codes=d?.getStringArrayListExtra(SCAN_CODES);if(!codes.isNullOrEmpty()){val scanned=codes.last();when{scanningTicketCorrection->{scanningTicketCorrection=false;handleTicketCorrectionScan(scanned)};correctionStage>0->handleCorrectionProductScan(scanned);else->reviewScannedCodes(codes)}};return};val x=IntentIntegrator.parseActivityResult(r,c,d);if(x?.contents!=null)addCode(x.contents)}
@@ -1453,19 +1461,19 @@ class AgregarInventarioActivity:Activity(){
 class PatronActivity:FragmentActivity(){
  private var pendingInventorySave=false
  override fun onCreate(b:Bundle?){super.onCreate(b);enforceLicenseGate(this){if(intent.getBooleanExtra("authorized_from_home",false)){draw()}else pin{if(currentPatronPin(this)==DEFAULT_PIN)forceDefaultPinChange{draw()}else draw()}}}
- private fun adminTag(label:String,sub:String,accent:Int=0xFF365BA4.toInt(),action:()->Unit):View {
+ private fun adminTag(label:String,sub:String,accent:Int=GREEN_MAIN,action:()->Unit):View {
   val tag=LinearLayout(this).apply{
    orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
    setPadding(dp(15),dp(13),dp(15),dp(13))
-   background=GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(0xFFFFFFFF.toInt(),0xFFF7F9FE.toInt())).apply{cornerRadius=dp(16).toFloat();setStroke(dp(1),0xFFDCE4F2.toInt())}
+   background=GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(0xFFFFFFFF.toInt(),SENE_BG)).apply{cornerRadius=dp(16).toFloat();setStroke(dp(1),SENE_BORDER)}
    elevation=dp(2).toFloat();isClickable=true;isFocusable=true
    setOnClickListener{action()}
   }
   val marker=View(this).apply{background=GradientDrawable().apply{setColor(accent);cornerRadius=dp(4).toFloat()}}
   tag.addView(marker,LinearLayout.LayoutParams(dp(5),dp(38)))
   val texts=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),0,dp(8),0)}
-  texts.addView(TextView(this).apply{text=label;textSize=14f;letterSpacing=.025f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF243557.toInt())})
-  texts.addView(TextView(this).apply{text=sub;textSize=11f;setTextColor(0xFF78849D.toInt());setPadding(0,dp(4),0,0)})
+  texts.addView(TextView(this).apply{text=label;textSize=14f;letterSpacing=.025f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT)})
+  texts.addView(TextView(this).apply{text=sub;textSize=11f;setTextColor(SENE_MUTED);setPadding(0,dp(4),0,0)})
   tag.addView(texts,LinearLayout.LayoutParams(0,-2,1f))
   tag.addView(TextView(this).apply{text="›";textSize=27f;setTextColor(accent);gravity=Gravity.CENTER})
   tag.layoutParams=LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5);bottomMargin=dp(5)}
@@ -1473,7 +1481,7 @@ class PatronActivity:FragmentActivity(){
  }
  private fun draw(){
   val v=page("Administrador - Patrón")
-  v.addView(txt("ADMINISTRACIÓN DEL NEGOCIO",12f).apply{background=rounded(0xFFE9EFFB.toInt(),12);setTextColor(0xFF365BA4.toInt())})
+  v.addView(txt("ADMINISTRACIÓN DEL NEGOCIO",12f).apply{background=rounded(SENE_TINT,12);setTextColor(GREEN_MAIN)})
   v.addView(adminTag("MIS TRABAJADORES","Perfiles, jornadas y sueldos"){startActivity(Intent(this,PayrollAdminActivity::class.java).putExtra("manage_workers",true))})
   Store.shift(this)?.let{active->v.addView(adminTag("FORZAR CIERRE DE TURNO","Turno activo: "+active.optString("worker")+" · Cierre administrativo",0xFFB3261E.toInt()){
    startActivity(Intent(this,MainActivity::class.java).putExtra("admin_force_close",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
@@ -1490,7 +1498,7 @@ class PatronActivity:FragmentActivity(){
   v.addView(adminTag("VER INVENTARIO ACTUAL","Consultar productos, precios y existencias"){inventory()})
   v.addView(adminTag("GUARDAR TXT DEL STOCK","Crear respaldo del inventario",0xFF25845A.toInt()){export()})
   v.addView(adminTag("CARGAR INVENTARIO DESDE TXT","Restaurar un inventario guardado"){chooseInventoryFolder()})
-  v.addView(adminTag("VOLVER A VENTAS","Regresar a la pantalla principal",0xFF78849D.toInt()){finish()})
+  v.addView(adminTag("VOLVER A VENTAS","Regresar a la pantalla principal",SENE_MUTED){finish()})
   display(v)
  }
  private fun togglePatronBiometric(){
@@ -1630,23 +1638,23 @@ class PatronActivity:FragmentActivity(){
  private fun inventory(){
   val products=Store.products(this)
   val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
-  if(products.length()==0)list.addView(TextView(this).apply{text="Sin productos registrados";textSize=14f;gravity=Gravity.CENTER;setTextColor(0xFF77839B.toInt());setPadding(0,dp(24),0,dp(24))})
+  if(products.length()==0)list.addView(TextView(this).apply{text="Sin productos registrados";textSize=14f;gravity=Gravity.CENTER;setTextColor(SENE_MUTED);setPadding(0,dp(24),0,dp(24))})
   for(i in 0 until products.length()){
    val item=products.optJSONObject(i)?:continue
    val card=LinearLayout(this).apply{
     orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12))
-    background=GradientDrawable().apply{setColor(0xFFF8FAFE.toInt());cornerRadius=dp(14).toFloat();setStroke(dp(1),0xFFE0E7F2.toInt())}
+    background=GradientDrawable().apply{setColor(SENE_BG);cornerRadius=dp(14).toFloat();setStroke(dp(1),SENE_BORDER)}
    }
-   card.addView(TextView(this).apply{text=item.optString("name","Producto");textSize=15f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF243557.toInt())})
-   val code=TextView(this).apply{text="CÓDIGO  •  "+item.optString("code","—");textSize=11f;setTextColor(0xFF77839B.toInt());setPadding(0,dp(5),0,dp(8))}
+   card.addView(TextView(this).apply{text=item.optString("name","Producto");textSize=15f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT)})
+   val code=TextView(this).apply{text="CÓDIGO  •  "+item.optString("code","—");textSize=11f;setTextColor(SENE_MUTED);setPadding(0,dp(5),0,dp(8))}
    card.addView(code)
    val location=listOf(item.optString("aisle").takeIf{it.isNotBlank()}?.let{"PASILLO  •  $it"},item.optString("shelf").takeIf{it.isNotBlank()}?.let{"ESTANTE  •  $it"}).filterNotNull().joinToString("     ").ifBlank{"UBICACIÓN  •  No indicada"}
-   card.addView(TextView(this).apply{text=location;textSize=11f;typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL);setTextColor(0xFF526B9C.toInt());setPadding(0,0,0,dp(8))})
+   card.addView(TextView(this).apply{text=location;textSize=11f;typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL);setTextColor(SENE_MUTED);setPadding(0,0,0,dp(8))})
    val details=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
    fun chip(label:String,value:String,weight:Float){
-    val chip=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(10),dp(8),dp(10),dp(8));background=GradientDrawable().apply{setColor(0xFFEAF0FB.toInt());cornerRadius=dp(10).toFloat()}}
-    chip.addView(TextView(this).apply{text=label;textSize=9f;letterSpacing=.04f;setTextColor(0xFF77839B.toInt())})
-    chip.addView(TextView(this).apply{text=value;textSize=13f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF294A85.toInt());setPadding(0,dp(3),0,0)})
+    val chip=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(10),dp(8),dp(10),dp(8));background=GradientDrawable().apply{setColor(SENE_TINT);cornerRadius=dp(10).toFloat()}}
+    chip.addView(TextView(this).apply{text=label;textSize=9f;letterSpacing=.04f;setTextColor(SENE_MUTED)})
+    chip.addView(TextView(this).apply{text=value;textSize=13f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(GREEN_DARK);setPadding(0,dp(3),0,0)})
     details.addView(chip,LinearLayout.LayoutParams(0,-2,weight).apply{marginEnd=dp(7)})
    }
    chip("PRECIO",Store.money(item.optDouble("price")),1f)
@@ -1788,11 +1796,11 @@ class ScanActivity:Activity(){
  private var lastCode=""
  private var lastAt=0L
  private var tone:ToneGenerator?=null
- override fun onCreate(b:Bundle?){super.onCreate(b);requestedOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;window.setFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);WindowCompat.setDecorFitsSystemWindows(window,false);window.statusBarColor=0xFF111A35.toInt();window.navigationBarColor=0xFF111A35.toInt();if(Build.VERSION.SDK_INT>=29){window.isNavigationBarContrastEnforced=false;window.isStatusBarContrastEnforced=false};window.decorView.systemUiVisibility=0;if(checkSelfPermission(android.Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(android.Manifest.permission.CAMERA),91);return};setupScanner()}
+ override fun onCreate(b:Bundle?){super.onCreate(b);requestedOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;window.setFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);WindowCompat.setDecorFitsSystemWindows(window,false);window.statusBarColor=GREEN_DARK;window.navigationBarColor=GREEN_DARK;if(Build.VERSION.SDK_INT>=29){window.isNavigationBarContrastEnforced=false;window.isStatusBarContrastEnforced=false};window.decorView.systemUiVisibility=0;if(checkSelfPermission(android.Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(android.Manifest.permission.CAMERA),91);return};setupScanner()}
  private fun setupScanner(){
   val root=LinearLayout(this).apply{
    orientation=1
-   background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(0xFF111A35.toInt(),0xFF202F58.toInt()))
+   background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(GREEN_DARK,GREEN_MID))
   }
   ViewCompat.setOnApplyWindowInsetsListener(root){view,insets->
    val bars=insets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -1811,8 +1819,8 @@ class ScanActivity:Activity(){
   root.addView(scanner,cameraParams)
   val status=TextView(this).apply{
    text="ENFOCA EL CÓDIGO  •  ESCANEO CONTINUO"
-   textSize=13f;gravity=Gravity.CENTER;letterSpacing=.035f;setTextColor(0xFF26365D.toInt())
-   setPadding(dp(16),dp(14),dp(16),dp(14));background=rounded(0xFFF3F5FC.toInt(),15,0xFFD5DDF0.toInt())
+   textSize=13f;gravity=Gravity.CENTER;letterSpacing=.035f;setTextColor(SENE_TEXT)
+   setPadding(dp(16),dp(14),dp(16),dp(14));background=rounded(SENE_BG,15,SENE_BORDER)
   }
   root.addView(status,LinearLayout.LayoutParams(-1,-2))
   val back=Button(this).apply{
@@ -1982,10 +1990,10 @@ class WelcomeActivity:Activity(){
  private fun action(label:String,primary:Boolean,click:()->Unit)=Button(this).apply{
   text=label;isAllCaps=false;textSize=16f;typeface=Typeface.create("sans-serif",Typeface.BOLD)
   minHeight=dp(62);setPadding(dp(18),dp(14),dp(18),dp(14))
-  setTextColor(if(primary)-1 else 0xFF24447C.toInt())
+  setTextColor(if(primary)-1 else GREEN_DARK)
   background=GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-   if(primary)intArrayOf(0xFF315BA5.toInt(),0xFF173C7B.toInt()) else intArrayOf(-1,-1)
-  ).apply{cornerRadius=dp(15).toFloat();if(!primary)setStroke(dp(1),0xFFD5DEEF.toInt())}
+   if(primary)intArrayOf(GREEN_MAIN,GREEN_MAIN) else intArrayOf(-1,-1)
+  ).apply{cornerRadius=dp(15).toFloat();if(!primary)setStroke(dp(1),SENE_BORDER)}
   layoutParams=LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(9);bottomMargin=dp(9)}
   setOnClickListener{click()}
  }
@@ -2014,18 +2022,18 @@ class WelcomeActivity:Activity(){
  private fun showWelcome(){
   val root=LinearLayout(this).apply{
    orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
-   setPadding(dp(22),dp(28),dp(22),dp(30));setBackgroundColor(0xFFF3F6FC.toInt())
+   setPadding(dp(22),dp(28),dp(22),dp(30));setBackgroundColor(SENE_BG)
   }
   val card=LinearLayout(this).apply{
    orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL
    setPadding(dp(20),dp(26),dp(20),dp(26))
-   background=GradientDrawable().apply{setColor(-1);cornerRadius=dp(22).toFloat();setStroke(dp(1),0xFFE0E6F1.toInt())}
+   background=GradientDrawable().apply{setColor(-1);cornerRadius=dp(22).toFloat();setStroke(dp(1),SENE_BORDER)}
    elevation=dp(3).toFloat()
   }
   val logo=ImageView(this).apply{setImageResource(R.drawable.logo_sene_pv);adjustViewBounds=true;scaleType=ImageView.ScaleType.FIT_CENTER}
   card.addView(logo,LinearLayout.LayoutParams(dp(118),dp(118)).apply{bottomMargin=dp(14)})
-  card.addView(TextView(this).apply{text="SENE / VENTAS";textSize=25f;gravity=Gravity.CENTER;typeface=Typeface.create("sans-serif-black",Typeface.BOLD);setTextColor(0xFF173C7B.toInt())})
-  card.addView(TextView(this).apply{text="GESTIÓN INTELIGENTE";textSize=11f;letterSpacing=.16f;gravity=Gravity.CENTER;setTextColor(0xFF71809B.toInt());setPadding(0,dp(5),0,dp(24))})
+  card.addView(TextView(this).apply{text="SENE / VENTAS";textSize=25f;gravity=Gravity.CENTER;typeface=Typeface.create("sans-serif-black",Typeface.BOLD);setTextColor(GREEN_DARK)})
+  card.addView(TextView(this).apply{text="GESTIÓN INTELIGENTE";textSize=11f;letterSpacing=.16f;gravity=Gravity.CENTER;setTextColor(SENE_MUTED);setPadding(0,dp(5),0,dp(24))})
   card.addView(action("YA SOY CLIENTE SENE · INICIAR SESIÓN",true){startActivity(Intent(this,AccountLoginActivity::class.java))})
   card.addView(action("VINCULAR SENE VENTAS",false){startActivity(Intent(this,ActivationActivity::class.java))})
   root.addView(card,LinearLayout.LayoutParams(-1,-2))

@@ -120,7 +120,7 @@ class PaymentInfoActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(18), dp(16), dp(24))
-            setBackgroundColor(0xFFF3F6FC.toInt())
+            setBackgroundColor(SENE_BG)
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -128,7 +128,7 @@ class PaymentInfoActivity : Activity() {
             setPadding(dp(16), dp(18), dp(16), dp(18))
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0xFF073B83.toInt(), 0xFF0756B8.toInt())
+                intArrayOf(GREEN_DARK, GREEN_MID)
             ).apply { cornerRadius = dp(18).toFloat() }
         }
         header.addView(TextView(this).apply {
@@ -148,7 +148,7 @@ class PaymentInfoActivity : Activity() {
             text = "Realiza tu pago mediante transferencia bancaria o depósito con los siguientes datos:"
             textSize = 16f
             gravity = Gravity.CENTER
-            setTextColor(0xFF17264A.toInt())
+            setTextColor(GREEN_DARK)
             setPadding(dp(8), dp(18), dp(8), dp(14))
         })
 
@@ -157,20 +157,20 @@ class PaymentInfoActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(12), dp(10), dp(10), dp(10))
-                background = rounded(Color.WHITE, 14, 0xFFD3E0F4.toInt())
+                background = rounded(Color.WHITE, 14, SENE_BORDER)
             }
             val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             texts.addView(TextView(this).apply {
                 text = label
                 textSize = 14f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(0xFF0750A5.toInt())
+                setTextColor(GREEN_DARK)
             })
             texts.addView(TextView(this).apply {
                 text = value
                 textSize = 16f
                 typeface = Typeface.create("sans-serif", Typeface.BOLD)
-                setTextColor(0xFF101828.toInt())
+                setTextColor(SENE_TEXT)
             })
             row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(Button(this).apply {
@@ -179,7 +179,7 @@ class PaymentInfoActivity : Activity() {
                 textSize = 13f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.WHITE)
-                background = rounded(0xFF0756C8.toInt(), 12)
+                background = rounded(GREEN_MAIN, 12)
                 setPadding(dp(9), dp(5), dp(9), dp(5))
                 setOnClickListener {
                     val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -200,9 +200,9 @@ class PaymentInfoActivity : Activity() {
                 textSize = 17f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
-                setTextColor(0xFF073B83.toInt())
+                setTextColor(GREEN_DARK)
                 setPadding(dp(12), dp(13), dp(12), dp(13))
-                background = rounded(Color.WHITE, 14, 0xFFD3E0F4.toInt())
+                background = rounded(Color.WHITE, 14, SENE_BORDER)
             })
         }
 
@@ -215,7 +215,7 @@ class PaymentInfoActivity : Activity() {
             text = "Envía tu comprobante de pago por WhatsApp al número indicado."
             textSize = 14f
             gravity = Gravity.CENTER
-            setTextColor(0xFF263B65.toInt())
+            setTextColor(SENE_TEXT)
             setPadding(dp(8), dp(6), dp(8), dp(12))
         })
         val sendReceipt = Button(this).apply {

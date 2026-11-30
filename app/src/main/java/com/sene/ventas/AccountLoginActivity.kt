@@ -29,12 +29,12 @@ class AccountLoginActivity : Activity() {
                 addView(TextView(activity).apply {
                     text = "Registra el número de WhatsApp donde recibirás los reportes de tus trabajadores."
                     textSize = 15f
-                    setTextColor(0xFF263653.toInt())
+                    setTextColor(SENE_TEXT)
                 })
                 addView(TextView(activity).apply {
                     text = "Recomendación: no utilices tu WhatsApp personal. Es preferible usar un número exclusivo para el negocio."
                     textSize = 13f
-                    setTextColor(0xFF66708A.toInt())
+                    setTextColor(SENE_MUTED)
                     setPadding(0, (8 * resources.displayMetrics.density).toInt(), 0, (8 * resources.displayMetrics.density).toInt())
                 })
                 addView(phone)
@@ -67,8 +67,8 @@ class AccountLoginActivity : Activity() {
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun field(hint: String, code: Boolean = false) = EditText(this).apply {
         this.hint = hint; textSize = 16f; setSingleLine(true)
-        setPadding(dp(15), dp(13), dp(15), dp(13)); setTextColor(0xFF17213D.toInt())
-        background = GradientDrawable().apply { setColor(-1); cornerRadius = dp(13).toFloat(); setStroke(dp(1), 0xFFDCE3F0.toInt()) }
+        setPadding(dp(15), dp(13), dp(15), dp(13)); setTextColor(SENE_TEXT)
+        background = GradientDrawable().apply { setColor(-1); cornerRadius = dp(13).toFloat(); setStroke(dp(1), SENE_BORDER) }
         if (code) {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
             filters = arrayOf(android.text.InputFilter.AllCaps())
@@ -78,10 +78,10 @@ class AccountLoginActivity : Activity() {
     private fun action(label: String, primary: Boolean = true, click: () -> Unit) = Button(this).apply {
         text = label; isAllCaps = false; textSize = 15f
         typeface = Typeface.create("sans-serif", Typeface.BOLD); minHeight = dp(54)
-        setTextColor(if (primary) -1 else 0xFF24447C.toInt())
+        setTextColor(if (primary) -1 else GREEN_DARK)
         background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-            if (primary) intArrayOf(0xFF315BA5.toInt(), 0xFF173C7B.toInt()) else intArrayOf(-1, -1)
-        ).apply { cornerRadius = dp(13).toFloat(); if (!primary) setStroke(dp(1), 0xFFD5DEEF.toInt()) }
+            if (primary) intArrayOf(GREEN_MAIN, GREEN_MAIN) else intArrayOf(-1, -1)
+        ).apply { cornerRadius = dp(13).toFloat(); if (!primary) setStroke(dp(1), SENE_BORDER) }
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7); bottomMargin = dp(7) }
         setOnClickListener { click() }
     }
@@ -94,16 +94,16 @@ class AccountLoginActivity : Activity() {
         super.onCreate(savedInstanceState)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(24), dp(20), dp(28)); setBackgroundColor(0xFFF3F6FC.toInt())
+            setPadding(dp(20), dp(24), dp(20), dp(28)); setBackgroundColor(SENE_BG)
         }
         root.addView(TextView(this).apply {
             text = "YA SOY CLIENTE SENE"; textSize = 24f; gravity = Gravity.CENTER
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-            setTextColor(0xFF173C7B.toInt()); setPadding(0, dp(8), 0, dp(12))
+            setTextColor(GREEN_DARK); setPadding(0, dp(8), 0, dp(12))
         })
         root.addView(TextView(this).apply {
             text = "Inicia sesión con el folio y el código de activación de tu licencia."
-            textSize = 14f; gravity = Gravity.CENTER; setTextColor(0xFF53627E.toInt()); setPadding(0, 0, 0, dp(16))
+            textSize = 14f; gravity = Gravity.CENTER; setTextColor(SENE_MUTED); setPadding(0, 0, 0, dp(16))
         })
         folio = field("Folio de instalación / licencia")
         activationCode = field("Código de activación", true)
@@ -116,7 +116,7 @@ class AccountLoginActivity : Activity() {
         })
         root.addView(TextView(this).apply {
             text = "Con el QR no escribes nada: se transfiere tu licencia a este teléfono."
-            textSize = 13f; gravity = Gravity.CENTER; setTextColor(0xFF53627E.toInt()); setPadding(0, dp(2), 0, dp(6))
+            textSize = 13f; gravity = Gravity.CENTER; setTextColor(SENE_MUTED); setPadding(0, dp(2), 0, dp(6))
         })
         root.addView(action("YA REALICÉ EL PAGO", false) {
             startActivity(android.content.Intent(this, PaymentInfoActivity::class.java)
