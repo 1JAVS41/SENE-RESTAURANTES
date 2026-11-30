@@ -18,11 +18,10 @@ import java.util.Locale
  * Diccionario común versionado: docs/DICCIONARIO-SYNC-v1.md. La misma
  * versión (V=1) debe usarse en SENE VENTAS y en SeneAdmin.
  *
- * TRANSPORTE AL SERVIDOR: PENDIENTE. Hoy no existe endpoint en
- * server-sene para recibir [SYNC] ni devolver ACK (verificado: las
- * rutas del servidor son solo de licencias). El paquete se construye
- * y se guarda en SYNC-PENDIENTES/ en el teléfono; los eventos quedan
- * pendientes hasta que llegue un ACK. No se inventa ningún endpoint.
+ * TRANSPORTE AL SERVIDOR: SyncTransport (SyncTransport.kt) envía el
+ * paquete a POST /sync/upload y pregunta POST /sync/status para aplicar
+ * el ACK. El paquete también se guarda en SYNC-PENDIENTES/ en el
+ * teléfono; los eventos quedan pendientes hasta que llegue un ACK.
  * SeneAdmin consulta siempre su base local; el servidor solo comunica
  * novedades (ver el diccionario, reglas 1-14).
  */

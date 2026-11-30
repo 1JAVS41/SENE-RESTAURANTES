@@ -743,6 +743,344 @@ async function subscriptionStatus(request, env) {
     message: active ? "Suscripción vigente." : expired ? "LICENCIA_VENCIDA" : "Se requiere vincular o renovar SENE VENTAS." });
 }
 
+// ---------------------------------------------------------------------------
+// Transporte [SYNC] (diccionario v1, docs/DICCIONARIO-SYNC-v1.md).
+//
+// SENE VENTAS sube paquetes [SYNC] con POST /sync/upload; el servidor los
+// guarda pendientes para SeneAdmin, que los pide con POST /sync/pending y
+// confirma con POST /sync/ack. VENTAS pregunta POST /sync/status para saber
+// qué confirmó SeneAdmin y aplicar el ACK en su cola local.
+//
+// Solo se añade: no se tocan las rutas de licencias (/requests, /redeem,
+// /account/*, /subscription/status), ni el productor GUARDIÁN, ni el
+// arreglo del folio. Autenticación: installation_id debe coincidir con
+// businesses.installation_id con status='active' (y sin vencer).
+// Errores: 400 DATOS_INVALIDOS, 404 NEGOCIO_NO_ENCONTRADO,
+// 403 LICENCIA_NO_VIGENTE, 400 PAQUETE_INVALIDO (con detail del primer
+// problema). Sin secretos en las respuestas. Todo JSON.
+// ---------------------------------------------------------------------------
+
+const SYNC_EVENT_TYPES = new Set(["V", "IE", "IS", "SI", "MC", "PD", "CA", "CC", "AE", "AS", "PR", "AB", "CO", "NP"]);
+const SYNC_EVENT_ID = /^E\d+-\d{3}$/;
+const SYNC_BATCH = /^\d{6}$/;
+
+async function ensureSyncTables(db) {
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS sync_events (event_id TEXT PRIMARY KEY, installation_id TEXT, business_id TEXT, batch TEXT, type TEXT, ec TEXT, status TEXT, created_at TEXT, acked_at TEXT)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_sync_events_pending ON sync_events (installation_id, status, created_at)"
+  ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS sync_state (installation_id TEXT PRIMARY KEY, last_pull_batch INTEGER, updated_at TEXT)"
+  ).run();
+}
+
+// Negocio que puede sincronizar, o la respuesta de error que corresponde.
+async function syncBusiness(db, installationId) {
+  if (!validText(installationId, 20, 100)) {
+    return { error: json({ ok: false, error: "DATOS_INVALIDOS" }, 400) };
+  }
+
+  const business = await db.prepare(
+    "SELECT id, business_name, status, expires_at FROM businesses WHERE installation_id=? LIMIT 1"
+  ).bind(installationId).first();
+
+  if (!business) {
+    return { error: json({ ok: false, error: "NEGOCIO_NO_ENCONTRADO" }, 404) };
+  }
+
+  const expired = !!business.expires_at && new Date(business.expires_at).getTime() <= Date.now();
+
+  if (business.status !== "active" || expired) {
+    return { error: json({ ok: false, error: "LICENCIA_NO_VIGENTE" }, 403) };
+  }
+
+  return { business };
+}
+
+// Interpreta un paquete [SYNC]. Devuelve { header, events } o
+// { error } con el detalle del primer problema encontrado.
+function parseSyncPackage(text, installationId) {
+  if (typeof text !== "string" || text.trim().length === 0) {
+    return { error: "paquete vacío" };
+  }
+
+  const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  const first = lines.findIndex(l => l.trim().length > 0);
+
+  if (first < 0 || lines[first].trim() !== "[SYNC]") {
+    return { error: "el paquete debe empezar con [SYNC]" };
+  }
+
+  let last = lines.length - 1;
+
+  while (last > first && lines[last].trim().length === 0) last--;
+
+  if (lines[last].trim() !== "[/SYNC]") {
+    return { error: "el paquete debe terminar con [/SYNC]" };
+  }
+
+  const header = {};
+  const events = [];
+
+  for (let i = first + 1; i < last; i++) {
+    const line = lines[i].trim();
+
+    if (!line) continue;
+
+    if (line.startsWith("[EC]")) {
+      const parsed = parseSyncEvent(line);
+
+      if (parsed.error) return { error: parsed.error };
+
+      events.push(parsed.event);
+      continue;
+    }
+
+    const eq = line.indexOf("=");
+
+    if (eq > 0) {
+      header[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
+      continue;
+    }
+
+    return { error: "línea no reconocida: " + line.slice(0, 40) };
+  }
+
+  if (header.V !== "1") return { error: "V debe ser 1" };
+  if (header.FROM !== "VENTAS") return { error: "FROM debe ser VENTAS" };
+  if (header.TO !== "SENEADMIN") return { error: "TO debe ser SENEADMIN" };
+
+  if (header.INST !== undefined && header.INST !== "" && header.INST !== installationId) {
+    return { error: "INST no coincide con installation_id" };
+  }
+
+  if (!SYNC_BATCH.test(header.BATCH || "")) {
+    return { error: "BATCH debe tener 6 dígitos" };
+  }
+
+  if (!/^\d+$/.test(header.N || "") || Number(header.N) !== events.length) {
+    return { error: "N debe ser igual al número de eventos [EC]" };
+  }
+
+  if (events.length === 0) {
+    return { error: "el paquete no trae eventos [EC]" };
+  }
+
+  return { header, events };
+}
+
+// Interpreta una línea [EC]. Devuelve { event } o { error }.
+function parseSyncEvent(line) {
+  const rest = line.slice(4).trim();
+
+  if (!rest.startsWith("ID=")) {
+    return { error: "el evento debe empezar con ID=" };
+  }
+
+  const fields = {};
+
+  for (const part of rest.split("|")) {
+    const eq = part.indexOf("=");
+
+    if (eq <= 0) {
+      return { error: "campo sin = en evento: " + part.slice(0, 20) };
+    }
+
+    fields[part.slice(0, eq).trim()] = part.slice(eq + 1);
+  }
+
+  if (!SYNC_EVENT_ID.test(fields.ID || "")) {
+    return { error: "ID con formato inválido: " + (fields.ID || "") };
+  }
+
+  if (!SYNC_EVENT_TYPES.has(fields.T || "")) {
+    return { error: "T no reconocido: " + (fields.T || "") };
+  }
+
+  if (!/^\d+$/.test(fields.TS || "")) {
+    return { error: "TS debe ser numérico en evento " + fields.ID };
+  }
+
+  return { event: { id: fields.ID, type: fields.T, ec: line.trim() } };
+}
+
+// POST /sync/upload { installation_id, package }
+// Guarda cada evento con INSERT OR IGNORE por event_id: un reenvío con
+// otro BATCH no duplica. Responde { ok, batch, received, stored, duplicates }.
+async function syncUpload(request, env) {
+  let body;
+
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
+  }
+
+  const installationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
+  const auth = await syncBusiness(env.DB, installationId);
+
+  if (auth.error) return auth.error;
+
+  const parsed = parseSyncPackage(body.package, installationId);
+
+  if (parsed.error) {
+    return json({ ok: false, error: "PAQUETE_INVALIDO", detail: parsed.error }, 400);
+  }
+
+  await ensureSyncTables(env.DB);
+
+  const createdAt = nowIso();
+  const statements = parsed.events.map(ev => env.DB.prepare(
+    "INSERT OR IGNORE INTO sync_events (event_id, installation_id, business_id, batch, type, ec, status, created_at, acked_at) VALUES (?,?,?,?,?,?,'pending',?,NULL)"
+  ).bind(ev.id, installationId, auth.business.id, parsed.header.BATCH, ev.type, ev.ec, createdAt));
+
+  const results = await env.DB.batch(statements);
+  const stored = results.reduce((n, r) => n + (r?.meta?.changes === 1 ? 1 : 0), 0);
+  const received = parsed.events.length;
+
+  return json({ ok: true, batch: parsed.header.BATCH, received, stored, duplicates: received - stored });
+}
+
+// POST /sync/pending { installation_id, limit? }
+// Devuelve los pendientes de esa instalación ordenados por created_at ASC,
+// reconstruidos como paquete [SYNC]. BATCH = contador de pull de sync_state
+// (se incrementa por cada pull no vacío). Sin pendientes:
+// { ok: true, batch: null, count: 0, package: null }.
+async function syncPending(request, env) {
+  let body;
+
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
+  }
+
+  const installationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
+  const auth = await syncBusiness(env.DB, installationId);
+
+  if (auth.error) return auth.error;
+
+  let limit = Number(body.limit);
+
+  if (!Number.isSafeInteger(limit) || limit < 1) limit = 100;
+  if (limit > 500) limit = 500;
+
+  await ensureSyncTables(env.DB);
+
+  const rows = await env.DB.prepare(
+    "SELECT event_id, ec FROM sync_events WHERE installation_id=? AND status='pending' ORDER BY created_at ASC, event_id ASC LIMIT ?"
+  ).bind(installationId, limit).all();
+
+  const pending = rows?.results || [];
+
+  if (pending.length === 0) {
+    return json({ ok: true, batch: null, count: 0, package: null });
+  }
+
+  const state = await env.DB.prepare(
+    "SELECT last_pull_batch FROM sync_state WHERE installation_id=?"
+  ).bind(installationId).first();
+
+  const next = (Number(state?.last_pull_batch) || 0) + 1;
+
+  await env.DB.prepare(
+    "INSERT INTO sync_state (installation_id, last_pull_batch, updated_at) VALUES (?,?,?) ON CONFLICT(installation_id) DO UPDATE SET last_pull_batch=excluded.last_pull_batch, updated_at=excluded.updated_at"
+  ).bind(installationId, next, nowIso()).run();
+
+  const batch = String(next).padStart(6, "0");
+  const lines = ["[SYNC]", "V=1", "FROM=VENTAS", "TO=SENEADMIN",
+    "INST=" + installationId, "BATCH=" + batch, "N=" + pending.length];
+
+  for (const row of pending) lines.push(row.ec);
+
+  lines.push("[/SYNC]");
+
+  return json({ ok: true, batch, count: pending.length, package: lines.join("\n") });
+}
+
+// POST /sync/ack { installation_id, batch, ok: [ids], error: [ids] }
+// Marca como 'acked' solo los IDs de ok que pertenezcan a esa instalación
+// y estén pendientes. Los de error quedan pendientes.
+async function syncAck(request, env) {
+  let body;
+
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
+  }
+
+  const installationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
+  const auth = await syncBusiness(env.DB, installationId);
+
+  if (auth.error) return auth.error;
+
+  const batch = typeof body.batch === "string" ? body.batch.trim() : "";
+
+  if (typeof body.batch !== "string" || !Array.isArray(body.ok) || !Array.isArray(body.error)) {
+    return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
+  }
+
+  const okIds = body.ok.filter(id => typeof id === "string" && id.length > 0);
+
+  await ensureSyncTables(env.DB);
+
+  const ackedAt = nowIso();
+  const acked = [];
+
+  if (okIds.length > 0) {
+    const results = await env.DB.batch(okIds.map(id => env.DB.prepare(
+      "UPDATE sync_events SET status='acked', acked_at=? WHERE installation_id=? AND event_id=? AND status='pending'"
+    ).bind(ackedAt, installationId, id)));
+
+    results.forEach((r, i) => {
+      if (r?.meta?.changes === 1) acked.push(okIds[i]);
+    });
+  }
+
+  const pendingRow = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM sync_events WHERE installation_id=? AND status='pending'"
+  ).bind(installationId).first();
+
+  return json({ ok: true, batch, acked, still_pending: Number(pendingRow?.n) || 0 });
+}
+
+// POST /sync/status { installation_id }
+// Para que VENTAS se entere de lo confirmado por SeneAdmin:
+// { ok, acked: [hasta 500 IDs más recientes], pending_count }.
+async function syncStatus(request, env) {
+  let body;
+
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
+  }
+
+  const installationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
+  const auth = await syncBusiness(env.DB, installationId);
+
+  if (auth.error) return auth.error;
+
+  await ensureSyncTables(env.DB);
+
+  const ackedRows = await env.DB.prepare(
+    "SELECT event_id FROM sync_events WHERE installation_id=? AND status='acked' ORDER BY acked_at DESC LIMIT 500"
+  ).bind(installationId).all();
+
+  const pendingRow = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM sync_events WHERE installation_id=? AND status='pending'"
+  ).bind(installationId).first();
+
+  return json({
+    ok: true,
+    acked: (ackedRows?.results || []).map(r => r.event_id),
+    pending_count: Number(pendingRow?.n) || 0
+  });
+}
+
 export default {
   // Ejecución automática programada: marca vencidas las licencias al pasar su fecha.
   async scheduled(controller, env, ctx) {
@@ -772,6 +1110,10 @@ export default {
       if (request.method === "POST" && url.pathname === "/account/recovery/complete") return await completeAccountRecovery(request, env);
       if (request.method === "POST" && url.pathname === "/account/device/transfer") return await transferAccountDevice(request, env);
       if (request.method === "POST" && url.pathname === "/subscription/status") return await subscriptionStatus(request, env);
+      if (request.method === "POST" && url.pathname === "/sync/upload") return await syncUpload(request, env);
+      if (request.method === "POST" && url.pathname === "/sync/pending") return await syncPending(request, env);
+      if (request.method === "POST" && url.pathname === "/sync/ack") return await syncAck(request, env);
+      if (request.method === "POST" && url.pathname === "/sync/status") return await syncStatus(request, env);
       return json({ ok: false, error: "RUTA_NO_ENCONTRADA" }, 404);
     } catch (error) {
       return json({ ok: false, error: "ERROR_INTERNO" }, 500);

@@ -1384,10 +1384,13 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    file.writeText(body,Charsets.UTF_8)
    saveDailyReport(tree,file,s.optString("employeeId"),s.optString("worker"))
    // Paquete [SYNC] con los eventos pendientes (protocolo v1, diccionario
-   // docs/DICCIONARIO-SYNC-v1.md). Sin WhatsApp. Transporte al servidor
-   // PENDIENTE: el paquete queda guardado en SYNC-PENDIENTES/ y los
-   // eventos siguen pendientes hasta el ACK.
-   SeneSync.buildAndSavePackage(this,ActivationApi.installationId(this))
+   // docs/DICCIONARIO-SYNC-v1.md). Sin WhatsApp. El paquete queda guardado
+   // en SYNC-PENDIENTES/ y SyncTransport lo envía al servidor en segundo
+   // plano (best-effort: nunca bloquea ni rompe nada); los eventos siguen
+   // pendientes hasta el ACK.
+   val syncInstallationId=ActivationApi.installationId(this)
+   val syncPackage=SeneSync.buildAndSavePackage(this,syncInstallationId)
+   if(syncPackage!=null)SyncTransport.sendPackageBestEffort(this,syncPackage,syncInstallationId)
    finishReportLocally(final)
   }catch(e:Exception){msg("No se pudo guardar el reporte. No se cerró el turno ni se reactivaron las ventas: "+(e.message?:"error"))}
  }
