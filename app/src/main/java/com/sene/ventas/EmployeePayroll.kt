@@ -31,7 +31,7 @@ object EmployeePayroll {
     data class Attendance(val employeeId:String,val date:String,val startedAt:Long,val closedAt:Long,val closureReason:String="",val closureSource:String="",val completedWorkday:Boolean=false)
 
     /** Días de descanso: los días de la semana que NO son laborales, en orden domingo a sábado. */
-    fun restDaysOfWeek(workDaysOfWeek:Set<Int>):List<Int>=(Calendar.SUNDAY..Calendar.SATURDAY).filter{it !in workDaysOfWeek}
+    fun restDaysOfWeek(workDaysOfWeek:Set<Int>): List<Int> = (Calendar.SUNDAY..Calendar.SATURDAY).filter{it !in workDaysOfWeek}
 
     private fun prefs(c:Context)=c.applicationContext.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
     private fun activeId(c:Context):String=Store.shift(c)?.optString("employeeId").orEmpty()
