@@ -30,6 +30,9 @@ object EmployeePayroll {
     )
     data class Attendance(val employeeId:String,val date:String,val startedAt:Long,val closedAt:Long,val closureReason:String="",val closureSource:String="",val completedWorkday:Boolean=false)
 
+    /** Días de descanso: los días de la semana que NO son laborales, en orden domingo a sábado. */
+    fun restDaysOfWeek(workDaysOfWeek:Set<Int>): List<Int> = (Calendar.SUNDAY..Calendar.SATURDAY).filter{it !in workDaysOfWeek}
+
     private fun prefs(c:Context)=c.applicationContext.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
     private fun activeId(c:Context):String=Store.shift(c)?.optString("employeeId").orEmpty()
     private fun dateKey(ts:Long):String=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date(ts))
@@ -54,7 +57,7 @@ object EmployeePayroll {
         val days=buildSet{for(i in 0 until a.length())a.optInt(i).takeIf{it in Calendar.SUNDAY..Calendar.SATURDAY}?.let{add(it)}}
         if(name.isBlank()||id.isBlank()||days.isEmpty())return null
         return Config(name,x.optInt("dailyHours",8).coerceIn(1,24),x.optLong("weeklySalaryCents").coerceAtLeast(0),days.size,
-            (Calendar.SUNDAY..Calendar.SATURDAY).firstOrNull{it !in days}?:Calendar.SUNDAY,
+            restDaysOfWeek(days).firstOrNull()?:Calendar.SUNDAY,
             x.optInt("payDay",Calendar.SATURDAY),days,id,x.optLong("createdAt",System.currentTimeMillis()))
     }
     fun config(c:Context,employeeId:String?=null):Config?{
@@ -67,7 +70,7 @@ object EmployeePayroll {
         val days=cfg.workDaysOfWeek
         if(id.isBlank()||cfg.employee.isBlank()||cfg.dailyHours !in 1..24||cfg.weeklySalaryCents<=0||days.isEmpty()||
             days.any{it !in Calendar.SUNDAY..Calendar.SATURDAY}||cfg.payDay !in Calendar.SUNDAY..Calendar.SATURDAY)return false
-        val saved=cfg.copy(employeeId=id,workDays=days.size,restDay=(Calendar.SUNDAY..Calendar.SATURDAY).firstOrNull{it !in days}?:Calendar.SUNDAY)
+        val saved=cfg.copy(employeeId=id,workDays=days.size,restDay=restDaysOfWeek(days).firstOrNull()?:Calendar.SUNDAY)
         val raw=prefs(c).getString(CONFIGS,null)
         val existing=if(raw!=null) try{val a0=JSONArray(raw);buildList{for(i in 0 until a0.length())decodeConfig(a0.optJSONObject(i)?:continue)?.let{add(it)}}}catch(_:Exception){emptyList()} else {
             val legacy=c.getSharedPreferences("sene_employee_payroll_v1",Context.MODE_PRIVATE).getString("employee_config",null)
