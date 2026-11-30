@@ -1,0 +1,365 @@
+# DICCIONARIO COMÚN DE CÓDIGOS COMPACTOS SENE — v1
+
+**Versión:** 1 · **Fecha:** 2026-11-30 · **Estado:** vigente para SENE VENTAS y SeneAdmin
+**Origen:** protocolo enviado por el dueño 2026-11-30 04:03 CST
+(`protocolo-codigos-compactos-seneadmin-2026-11-30.md`).
+**Regla de oro:** este archivo es el contrato. Las dos apps usan los mismos
+nombres, campos y versión. Si algo no está aquí, no existe en el protocolo.
+Cualquier cambio sube la versión (V=2) y se acuerda con el dueño.
+
+## 1. Objetivo
+
+SENE VENTAS transmite sus operaciones a SeneAdmin con el menor consumo
+posible de solicitudes, datos y recursos del servidor.
+
+- SeneAdmin actualiza su información **únicamente** cuando recibe y procesa
+  una sincronización válida.
+- Las consultas normales (abrir pantallas, buscar, revisar ventas, generar
+  reportes) se resuelven **exclusivamente con la base de datos local** de
+  SeneAdmin. Nunca se pide al servidor por abrir una pantalla o buscar.
+- El servidor comunica novedades; SeneAdmin las recibe, las guarda y
+  después trabaja localmente con ellas.
+
+## 2. Los tres elementos
+
+| Elemento | Significado |
+|---|---|
+| `[SYNC]` | Paquete de sincronización (varios eventos juntos). |
+| `[EC]` | Evento compacto: una operación, con ID único. |
+| `ACK` | Confirmación: qué eventos se guardaron bien y cuáles fallaron. |
+
+Flujo: VENTAS registra la operación → la convierte en `[EC]` → la guarda
+en cola pendiente → cada 3 horas agrupa los pendientes en un `[SYNC]` →
+el servidor lo entrega a SeneAdmin → SeneAdmin valida, guarda y responde
+`ACK` → VENTAS deja de reenviar solo los eventos confirmados.
+
+Si SeneAdmin no logra guardar un evento, **no lo confirma ni avanza su
+cursor**. Debe poder recibirlo de nuevo sin duplicar información.
+
+## 3. Reglas de formato (valen para todo)
+
+- Cada línea es texto plano, un campo por línea en el encabezado, un evento
+  por línea `[EC]`.
+- Dentro de un `[EC]`, los campos se separan con `|` y cada campo es
+  `CLAVE=valor`. El valor **nunca** contiene `|` ni saltos de línea
+  (VENTAS los quita al construir el evento; máximo 120 caracteres).
+- El valor se lee hasta el siguiente `|`; un `=` dentro del valor está
+  permitido (se corta solo por el primer `=`).
+- Dinero: pesos con **2 decimales, sin comas ni símbolo**. Ejemplos:
+  `350.00`, `35.50`, `4200.00`. Nunca `$350` ni `350`.
+- `TS`: fecha y hora en **milisegundos epoch** (número). Todos los eventos
+  lo llevan, siempre el primero después de `T`.
+- `ID`: identificador único del evento, formato `E<epoch>-<seq>` donde
+  `<seq>` es un contador de 3 dígitos del teléfono. Ejemplo:
+  `E1732958400000-001`. Dos eventos nunca comparten ID.
+- `EMP`: identificador del trabajador (el `employeeId` de su perfil).
+- `TUR`: identificador del turno (`shiftId`). Solo en eventos ligados a
+  un turno (V, CA, CC, AE, AS).
+- `D`: documento relacionado (folio de venta, id de registro de nómina,
+  id de ticket). Es la referencia para no perder la relación entre
+  movimientos.
+- Campos vacíos se **omiten** (no se escribe `CLAVE=` sin valor).
+- `BATCH`: número de paquete, 6 dígitos con ceros (`000125`). Sube de
+  uno en uno por cada paquete construido, aunque el anterior no tenga ACK.
+
+## 4. Paquete [SYNC]
+
+```
+[SYNC]
+V=1
+FROM=VENTAS
+TO=SENEADMIN
+INST=976e2d2b-1a9e-4a1b-99c9-f63eed15dbed
+BATCH=000125
+N=3
+[EC] ID=E001|T=V|...
+[EC] ID=E002|T=IE|...
+[EC] ID=E003|T=CA|...
+[/SYNC]
+```
+
+| Campo | Significado |
+|---|---|
+| `V` | Versión de este diccionario. Hoy `1`. |
+| `FROM` | Quien envía. Siempre `VENTAS`. |
+| `TO` | Quien recibe. Siempre `SENEADMIN`. |
+| `INST` | Instalación (negocio) que envía. Se omite si no hay. |
+| `BATCH` | Número del paquete (6 dígitos). |
+| `N` | Cantidad de eventos `[EC]` en el paquete. |
+
+## 5. Catálogo de eventos
+
+| Código | Operación | Campos (después de `TS`) | Emisor en VENTAS |
+|---|---|---|---|
+| `V` | Venta | `D`, `P`, `TOT`, `EMP`, `TUR` | `sellTicket()` |
+| `IE` | Entrada de inventario | `P`, `Q`, `EMP` | Ingreso de proveedor, ajuste + |
+| `IS` | Salida de inventario | `P`, `Q`, `EMP` | Ajuste − |
+| `SI` * | Stock inicial | `P`, `NOM`, `PRC`, `CAT`, `STOCK` | Primer inventario |
+| `MC` * | Cambio de catálogo | `P`, `PRC`, `CAT` | Cambiar precio / categoría |
+| `PD` | Producto dañado | `P`, `Q`, `M`, `D`, `EMP` | Corrección de ticket (dañado) |
+| `CA` | Apertura de caja | `TUR`, `INI` | Inicio de turno |
+| `CC` | Cierre de caja | `TUR`, `ESP` (+`CON` cuando exista) | Cierre de turno |
+| `AE` | Asistencia: entrada | `EMP`, `H`, `TUR` | Inicio de turno (registro) |
+| `AS` | Asistencia: salida | `EMP`, `H`, `TUR`, `MOT` | Cierre de turno (registro) |
+| `PR` | Préstamo a trabajador | `D`, `EMP`, `IMP`, `M` | Solicitud de préstamo |
+| `AB` | Abono de préstamo | `D`, `EMP`, `IMP` | *(sin emisor: no existe abono en VENTAS)* |
+| `CO` | Consumo de trabajador | `D`, `EMP`, `P`, `Q`, `IMP` | Solicitud de consumo |
+| `NP` | Pago de nómina | `EMP`, `PER`, `NET` | Confirmar pago y cerrar periodo |
+
+\* `SI` y `MC` **no estaban en los ejemplos del dueño**: se agregan en
+este diccionario porque sin ellos SeneAdmin no puede conocer el stock
+inicial ni los cambios de precio/categoría. Si el dueño no los quiere,
+se quitan y sube la versión. `SI` **fija** la existencia (no suma);
+`IE`/`IS` **suman/restan**.
+
+## 6. Detalle y ejemplos por evento
+
+### V — Venta
+
+```
+[EC] ID=E1732958400000-001|T=V|TS=1732958400000|D=SENE-TICKET:550e8400-e29b-41d4-a716-446655440000|P=12:2,18:1|TOT=350.00|EMP=15|TUR=08
+```
+
+- `D`: id del ticket (`SENE-TICKET:<uuid>`). Es el documento de la venta.
+- `P`: productos `código:cantidad`, separados por coma. El código es el
+  código de barras del producto.
+- `TOT`: importe total de la venta.
+- SeneAdmin registra la venta, la asocia al vendedor y al turno, y baja
+  la existencia de cada producto según `P`. No se emite además un `IS`
+  por la venta (sería doble).
+
+### IE — Entrada de inventario
+
+```
+[EC] ID=E1732958400000-002|T=IE|TS=1732958400000|P=12|Q=20|EMP=15
+```
+
+Ingresaron `Q` unidades del producto `P`. SeneAdmin suma a la existencia.
+
+### IS — Salida de inventario
+
+```
+[EC] ID=E1732958400000-003|T=IS|TS=1732958400000|P=12|Q=3|EMP=15
+```
+
+Salieron `Q` unidades del producto `P` (ajuste manual del patrón).
+SeneAdmin resta de la existencia. Las ventas **no** usan `IS` (usan `V`).
+
+### SI — Stock inicial (fija existencia)
+
+```
+[EC] ID=E1732958400000-004|T=SI|TS=1732958400000|P=12|NOM=Coca-Cola 600ml|PRC=25.00|CAT=Bebidas|STOCK=48
+```
+
+- `STOCK`: existencia actual transmitida. SeneAdmin **pone** la existencia
+  en ese valor (no suma). Sirve para el primer inventario.
+- `NOM`, `PRC`, `CAT`: crean el producto en el catálogo de SeneAdmin si
+  no existe.
+
+### MC — Cambio de catálogo (precio y/o categoría)
+
+```
+[EC] ID=E1732958400000-005|T=MC|TS=1732958400000|P=12|PRC=27.00|CAT=Bebidas
+```
+
+SeneAdmin actualiza precio y categoría del producto `P` con los valores
+actuales. El nombre no cambia en VENTAS, por eso no viaja aquí.
+
+### PD — Producto dañado
+
+```
+[EC] ID=E1732958400000-006|T=PD|TS=1732958400000|P=18|Q=2|M=roto por golpe|D=SENE-TICKET:550e8400|EMP=15
+```
+
+- `M`: motivo en texto corto (sin `|` ni saltos de línea).
+- `D`: ticket donde se detectó el daño (relación con la venta).
+- SeneAdmin baja la existencia y lo anota en el historial de dañados.
+
+### CA — Apertura de caja
+
+```
+[EC] ID=E1732958400000-007|T=CA|TS=1732958400000|TUR=08|INI=500.00
+```
+
+Apertura del turno `TUR` con `INI` de efectivo inicial contado.
+
+### CC — Cierre de caja
+
+```
+[EC] ID=E1732958400000-008|T=CC|TS=1732958400000|TUR=08|ESP=2350.00|CON=2300.00
+```
+
+- `ESP`: efectivo esperado (caja inicial + ventas − pagos a proveedor −
+  préstamos entregados).
+- `CON`: efectivo contado al cierre. **Hoy VENTAS no pide el efectivo
+  contado al cerrar**, así que `CON` se omite hasta que exista ese paso.
+  La diferencia se calcula cuando `CON` llegue.
+
+### AE — Asistencia: entrada
+
+```
+[EC] ID=E1732958400000-009|T=AE|TS=1732958400000|EMP=15|H=08:02|TUR=08
+```
+
+- `H`: hora local `HH:mm` de la entrada (la hora real, nunca inventada).
+- El módulo de asistencias de SeneAdmin usa `AE`/`AS` para sus registros.
+
+### AS — Asistencia: salida
+
+```
+[EC] ID=E1732958400000-010|T=AS|TS=1732958400000|EMP=15|H=17:05|TUR=08|MOT=fin de jornada
+```
+
+- La salida **cierra el mismo registro** que abrió su `AE` (no crea otro).
+- `MOT`: motivo de cierre (opcional).
+
+### PR — Préstamo a trabajador
+
+```
+[EC] ID=E1732958400000-011|T=PR|TS=1732958400000|D=550e8400-e29b|EMP=15|IMP=500.00|M=emergencia familiar
+```
+
+- `D`: id del registro de nómina (relación con el descuento).
+- `IMP`: importe del préstamo. `M`: motivo.
+
+### AB — Abono de préstamo
+
+```
+[EC] ID=E1732958400000-012|T=AB|TS=1732958400000|D=550e8400-e29b|EMP=15|IMP=100.00
+```
+
+Abono de `IMP` al préstamo `D` del empleado. **Sin emisor en VENTAS
+hoy**: la app no tiene flujo de abono (los préstamos se liquidan al
+cerrar el periodo con `NP`). Cuando exista el flujo, emite `AB`.
+
+### CO — Consumo de trabajador
+
+```
+[EC] ID=E1732958400000-013|T=CO|TS=1732958400000|D=550e8400-e29b|EMP=15|P=12|Q=1|IMP=35.00
+```
+
+El empleado consumió `Q` unidades del producto `P` por `IMP`.
+SeneAdmin lo descuenta de su nómina y baja la existencia.
+
+### NP — Pago de nómina
+
+```
+[EC] ID=E1732958400000-014|T=NP|TS=1732958400000|EMP=15|PER=2026-11-01|NET=4200.00
+```
+
+- `PER`: periodo pagado (clave de periodo de nómina).
+- `NET`: neto pagado. Los préstamos y consumos del periodo quedan
+  liquidados con este pago (no se vuelven a descontar).
+
+## 7. Confirmación ACK
+
+```
+ACK
+BATCH=000125
+OK=E001,E002,E003
+ERROR=
+```
+
+Si un evento falla:
+
+```
+ACK
+BATCH=000125
+OK=E001,E002
+ERROR=E003
+```
+
+- Solo se confirman los eventos guardados correctamente.
+- Los que fallaron (`ERROR`) permanecen pendientes de reintento.
+- `BATCH` es el número del paquete que se confirma.
+- VENTAS quita de su cola solo los IDs de `OK`. Nunca borra un evento
+  por haberlo enviado: solo por haber sido confirmado.
+
+## 8. Cola, cursor e idempotencia (lado VENTAS)
+
+1. Cada evento tiene ID único; si el mismo ID llega dos veces a la cola,
+   se guarda una sola vez.
+2. Los eventos pendientes se conservan hasta su confirmación (aunque se
+   apague el teléfono o no haya internet).
+3. El paquete `[SYNC]` se construye cada 3 horas con **todos** los
+   pendientes (no solo los de ese periodo).
+4. Si un paquete no recibe ACK, el siguiente paquete vuelve a incluir
+   sus eventos con un `BATCH` nuevo. No se pierde nada.
+5. El contador de `BATCH` sube por cada paquete construido.
+6. SeneAdmin procesa cada evento una sola vez por su ID (idempotente),
+   con transacciones: si un evento no se guardó completo, no se
+   confirma y el cursor no avanza.
+7. No reenviar eventos que ya tienen confirmación.
+8. Si se pierde la conexión, conservar la cola y reintentar después.
+
+## 9. Cuándo se comunica con el servidor
+
+Solo cuando hay necesidad real:
+
+1. Hay eventos nuevos pendientes de enviar.
+2. SeneAdmin tiene que recibir eventos pendientes.
+3. El usuario pide una sincronización manual.
+4. Corresponde la sincronización automática programada (cada 3 horas).
+5. Se necesita confirmar la recepción de un paquete (ACK).
+6. Se requiere una operación de licencia o seguridad del servidor.
+
+Nunca por abrir una pantalla, buscar, consultar ventas o generar un
+reporte. Generar reportes no requiere conexión: se hacen con datos
+locales y solo se transmiten por sincronización compacta cuando toca.
+
+## 10. Consulta local (lado SeneAdmin, resumen)
+
+SeneAdmin consulta siempre su base local para: ventas, productos,
+existencias, dañados, movimientos, empleados, asistencias, préstamos y
+abonos, consumos, nómina, caja y cortes, reportes, y búsquedas por fecha,
+folio, producto o empleado. Si aún no recibió una operación nueva,
+muestra los datos que ya tiene, indicando la fecha de la última
+sincronización cuando sea relevante. No inventa datos cuando falta una
+actualización. Los datos locales siguen disponibles sin internet.
+
+## 11. Huecos conocidos en v1 (no se esconden)
+
+1. **Transporte al servidor**: no existe endpoint en server-sene para
+   recibir `[SYNC]` ni devolver `ACK` (verificado 2026-11-30: el servidor
+   solo tiene rutas de licencias). VENTAS construye el paquete y lo
+   guarda en `SYNC-PENDIENTES/batch-NNNNNN.txt` en el teléfono; los
+   eventos quedan pendientes hasta el ACK. Falta: ruta en el servidor +
+   entrega a SeneAdmin + ACK de vuelta.
+2. **Recepción en SeneAdmin**: SeneAdmin aún no interpreta `[EC]`,
+   no valida ni guarda, ni responde `ACK`. Es el trabajo siguiente
+   (después de su PR actual de tablero). Este diccionario es el contrato
+   para implementarlo.
+3. **AB sin emisor**: VENTAS no tiene flujo de abono de préstamo.
+4. **CON no capturado**: VENTAS no pide el efectivo contado al cerrar
+   el turno; el evento `CC` viaja sin `CON` hasta que exista ese paso.
+5. **Restaurar inventario desde TXT**: reponer el inventario desde un
+   TXT no emite `SI` todavía (solo el primer inventario lo emite).
+6. **Sincronización manual**: el botón de sync manual no existe todavía
+   (solo la automática cada 3 horas).
+
+## 12. Pruebas obligatorias (protocolo §11)
+
+La lista completa del protocolo, con el estado en este PR (lado VENTAS):
+
+| Prueba | Estado |
+|---|---|
+| Abrir inventario no genera solicitud al servidor | Sí: VENTAS no envía nada al abrir pantallas (por diseño; sin código de envío en esas rutas). |
+| Buscar un producto no genera solicitud | Sí: igual que arriba. |
+| Consultar ventas no vuelve a descargar las ventas | Sí: las ventas se leen del almacenamiento local. |
+| Generar reportes no requiere conexión | Sí: el reporte se genera local; el paquete solo se guarda. |
+| Recibir un paquete actualiza los datos locales | Pendiente: lado SeneAdmin (aún no implementado). |
+| Recibir dos veces el mismo evento no duplica | Sí (lado VENTAS): `dedupeAdd` probado en `SeneSyncTest`; SeneAdmin debe probarlo al implementarlo. |
+| Un evento fallido permanece pendiente | Sí: `applyAckToList` probado en `SeneSyncTest` (solo se quitan los `OK`). |
+| Al recuperar internet, se reintentan los pendientes | Parcial: la cola se conserva y el siguiente paquete los incluye; el envío real depende del transporte (hueco 1). |
+| Los datos locales siguen disponibles sin internet | Sí: todo (cola, paquetes, reportes) es local. |
+| Los cambios nuevos llegan por sync y quedan registrados | Pendiente: cadena completa (transporte + SeneAdmin). |
+
+No se da por terminado el sistema solo porque existan los códigos: falta
+demostrar el envío, recepción, interpretación, almacenamiento,
+confirmación y consulta local en vivo.
+
+## 13. Historial
+
+- **v1 (2026-11-30):** versión inicial. 14 tipos de evento (12 del
+  protocolo del dueño + `SI` y `MC` agregados y marcados). Cola local,
+  paquete cada 3 horas, ACK por IDs, idempotencia por ID.

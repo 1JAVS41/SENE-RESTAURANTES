@@ -112,13 +112,17 @@ object EmployeePayroll {
         if(employeeId.isBlank())return false
         val key=dateKey(ts);val all=attendance(c).toMutableList();val i=all.indexOfFirst{it.employeeId==employeeId&&it.date==key}
         if(i>=0)all[i]=all[i].copy(startedAt=ts,closedAt=0L,closureReason="",closureSource="") else all.add(Attendance(employeeId,key,ts,0L))
-        return saveAttendance(c,all)
+        val ok=saveAttendance(c,all)
+        if(ok)SeneSync.emitAttendanceIn(c,employeeId,Store.shift(c)?.optString("shiftId").orEmpty(),ts)
+        return ok
     }
     @Synchronized fun recordShiftEnd(c:Context,employeeId:String,ts:Long=System.currentTimeMillis(),reason:String="",source:String="",completedWorkday:Boolean=false):Boolean{
         if(employeeId.isBlank())return false
         val key=dateKey(ts);val all=attendance(c).toMutableList();val i=all.indexOfFirst{it.employeeId==employeeId&&it.date==key}
         if(i>=0)all[i]=all[i].copy(closedAt=ts,closureReason=reason,closureSource=source,completedWorkday=completedWorkday) else all.add(Attendance(employeeId,key,0L,ts,reason,source,completedWorkday))
-        return saveAttendance(c,all)
+        val ok=saveAttendance(c,all)
+        if(ok)SeneSync.emitAttendanceOut(c,employeeId,Store.shift(c)?.optString("shiftId").orEmpty(),ts,reason)
+        return ok
     }
     fun absences(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):Int{
         val cfg=config(c,employeeId)?:return 0
@@ -173,11 +177,15 @@ object EmployeePayroll {
         return capacity(c,cfg.employeeId,timestamp)
     }
     @Synchronized fun addRequest(c:Context,type:String,amountCents:Long,reason:String="",description:String="",absences:Int=0,
-        timestamp:Long=System.currentTimeMillis(),employeeId:String=activeId(c)):Entry?{
+        timestamp:Long=System.currentTimeMillis(),employeeId:String=activeId(c),productCode:String="",productQty:Int=0):Entry?{
         if(type!=TYPE_LOAN&&type!=TYPE_CONSUMPTION||amountCents<=0||employeeId.isBlank())return null
         val cfg=config(c,employeeId)?:return null;val cap=capacity(c,employeeId,timestamp);if(amountCents>cap.availableCents)return null
         val entry=Entry(UUID.randomUUID().toString(),cfg.employee,type,amountCents,reason.trim(),description.trim(),timestamp,periodKey(timestamp,cfg.payDay),false,employeeId)
-        return if(saveEntries(c,entries(c)+entry))entry else null
+        if(!saveEntries(c,entries(c)+entry))return null
+        // Evento compacto [EC] para SeneAdmin (protocolo SYNC v1).
+        if(type==TYPE_LOAN)SeneSync.emitLoan(c,entry.id,employeeId,amountCents,reason)
+        else SeneSync.emitConsumption(c,entry.id,employeeId,productCode,productQty,amountCents)
+        return entry
     }
     fun markSettled(c:Context,period:String,employeeId:String):Boolean{
         val updated=entries(c).map{if(it.employeeId==employeeId&&it.periodKey==period&&!it.settled)it.copy(settled=true)else it}
