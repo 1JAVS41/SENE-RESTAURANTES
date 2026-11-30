@@ -42,7 +42,7 @@ const validText = (v, min, max) => typeof v === "string" && v.trim().length >= m
  * Eventos enviados (solo al canal del propietario; NUNCA a un Muse de cliente):
  * - "activation.requested" / "renewal.requested": al crear la solicitud en
  *   POST /requests, después de avisar por Telegram. payment_status "pending"
- *   y expires_at (48 h).
+ *   y expires_at (48 h; informativo: la solicitud ya no vence para activar).
  * - "activation.completed" / "renewal.completed": al canjear el código en
  *   POST /redeem, después de guardar la suscripción en D1. payment_status
  *   "paid", valid_from / valid_until (30 días).
@@ -368,14 +368,12 @@ async function redeemCode(request, env) {
   if (row.business_status === "blocked") {
     return json({ ok: false, error: "NEGOCIO_BLOQUEADO" }, 403);
   }
-  if (!row.request_expires || new Date(row.request_expires).getTime() <= Date.now()) {
-    const expiredAt = nowIso();
-    await db.batch([
-      db.prepare("UPDATE activation_requests SET status='expired' WHERE id=? AND status='pending'").bind(row.request_id),
-      db.prepare("UPDATE activation_codes SET invalidated_at=? WHERE id=? AND consumed_at IS NULL AND invalidated_at IS NULL").bind(expiredAt, row.code_id)
-    ]);
-    return json({ ok: false, error: "SOLICITUD_EXPIRADA" }, 410);
-  }
+  // La solicitud NO vence para activar (orden del propietario, 2026-11-29):
+  // una solicitud pendiente se canjea aunque pasen más de 48 horas. expires_at
+  // se sigue guardando y enviando (informativo, y lo usa el candado de
+  // solicitudes duplicadas en createRequest), pero ya no rechaza el canje ni
+  // invalida el código por viejo. El código solo muere si se usa, si una
+  // solicitud nueva lo reemplaza, o si se bloquea por intentos fallidos.
   if (row.consumed_at) return json({ ok: false, error: "CODIGO_YA_UTILIZADO" }, 409);
   if (row.invalidated_at) return json({ ok: false, error: "CODIGO_INVALIDADO" }, 409);
   if (row.locked_at || row.attempt_count >= 5) return json({ ok: false, error: "CODIGO_BLOQUEADO" }, 429);
@@ -596,9 +594,10 @@ async function completeAccountRecovery(request, env) {
     return json({ ok: false, error: "NO_SE_PUDO_TRANSFERIR", message: "La cuenta cambió mientras se procesaba la solicitud. Contacta al responsable de SENE." }, 409);
   }
 
+  // La solicitud pendiente no vence: se rebindea aunque tenga más de 48 h.
   const pendingActivation = await db.prepare(
-    "SELECT folio FROM activation_requests WHERE business_id=? AND status='pending' AND expires_at>? ORDER BY created_at DESC LIMIT 1"
-  ).bind(row.business_id, nowIso()).first();
+    "SELECT folio FROM activation_requests WHERE business_id=? AND status='pending' ORDER BY created_at DESC LIMIT 1"
+  ).bind(row.business_id).first();
   return json({ ok: true, status: row.business_status === "pending" ? "activation_device_rebound" : "transferred",
     activation_folio: pendingActivation?.folio || null,
     message: row.business_status === "pending"
@@ -703,9 +702,10 @@ async function transferAccountDevice(request, env) {
   });
 
   if (row.business_status === "pending") {
+    // La solicitud pendiente no vence: se rebindea aunque tenga más de 48 h.
     const pendingActivation = await db.prepare(
-      "SELECT folio FROM activation_requests WHERE business_id=? AND status='pending' AND expires_at>? ORDER BY created_at DESC LIMIT 1"
-    ).bind(row.business_id, nowIso()).first();
+      "SELECT folio FROM activation_requests WHERE business_id=? AND status='pending' ORDER BY created_at DESC LIMIT 1"
+    ).bind(row.business_id).first();
     return json({ ok: true, status: "activation_device_rebound",
       activation_folio: pendingActivation?.folio || null });
   }

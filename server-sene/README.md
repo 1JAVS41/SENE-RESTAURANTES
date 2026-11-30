@@ -36,7 +36,7 @@ El código del Worker está en `server-sene/worker.js`. Está preparado para el 
 
 ## Reglas
 
-- La solicitud tiene un plazo de 48 horas.
+- La solicitud no vence para activar: se puede canjear aunque pasen más de 48 horas (orden del propietario, 2026-11-29). Lo de las 48 horas solo bloquea el botón de solicitud en la app para que no haya solicitudes constantes.
 - El código no vence por tiempo; se invalida cuando se crea una solicitud nueva después de que vence la anterior.
 - El código es de un solo uso y se almacena como hash en D1.
 - La suscripción comienza al validar el código y dura 30 días.
@@ -54,7 +54,7 @@ El código del Worker está en `server-sene/worker.js`. Está preparado para el 
 
 | Evento | Cuándo se envía | Campos propios |
 |---|---|---|
-| `activation.requested` / `renewal.requested` | En `POST /requests`, después de avisar por Telegram y marcar la notificación como enviada | `payment_status: "pending"`, `expires_at` (48 h) |
+| `activation.requested` / `renewal.requested` | En `POST /requests`, después de avisar por Telegram y marcar la notificación como enviada | `payment_status: "pending"`, `expires_at` (48 h, informativo: la solicitud ya no vence para activar) |
 | `activation.completed` / `renewal.completed` | En `POST /redeem`, después de guardar la suscripción en D1 | `payment_status: "paid"`, `valid_from` / `valid_until` (30 días) |
 
 Campos comunes en todos los eventos: `event_id` (UUID), `installation_id`, `folio` (`SENE-...`), `request_type` (`activation` o `renewal`), `created_at`, `amount_cents` (> 0), `currency: "MXN"`, `business_name`, `holder_name`, `whatsapp` (solo dígitos), `code` (código de 10 caracteres). Sin estos campos, o con un campo inválido, GUARDIÁN rechaza el evento con `invalid_event`.
