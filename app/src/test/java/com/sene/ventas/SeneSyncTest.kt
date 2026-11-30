@@ -1,0 +1,148 @@
+package com.sene.ventas
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+// Pruebas del protocolo de códigos compactos SENE (diccionario v1).
+// Solo lógica pura (SeneSyncCore): sin teléfono, sin red, sin servidor.
+// Criterio del protocolo §11, lado VENTAS: construir eventos, armar el
+// paquete [SYNC], interpretar el ACK, no duplicar y no perder lo fallido.
+class SeneSyncTest {
+
+    @Test
+    fun eventLineHasExactFormat() {
+        val line = SeneSyncCore.buildEvent(
+            "E1732958400000-001", "V",
+            listOf("TS" to "1732958400000", "D" to "SENE-TICKET:abc", "P" to "12:2,18:1", "TOT" to "350.00")
+        )
+        assertEquals(
+            "[EC] ID=E1732958400000-001|T=V|TS=1732958400000|D=SENE-TICKET:abc|P=12:2,18:1|TOT=350.00",
+            line
+        )
+    }
+
+    @Test
+    fun blankFieldsAreOmitted() {
+        val line = SeneSyncCore.buildEvent(
+            "E1-001", "IE",
+            listOf("TS" to "1000", "P" to "12", "Q" to "20", "EMP" to "")
+        )
+        assertEquals("[EC] ID=E1-001|T=IE|TS=1000|P=12|Q=20", line)
+    }
+
+    @Test
+    fun sanitizeRemovesPipesAndNewlines() {
+        assertEquals("roto por golpe", SeneSyncCore.sanitize("roto | por\ngolpe"))
+        assertEquals("Coca Cola 600ml", SeneSyncCore.sanitize("  Coca Cola 600ml  "))
+    }
+
+    @Test
+    fun moneyFormatsTwoDecimals() {
+        assertEquals("350.00", SeneSyncCore.money(350.0))
+        assertEquals("35.50", SeneSyncCore.money(35.5))
+        assertEquals("0.00", SeneSyncCore.money(0.0))
+        assertEquals("4200.00", SeneSyncCore.moneyCents(420000L))
+        assertEquals("100.00", SeneSyncCore.moneyCents(10000L))
+    }
+
+    @Test
+    fun newEventIdFormat() {
+        assertEquals("E1732958400000-001", SeneSyncCore.newEventId(1732958400000L, 1L))
+        assertEquals("E1732958400000-042", SeneSyncCore.newEventId(1732958400000L, 1042L))
+    }
+
+    @Test
+    fun eventIdExtraction() {
+        assertEquals(
+            "E1732958400000-001",
+            SeneSyncCore.eventIdOf("[EC] ID=E1732958400000-001|T=V|TS=1|TOT=350.00")
+        )
+        assertEquals("", SeneSyncCore.eventIdOf("basura sin formato"))
+        assertEquals("", SeneSyncCore.eventIdOf(""))
+    }
+
+    @Test
+    fun buildPackageHasExactFormat() {
+        val events = listOf(
+            "[EC] ID=E1-001|T=V|TS=1000|D=T1|P=12:2|TOT=50.00",
+            "[EC] ID=E1-002|T=IE|TS=1001|P=12|Q=20"
+        )
+        val pkg = SeneSyncCore.buildPackage(events, 125L, "976e2d2b-1a9e-4a1b-99c9-f63eed15dbed")
+        assertEquals(
+            "[SYNC]\nV=1\nFROM=VENTAS\nTO=SENEADMIN\nINST=976e2d2b-1a9e-4a1b-99c9-f63eed15dbed\n" +
+                "BATCH=000125\nN=2\n" +
+                "[EC] ID=E1-001|T=V|TS=1000|D=T1|P=12:2|TOT=50.00\n" +
+                "[EC] ID=E1-002|T=IE|TS=1001|P=12|Q=20\n" +
+                "[/SYNC]",
+            pkg
+        )
+    }
+
+    @Test
+    fun buildPackageWithoutEventsIsNull() {
+        assertNull(SeneSyncCore.buildPackage(emptyList(), 1L, "instalacion"))
+    }
+
+    @Test
+    fun buildPackageWithoutInstallationOmitsInst() {
+        val pkg = SeneSyncCore.buildPackage(
+            listOf("[EC] ID=E1-001|T=V|TS=1000|TOT=10.00"), 1L, ""
+        )
+        assertTrue(pkg!!.contains("BATCH=000001"))
+        assertFalse(pkg.contains("INST="))
+    }
+
+    @Test
+    fun parseAckFull() {
+        val ack = SeneSyncCore.parseAck("ACK\nBATCH=000125\nOK=E1-001,E1-002,E1-003\nERROR=\n")
+        assertEquals("000125", ack.batch)
+        assertEquals(listOf("E1-001", "E1-002", "E1-003"), ack.ok)
+        assertTrue(ack.errors.isEmpty())
+    }
+
+    @Test
+    fun parseAckPartialKeepsErrors() {
+        val ack = SeneSyncCore.parseAck("ACK\nBATCH=000125\nOK=E1-001,E1-002\nERROR=E1-003\n")
+        assertEquals(listOf("E1-001", "E1-002"), ack.ok)
+        assertEquals(listOf("E1-003"), ack.errors)
+    }
+
+    @Test
+    fun applyAckRemovesOnlyConfirmed() {
+        val events = listOf(
+            "[EC] ID=E1-001|T=V|TS=1000|TOT=10.00",
+            "[EC] ID=E1-002|T=IE|TS=1001|P=12|Q=20",
+            "[EC] ID=E1-003|T=PD|TS=1002|P=18|Q=2"
+        )
+        // Solo E1-001 y E1-002 confirmados: E1-003 (fallido) queda pendiente.
+        val remaining = SeneSyncCore.applyAckToList(events, listOf("E1-001", "E1-002"))
+        assertEquals(1, remaining.size)
+        assertEquals("E1-003", SeneSyncCore.eventIdOf(remaining[0]))
+    }
+
+    @Test
+    fun applyAckWithNoOkKeepsEverything() {
+        val events = listOf("[EC] ID=E1-001|T=V|TS=1000|TOT=10.00")
+        assertEquals(events, SeneSyncCore.applyAckToList(events, emptyList()))
+    }
+
+    @Test
+    fun receivingSameEventTwiceDoesNotDuplicate() {
+        val line = "[EC] ID=E1-001|T=V|TS=1000|D=T1|P=12:2|TOT=50.00"
+        val once = SeneSyncCore.dedupeAdd(emptyList(), line)
+        val twice = SeneSyncCore.dedupeAdd(once, line)
+        assertEquals(1, twice.size)
+        assertEquals(line, twice[0])
+    }
+
+    @Test
+    fun differentEventsAreBothKept() {
+        val a = "[EC] ID=E1-001|T=V|TS=1000|TOT=10.00"
+        val b = "[EC] ID=E1-002|T=V|TS=1001|TOT=20.00"
+        val both = SeneSyncCore.dedupeAdd(SeneSyncCore.dedupeAdd(emptyList(), a), b)
+        assertEquals(2, both.size)
+    }
+}

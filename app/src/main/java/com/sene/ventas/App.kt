@@ -314,8 +314,8 @@ private object InventoryArchive {
   return target
  }
  private fun writeInventory(stream:java.io.OutputStream,products:JSONArray){
-  val out=StringBuilder("INVENTARIO_SENE_V1\nActualizado: ").append(stamp()).append("\nCódigo | Producto | Precio | Existencia | Pasillo | Estante")
-  for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;out.append("\n").append(p.optString("code")).append(" | ").append(p.optString("name")).append(" | ").append(p.optDouble("price")).append(" | ").append(p.optInt("stock")).append(" | ").append(p.optString("aisle")).append(" | ").append(p.optString("shelf"))}
+  val out=StringBuilder("INVENTARIO_SENE_V1\nActualizado: ").append(stamp()).append("\nCódigo | Producto | Precio | Existencia | Pasillo | Estante | Categoría")
+  for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;out.append("\n").append(p.optString("code")).append(" | ").append(p.optString("name")).append(" | ").append(p.optDouble("price")).append(" | ").append(p.optInt("stock")).append(" | ").append(p.optString("aisle")).append(" | ").append(p.optString("shelf")).append(" | ").append(p.optString("category"))}
   stream.use{it.write(out.toString().toByteArray(Charsets.UTF_8))}
  }
  fun save(activity:Activity,products:JSONArray,employeeId:String?=null,workerName:String=""):Boolean {
@@ -385,7 +385,7 @@ private object InventoryReader {
    val price=parseAmount(parts[2])
    val stock=Regex("-?\\d+").find(parts[3])?.value?.toIntOrNull()
    if(parts[0].isNotBlank()&&parts[1].isNotBlank()&&price!=null&&stock!=null){
-    products.put(JSONObject().put("code",parts[0]).put("name",parts[1]).put("price",price).put("stock",stock).put("aisle",parts.getOrElse(4){""}).put("shelf",parts.getOrElse(5){""}))
+    products.put(JSONObject().put("code",parts[0]).put("name",parts[1]).put("price",price).put("stock",stock).put("aisle",parts.getOrElse(4){""}).put("shelf",parts.getOrElse(5){""}).put("category",parts.getOrElse(6){""}))
    }
   }
   if(products.length()==0)throw java.io.IOException("El TXT se reconoció como inventario SENE, pero no se encontraron filas válidas. Se esperaba: Código | Producto | Precio | Existencia")
@@ -439,7 +439,7 @@ private object InventoryReader {
      if(line.startsWith("Actualizado:",true)||line.startsWith("Código",true)||line.equals("INVENTARIO_SENE_V1",true))return@forEach
      val parts=line.split("|").map{it.trim()};if(parts.size<4)return@forEach
      val price=parseAmount(parts[2]);val stock=Regex("-?\\d+").find(parts[3])?.value?.toIntOrNull()
-     if(parts[0].isNotBlank()&&parts[1].isNotBlank()&&price!=null&&stock!=null)products.put(JSONObject().put("code",parts[0]).put("name",parts[1]).put("price",price).put("stock",stock).put("aisle",parts.getOrElse(4){""}).put("shelf",parts.getOrElse(5){""}))
+     if(parts[0].isNotBlank()&&parts[1].isNotBlank()&&price!=null&&stock!=null)products.put(JSONObject().put("code",parts[0]).put("name",parts[1]).put("price",price).put("stock",stock).put("aisle",parts.getOrElse(4){""}).put("shelf",parts.getOrElse(5){""}).put("category",parts.getOrElse(6){""}))
     }
     if(products.length()>0){val updated=content.lineSequence().firstOrNull{it.startsWith("Actualizado: ")}?.removePrefix("Actualizado: ")?: "Fecha no indicada";candidates.add(InventorySnapshot("INVENTARIO-SENE",file.name,updated,products))}
    }catch(_:Exception){}
@@ -459,7 +459,7 @@ private object InventoryReader {
      if(line.startsWith("Actualizado:",true)||line.startsWith("Código",true)||line.equals("INVENTARIO_SENE_V1",true))return@forEach
      val parts=line.split("|").map{it.trim()};if(parts.size<4)return@forEach
      val price=parseAmount(parts[2]);val stock=Regex("-?\\d+").find(parts[3])?.value?.toIntOrNull()
-     if(parts[0].isNotBlank()&&parts[1].isNotBlank()&&price!=null&&stock!=null)products.put(JSONObject().put("code",parts[0]).put("name",parts[1]).put("price",price).put("stock",stock).put("aisle",parts.getOrElse(4){""}).put("shelf",parts.getOrElse(5){""}))
+     if(parts[0].isNotBlank()&&parts[1].isNotBlank()&&price!=null&&stock!=null)products.put(JSONObject().put("code",parts[0]).put("name",parts[1]).put("price",price).put("stock",stock).put("aisle",parts.getOrElse(4){""}).put("shelf",parts.getOrElse(5){""}).put("category",parts.getOrElse(6){""}))
     }
     if(products.length()>0){val updated=content.lineSequence().firstOrNull{it.startsWith("Actualizado: ")}?.removePrefix("Actualizado: ")?: "Fecha no indicada";candidates.add(InventorySnapshot("INVENTARIO-SENE / TRABAJADORES / $key / INVENTARIOS",file.name,updated,products))}
    }catch(_:Exception){}
@@ -488,9 +488,9 @@ class InicioTurnoActivity:FragmentActivity(){
   }
   internetClockHandler.postDelayed(this,1000L)
  }}
- private var pendingStartAfterWhatsApp=false
+ private var shiftStartReady=false
  private var refreshAfterPatron=false
- override fun onResume(){super.onResume();if(::internetLabel.isInitialized)enforceLicenseGate(this){};if(pendingStartAfterWhatsApp){pendingStartAfterWhatsApp=false;startActivity(Intent(this,MainActivity::class.java));finish()}else if(refreshAfterPatron){refreshAfterPatron=false;draw()}}
+ override fun onResume(){super.onResume();if(::internetLabel.isInitialized)enforceLicenseGate(this){};if(shiftStartReady){shiftStartReady=false;startActivity(Intent(this,MainActivity::class.java));finish()}else if(refreshAfterPatron){refreshAfterPatron=false;draw()}}
  override fun onCreate(b:Bundle?){super.onCreate(b);Protection.requireActivation(this){continueAfterAuthorization()}}
  private fun continueAfterAuthorization(){enforceLicenseGate(this){if(Store.shift(this)!=null){startActivity(Intent(this,MainActivity::class.java));finish();return@enforceLicenseGate};draw();consultInternetTime()}}
  private fun consultInternetTime(){
@@ -571,17 +571,16 @@ class InicioTurnoActivity:FragmentActivity(){
    val payDayName=employeeConfig?.let{dayNames.getOrElse(it.payDay){"-"}}?: "Pendiente de configurar"
    val shift=JSONObject().put("shiftId",UUID.randomUUID().toString()).put("reportCount",0).put("employeeId",workerId).put("worker",worker).put("phone",phone).put("cash",parseAmount(cash)?:0.0).put("started",stamp()).put("startTs",now).put("workHours",hours).put("expectedEndTs",now+hours*3600000L).put("expectedEnd",SimpleDateFormat("dd/MM/yyyy HH:mm:ss",Locale("es","MX")).format(Date(now+hours*3600000L))).put("lastReport",now).put("workDaysOfWeek",JSONArray().apply{employeeConfig?.workDaysOfWeek?.sorted()?.forEach{put(it)}}).put("weeklySalaryCents",employeeConfig?.weeklySalaryCents?:0L).put("payDay",employeeConfig?.payDay?:0)
    val report=StringBuilder("SENE-VENTAS - INICIO DE TURNO\nFecha y hora: ").append(stamp()).append("\nTrabajador: ").append(worker).append("\nNúmero del trabajador: ").append(phone).append("\nHoras de jornada: ").append(hours).append("\nDías laborales: ").append(workDays).append("\nSueldo semanal: ").append(employeeConfig?.let{EmployeePayroll.money(it.weeklySalaryCents)}?: "Pendiente de configurar").append("\nDía de pago: ").append(payDayName).append("\nCaja inicial: ").append(Store.money(shift.optDouble("cash"))).append("\nInventario SENE: carpeta ").append(latest).append("\nArchivo de inventario: ").append(newest).append("\nÚltima actualización del inventario: ").append(updated).append("\n\nINVENTARIO_SENE_V1\nCódigo | Producto | Precio | Existencia | Pasillo | Estante")
-   for(i in 0 until products.length()){val item=products.optJSONObject(i)?:continue;report.append("\n").append(item.optString("code")).append(" | ").append(item.optString("name")).append(" | ").append(Store.money(item.optDouble("price"))).append(" | ").append(item.optInt("stock")).append(" | ").append(item.optString("aisle")).append(" | ").append(item.optString("shelf"))}
+   for(i in 0 until products.length()){val item=products.optJSONObject(i)?:continue;report.append("\n").append(item.optString("code")).append(" | ").append(item.optString("name")).append(" | ").append(Store.money(item.optDouble("price"))).append(" | ").append(item.optInt("stock")).append(" | ").append(item.optString("aisle")).append(" | ").append(item.optString("shelf")).append(" | ").append(item.optString("category"))}
    val body=report.toString()+REPORT_BACKUP_NOTE
    if(savedTree!=null) saveTextBackup(this,savedTree,"SENE-VENTAS-INICIO",body,workerId,worker)
    else saveTextBackupLocal(this,"SENE-VENTAS-INICIO",body,workerId,worker)
    Store.saveShift(this,shift)
    if(!EmployeePayroll.recordShiftStart(this,workerId,now))msg("Aviso: no se pudo guardar el registro de asistencia local.")
-   // Abrir el chat directo del patrón con el reporte completo ya preparado para enviar.
-   val startEventKey=shift.optString("shiftId")+":START"
-   val encryptedStart=ReportCrypto.prepare(this,workerId,"INICIO_TURNO",body,startEventKey)
-   pendingStartAfterWhatsApp=openWhatsAppText(this,encryptedStart)
-   if(!pendingStartAfterWhatsApp)msg("El turno quedó registrado y el respaldo TXT está guardado en el teléfono, en SENE VENTAS / INVENTARIO SENE. Revisa el número de WhatsApp del patrón.")
+   // Apertura de caja [EC] CA: queda en cola para el paquete [SYNC] de cada 3 horas. Sin WhatsApp.
+   SeneSync.emitCashOpen(this,shift.optString("shiftId"),shift.optDouble("cash"),now)
+   shiftStartReady=true
+   msg("Turno iniciado. Reporte guardado en el teléfono.")
   }catch(e:Exception){AlertDialog.Builder(this).setTitle("No se pudo iniciar el turno").setMessage("No se pudo guardar el respaldo en INVENTARIO SENE. Verifica que la carpeta esté disponible y tenga permisos de escritura.\n\nDetalle: "+(e.message?:"Error desconocido.")).setPositiveButton("IR A SOY PATRÓN"){_,_->pin{startActivity(Intent(this,PatronActivity::class.java))}}.setNegativeButton("Cerrar",null).show()}
  }
  override fun onActivityResult(r:Int,c:Int,d:Intent?){super.onActivityResult(r,c,d);if(r==START_INVENTORY_TREE_REQUEST&&c==RESULT_OK){val tree=d?.data?:return;try{contentResolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION);getSharedPreferences("sene_ventas_local",0).edit().putString("report_tree_uri",tree.toString()).apply();WorkerProfiles.all(this).forEach{WorkerArchive.ensureProfileFolders(this,it.id,it.name)};createShiftReport(pendingWorkerId,pendingWorker,pendingWorkerPhone,pendingCash,tree)}catch(e:Exception){msg("No se pudo guardar el acceso a Inventario SENE: "+(e.message?:"error"))}}}
@@ -667,13 +666,10 @@ class MainActivity:FragmentActivity(){
   }
   salesClockHandler.postDelayed(this,1000L)
  }}
- private val ticket=linkedMapOf<String,Int>();private var scanningTicketCorrection=false;private var correctionStage=0;private var correctionTicketId="";private var correctionAction="";private var correctionOriginalCode="";private lateinit var code:EditText;private lateinit var paid:EditText;private lateinit var ticketView:LinearLayout;private lateinit var totalView:TextView;private lateinit var sell:Button;private val h=Handler(Looper.getMainLooper())
+ private val ticket=linkedMapOf<String,Int>();private var scanningTicketCorrection=false;private var correctionStage=0;private var correctionTicketId="";private var correctionAction="";private var correctionOriginalCode="";private lateinit var code:EditText;private lateinit var paid:EditText;private lateinit var ticketView:LinearLayout;private lateinit var totalView:TextView;private lateinit var sell:Button;private var searchQuery="";private var selectedCategory="Todos";private lateinit var gridContainer:LinearLayout;private lateinit var cartTitle:TextView;private lateinit var chipsRow:LinearLayout;private val h=Handler(Looper.getMainLooper())
  private var reportDialog:AlertDialog?=null
  private lateinit var countdownView:TextView
  private var pendingFinalReport=false
- private var pendingShareUri:Uri?=null
- private var pendingFinalShare=false
- private var confirmingReport=false
  private var refreshAfterPatron=false
  private var overtimeDialog:AlertDialog?=null
  private val lock=object:Runnable{override fun run(){
@@ -684,10 +680,10 @@ class MainActivity:FragmentActivity(){
   }
   h.postDelayed(this,1000)
  }}
- private fun updateReportCountdown(){if(!::countdownView.isInitialized)return;val s=Store.shift(this)?:return;val remaining=(10800000L-(System.currentTimeMillis()-s.optLong("lastReport",System.currentTimeMillis()))).coerceAtLeast(0L);if(remaining==0L){countdownView.text="\u26A0 REPORTE PENDIENTE: ENV\u00CDA PARA CONTINUAR";countdownView.setTextColor(0xFFB3261E.toInt());sell.isEnabled=false;sell.alpha=0.45f}else{val total=remaining/1000;val hh=total/3600;val mm=(total%3600)/60;val ss=total%60;countdownView.text=String.format(Locale.US,"SIGUIENTE REPORTE EN: %02d:%02d:%02d",hh,mm,ss);countdownView.setTextColor(0xFF168B45.toInt())}}
+ private fun updateReportCountdown(){if(!::countdownView.isInitialized)return;val s=Store.shift(this)?:return;val remaining=(10800000L-(System.currentTimeMillis()-s.optLong("lastReport",System.currentTimeMillis()))).coerceAtLeast(0L);if(remaining==0L){countdownView.text="\u26A0 REPORTE PENDIENTE: GUARDA PARA CONTINUAR";countdownView.setTextColor(0xFFB3261E.toInt());sell.isEnabled=false;sell.alpha=0.45f}else{val total=remaining/1000;val hh=total/3600;val mm=(total%3600)/60;val ss=total%60;countdownView.text=String.format(Locale.US,"SIGUIENTE REPORTE EN: %02d:%02d:%02d",hh,mm,ss);countdownView.setTextColor(0xFF168B45.toInt())}}
  private fun due():Boolean{val s=Store.shift(this)?:return false;return System.currentTimeMillis()-s.optLong("lastReport",System.currentTimeMillis())>=10800000}
  override fun onCreate(b:Bundle?){super.onCreate(b);enforceLicenseGate(this){if(Store.shift(this)==null){startActivity(Intent(this,InicioTurnoActivity::class.java));finish();return@enforceLicenseGate};draw();h.post(lock);salesClockHandler.post(salesClockTick);refreshSalesInternetClock();if(intent.getBooleanExtra("admin_force_close",false))h.post{requestAdminForceClose()}}}
- override fun onResume(){super.onResume();if(::salesDeviceClock.isInitialized){enforceLicenseGate(this){};salesClockHandler.removeCallbacks(salesClockTick);salesClockHandler.post(salesClockTick)};if(::salesInternetClock.isInitialized)refreshSalesInternetClock();if(pendingShareUri!=null)h.post{confirmReportSent()}else if(refreshAfterPatron){refreshAfterPatron=false;draw()}else if(::sell.isInitialized){if(due())h.post{showReportAlert()};h.post{checkScheduledWorkdayEnd()}}}
+ override fun onResume(){super.onResume();if(::salesDeviceClock.isInitialized){enforceLicenseGate(this){};salesClockHandler.removeCallbacks(salesClockTick);salesClockHandler.post(salesClockTick)};if(::salesInternetClock.isInitialized)refreshSalesInternetClock();if(refreshAfterPatron){refreshAfterPatron=false;draw()}else if(::sell.isInitialized){if(due())h.post{showReportAlert()};h.post{checkScheduledWorkdayEnd()}}}
  override fun onDestroy(){h.removeCallbacks(lock);salesClockHandler.removeCallbacks(salesClockTick);salesClockHandler.removeCallbacks(salesInternetClockTick);super.onDestroy()}
  private fun refreshSalesInternetClock(){
   salesInternetText="Consultando…"
@@ -707,7 +703,7 @@ class MainActivity:FragmentActivity(){
    }
   }.start()
  }
- private fun showReportAlert(){if(reportDialog?.isShowing==true)return;reportDialog=AlertDialog.Builder(this).setTitle("REPORTE CADA 3 HORAS").setMessage("Envía el documento de movimientos por WhatsApp para continuar trabajando.").setCancelable(false).setPositiveButton("ENVIAR"){_,_->sendReport(false)}.create().also{it.setCanceledOnTouchOutside(false);it.show();it.window?.setLayout(-1,-2)}}
+ private fun showReportAlert(){if(reportDialog?.isShowing==true)return;reportDialog=AlertDialog.Builder(this).setTitle("REPORTE CADA 3 HORAS").setMessage("Guarda el reporte de movimientos para continuar trabajando. El reporte se envía al servidor cada 3 horas.").setCancelable(false).setPositiveButton("GUARDAR REPORTE"){_,_->sendReport(false)}.create().also{it.setCanceledOnTouchOutside(false);it.show();it.window?.setLayout(-1,-2)}}
  private var selectedPrinterAddress:String?=null
  private var printerSocket:BluetoothSocket?=null
  private val printerSppUuid=UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -898,6 +894,7 @@ class MainActivity:FragmentActivity(){
   if(newCode==correctionOriginalCode){msg("Seleccionaste el mismo producto. No hay cambios que registrar.");correctionStage=0;return}
   if(newCode!=null || !damaged)oldProduct!!.put("stock",oldProduct!!.optInt("stock")+1)
   if(newCode==null && damaged){val prefs=getSharedPreferences("sene_ventas_local",0);val damagedList=try{JSONArray(prefs.getString("damaged_products","[]")?:"[]")}catch(_:Exception){JSONArray()};damagedList.put(JSONObject().put("code",correctionOriginalCode).put("name",sold.optString("name")).put("qty",1).put("price",oldPrice).put("time",stamp()).put("reason",reason).put("ticketId",correctionTicketId).put("worker",(Store.shift(this)?:JSONObject()).optString("worker")));prefs.edit().putString("damaged_products",damagedList.toString()).apply()}
+  if(newCode==null&&damaged)SeneSync.emitDamaged(this,correctionOriginalCode,1,reason,correctionTicketId,Store.shift(this)?.optString("employeeId").orEmpty())
   val now=System.currentTimeMillis();val time=stamp();val worker=(Store.shift(this)?:JSONObject()).optString("worker")
   val movements=ArrayList<JSONObject>()
   if(newProduct==null){
@@ -987,7 +984,7 @@ class MainActivity:FragmentActivity(){
   val shift=Store.shift(this)?:return
   val reason=input("Especifica el motivo obligatorio",true)
   val dialog=AlertDialog.Builder(this).setTitle("CAMBIAR DE PERFIL")
-   .setMessage("Al continuar se cerrará tu turno actual, se generará tu reporte y se avisará al patrón por WhatsApp. Este cierre se reflejará en tu nómina.")
+   .setMessage("Al continuar se cerrará tu turno actual, se generará tu reporte y se guardará para enviarlo al servidor. Este cierre se reflejará en tu nómina.")
    .setView(reason).setPositiveButton("CONTINUAR",null).setNegativeButton("CANCELAR",null).create()
   dialog.setOnShowListener{dialog.getButton(-1).setOnClickListener{
    val why=reason.text.toString().trim()
@@ -1035,6 +1032,7 @@ class MainActivity:FragmentActivity(){
   option("MI NÓMINA","Consultar sueldo, descuentos e historial"){startActivity(Intent(this,PayrollEmployeeActivity::class.java))}
   option("MI JORNADA LABORAL","Consultar entrada, salida estimada y tiempo restante"){showWorkday()}
   option("CAMBIAR DE PERFIL","Cerrar tu turno antes de tiempo, indicar el motivo y avisar al patrón"){requestEarlyProfileChange()}
+   option("CONTACTAR AL PATRÓN","Escribirle al patrón por WhatsApp"){openWhatsAppText(this,"")}
   dialog.show()
  }
  private fun showToolsMenu(){
@@ -1151,6 +1149,11 @@ class MainActivity:FragmentActivity(){
   v.addView(button("ESCANEAR PRODUCTO"){openScanner()})
   code=input("Código de barras");v.addView(code)
   v.addView(button("AGREGAR AL TICKET",false){addCode(code.text.toString());code.setText("")})
+  v.addView(TextView(this).apply{text="PRODUCTOS";textSize=20f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);setPadding(dp(4),dp(14),dp(4),dp(6))})
+  val searchBox=input("Buscar producto o escanear");searchBox.setText(searchQuery);searchBox.addTextChangedListener(object:android.text.TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){searchQuery=s.toString();refreshGrid()};override fun afterTextChanged(s:android.text.Editable?){}});v.addView(searchBox)
+  val chipsScroll=android.widget.HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false};chipsRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setPadding(dp(2),dp(4),dp(2),dp(4))};chipsScroll.addView(chipsRow);v.addView(chipsScroll)
+  gridContainer=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};v.addView(gridContainer)
+  cartTitle=TextView(this).apply{text="CARRITO (0)";textSize=18f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);setPadding(dp(4),dp(14),dp(4),dp(6))};v.addView(cartTitle)
   ticketView=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8));background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER)};v.addView(ticketView)
   paid=input("¿Con cuánto te pagan?",true);v.addView(paid)
   totalView=txt("TOTAL: $0.00\nCambio: $0.00 | Falta: $0.00",22f);v.addView(totalView)
@@ -1170,7 +1173,7 @@ class MainActivity:FragmentActivity(){
   }
   v.addView(powerButton("FINALIZAR TURNO"){requestFinishWorkday()})
   v.addView(button("MI TURNO",false){showMyTurnMenu()})
-  display(v);refresh();updateReportCountdown();sell.isEnabled=!due();installSeneAdvisor()
+  display(v);refresh();refreshChips();refreshGrid();updateReportCountdown();sell.isEnabled=!due();installSeneAdvisor()
  }
 private fun reviewScannedCodes(codes:ArrayList<String>){
   if(codes.isEmpty()){msg("No se escanearon productos");return}
@@ -1218,12 +1221,60 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    val x=p.optJSONObject(i)?:continue
    if(x.optString("code")==c){
     if(x.optInt("stock")<=0){offerSupplierInventory(c,x.optString("name"));return}
-    val current=ticket[c]?:0;if(current>=x.optInt("stock")){msg("No puedes agregar más unidades. Stock disponible: "+x.optInt("stock"));return};ticket[c]=current+1;refresh();return
+    val current=ticket[c]?:0;if(current>=x.optInt("stock")){msg("No puedes agregar más unidades. Stock disponible: "+x.optInt("stock"));return};ticket[c]=current+1;refresh();refreshGrid();return
    }
   }
   offerSupplierInventory(c,null)
  }
- private fun refresh(){if(!::ticketView.isInitialized)return;val p=Store.products(this);ticketView.removeAllViews();var sum=0.0;if(ticket.isEmpty())ticketView.addView(TextView(this).apply{text="Ticket vacío";textSize=16f;setTextColor(SENE_MUTED);setPadding(dp(8),dp(8),dp(8),dp(8))});for((c,q) in ticket.toMap()){var product:JSONObject?=null;for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==c){product=x;break}};val x=product?:continue;val sub=x.optDouble("price")*q;sum+=sub;val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(4),dp(6),dp(4),dp(6))};val name=TextView(this).apply{text=x.optString("name")+"\n"+Store.money(x.optDouble("price"))+" c/u";textSize=13f;setTextColor(SENE_TEXT)};row.addView(name,LinearLayout.LayoutParams(0,-2,1f));val minus=Button(this).apply{text="−";textSize=18f;minWidth=dp(42);setOnClickListener{val n=(ticket[c]?:0)-1;if(n<=0)ticket.remove(c)else ticket[c]=n;refresh()}};row.addView(minus);row.addView(TextView(this).apply{text=q.toString();textSize=16f;gravity=Gravity.CENTER;setTextColor(SENE_TEXT);setPadding(dp(8),0,dp(8),0)});val plus=Button(this).apply{text="+";textSize=18f;minWidth=dp(42);setOnClickListener{val current=ticket[c]?:0;val stock=x.optInt("stock");if(current>=stock)msg("No puedes agregar más unidades. Stock disponible: $stock")else{ticket[c]=current+1;refresh()}}};row.addView(plus);ticketView.addView(row);ticketView.addView(View(this).apply{setBackgroundColor(SENE_BORDER)},LinearLayout.LayoutParams(-1,dp(1)))};val entered=parseAmount(paid.text.toString());val diff=(entered?:0.0)-sum;totalView.text="TOTAL: "+Store.money(sum)+"\n"+if(diff>=0)"Cambio a dar: "+Store.money(diff) else "Falta: "+Store.money(-diff);if(::sell.isInitialized){val ready=entered!=null&&entered>=sum&&sum>0.0&&!due();sell.text="COBRAR";sell.background=if(ready)rounded(GREEN_MAIN,14)else GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(0xFFE53935.toInt(),0xFFB71C1C.toInt())).apply{cornerRadius=dp(14).toFloat()};sell.setTextColor(0xFFFFFFFF.toInt());sell.isEnabled=!due();sell.alpha=if(due())0.45f else 1f};if(::paid.isInitialized&&entered!=null)paid.background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER)}
+ private fun refresh(){if(!::ticketView.isInitialized)return;val p=Store.products(this);ticketView.removeAllViews();var sum=0.0;if(ticket.isEmpty())ticketView.addView(TextView(this).apply{text="Ticket vacío";textSize=16f;setTextColor(SENE_MUTED);setPadding(dp(8),dp(8),dp(8),dp(8))});for((c,q) in ticket.toMap()){var product:JSONObject?=null;for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==c){product=x;break}};val x=product?:continue;val sub=x.optDouble("price")*q;sum+=sub;val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(4),dp(6),dp(4),dp(6))};val name=TextView(this).apply{text=x.optString("name")+"\n"+Store.money(x.optDouble("price"))+" c/u";textSize=13f;setTextColor(SENE_TEXT)};row.addView(name,LinearLayout.LayoutParams(0,-2,1f));val minus=Button(this).apply{text="−";textSize=18f;minWidth=dp(42);setOnClickListener{val n=(ticket[c]?:0)-1;if(n<=0)ticket.remove(c)else ticket[c]=n;refresh();refreshGrid()}};row.addView(minus);row.addView(TextView(this).apply{text=q.toString();textSize=16f;gravity=Gravity.CENTER;setTextColor(SENE_TEXT);setPadding(dp(8),0,dp(8),0)});val plus=Button(this).apply{text="+";textSize=18f;minWidth=dp(42);setOnClickListener{val current=ticket[c]?:0;val stock=x.optInt("stock");if(current>=stock)msg("No puedes agregar más unidades. Stock disponible: $stock")else{ticket[c]=current+1;refresh();refreshGrid()}}};row.addView(plus);ticketView.addView(row);ticketView.addView(View(this).apply{setBackgroundColor(SENE_BORDER)},LinearLayout.LayoutParams(-1,dp(1)))};val entered=parseAmount(paid.text.toString());val diff=(entered?:0.0)-sum;totalView.text="TOTAL: "+Store.money(sum)+"\n"+if(diff>=0)"Cambio a dar: "+Store.money(diff) else "Falta: "+Store.money(-diff);if(::sell.isInitialized){val ready=entered!=null&&entered>=sum&&sum>0.0&&!due();sell.text="COBRAR";sell.background=if(ready)rounded(GREEN_MAIN,14)else GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(0xFFE53935.toInt(),0xFFB71C1C.toInt())).apply{cornerRadius=dp(14).toFloat()};sell.setTextColor(0xFFFFFFFF.toInt());sell.isEnabled=!due();sell.alpha=if(due())0.45f else 1f};if(::paid.isInitialized&&entered!=null)paid.background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER);if(::cartTitle.isInitialized)cartTitle.text="CARRITO ("+ticket.values.sum()+")"}
+
+ private fun refreshChips(){
+  if(!::chipsRow.isInitialized)return
+  chipsRow.removeAllViews()
+  val categories=mutableListOf<String>()
+  val products=Store.products(this)
+  for(i in 0 until products.length()){val c=products.optJSONObject(i)?.optString("category")?.trim().orEmpty();if(c.isNotBlank()&&!categories.contains(c))categories.add(c)}
+  val ordered=listOf("Todos")+categories.sorted()
+  for(cat in ordered){
+   val selected=cat==selectedCategory
+   val b=Button(this).apply{text=cat;textSize=14f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(if(selected)-1 else SENE_TEXT);background=if(selected)rounded(GREEN_MAIN,20)else rounded(0xFFFFFFFF.toInt(),20,SENE_BORDER);setPadding(dp(16),dp(8),dp(16),dp(8));setOnClickListener{selectedCategory=cat;refreshChips();refreshGrid()}}
+   chipsRow.addView(b,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(8)})
+  }
+ }
+ private fun refreshGrid(){
+  if(!::gridContainer.isInitialized)return
+  gridContainer.removeAllViews()
+  val products=Store.products(this)
+  val filtered=ArrayList<JSONObject>()
+  for(i in 0 until products.length()){
+   val x=products.optJSONObject(i)?:continue
+   if(selectedCategory!="Todos"&&x.optString("category")!=selectedCategory)continue
+   if(searchQuery.isNotBlank()){
+    val q=searchQuery.trim().lowercase()
+    if(!x.optString("name").lowercase().contains(q)&&!x.optString("code").lowercase().contains(q))continue
+   }
+   filtered.add(x)
+  }
+  if(filtered.isEmpty()){
+   gridContainer.addView(TextView(this).apply{text=if(products.length()==0)"Sin productos registrados" else "Sin productos en esta búsqueda";textSize=15f;setTextColor(SENE_MUTED);gravity=Gravity.CENTER;setPadding(dp(8),dp(16),dp(8),dp(16))})
+   return
+  }
+  var row:LinearLayout?=null
+  for((index,item) in filtered.withIndex()){
+   if(index%2==0){row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL};gridContainer.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})}
+   row!!.addView(productCard(item),LinearLayout.LayoutParams(0,-2,1f).apply{if(index%2==0)marginEnd=dp(5) else marginStart=dp(5)})
+  }
+ }
+ private fun productCard(item:JSONObject):LinearLayout{
+  val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(12),dp(12),dp(12));background=GradientDrawable().apply{setColor(0xFFFFFFFF.toInt());cornerRadius=dp(14).toFloat();setStroke(dp(1),SENE_BORDER)}}
+  val stock=item.optInt("stock")
+  card.addView(TextView(this).apply{text=item.optString("name").take(1).uppercase();textSize=20f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(GREEN_DARK);gravity=Gravity.CENTER;background=rounded(SENE_TINT,40);setPadding(dp(8),dp(10),dp(8),dp(10))})
+  card.addView(TextView(this).apply{text=item.optString("name");textSize=14f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);setPadding(0,dp(8),0,dp(2));maxLines=2})
+  card.addView(TextView(this).apply{text=Store.money(item.optDouble("price"));textSize=16f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(GREEN_MAIN);setPadding(0,0,0,dp(2))})
+  card.addView(TextView(this).apply{text=if(stock>0)"Stock: $stock" else "Sin existencia";textSize=12f;setTextColor(if(stock>0)SENE_MUTED else 0xFFB3261E.toInt());setPadding(0,0,0,dp(8))})
+  card.addView(Button(this).apply{text="+";textSize=20f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(-1);background=rounded(GREEN_MAIN,12);setOnClickListener{addCode(item.optString("code"))}},LinearLayout.LayoutParams(-1,-2))
+  return card
+ }
  private fun sellTicket(){
   if(due()){showReportAlert();return}
   if(ticket.isEmpty()){msg("Ticket vacío. Escanea un producto.");return}
@@ -1249,6 +1300,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
     .put("worker",shift.optString("worker")).put("employeeId",shift.optString("employeeId")).put("type","SALE"))
   }
   Store.saveProducts(this,products);Store.addSales(this,saleItems)
+  SeneSync.emitSale(this,ticketId,list.map{it.first.optString("code") to it.second},total,shift.optString("employeeId"),shift.optString("shiftId"),saleTs)
   val count=list.size
   ticket.clear();paid.setText("")
   showTicketQr(ticketId,total,saleItems)
@@ -1305,8 +1357,6 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
   }
   completeReport(final,Uri.parse(saved))
  }
- private var pendingReportText:String?=null
- private var pendingReportEventKey:String=""
  private fun saveReportToPhone(){
   val intent=Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
    addCategory(Intent.CATEGORY_OPENABLE)
@@ -1332,42 +1382,24 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    }
    val body=(if(closureNote.isNotBlank())closureNote+"\n" else "")+file.readText(Charsets.UTF_8)+REPORT_BACKUP_NOTE
    file.writeText(body,Charsets.UTF_8)
-   val dailyUri=saveDailyReport(tree,file,s.optString("employeeId"),s.optString("worker"))
-   pendingShareUri=dailyUri
-   val stableShiftId=s.optString("shiftId").ifBlank { UUID.randomUUID().toString().also { s.put("shiftId",it); Store.saveShift(this,s) } }
-   val eventKey=if(final) "$stableShiftId:CLOSE" else "$stableShiftId:REPORT:${s.optInt("reportCount",0)}"
-   pendingReportEventKey=eventKey
-   pendingReportText=ReportCrypto.prepare(this,s.optString("employeeId"),if(final)"CIERRE_TURNO" else "REPORTE_TURNO",body,eventKey)
-   // Guardar primero el mensaje cifrado en almacenamiento privado local de la APK.
-   val encryptedFolder=java.io.File(getExternalFilesDir(null)?:filesDir,"REPORTES-CIFRADOS")
-   if(!encryptedFolder.exists()&&!encryptedFolder.mkdirs())throw java.io.IOException("No se pudo crear la carpeta local de reportes cifrados")
-   val safeEvent=eventKey.replace(Regex("[^A-Za-z0-9._-]"),"_")
-   val encryptedFile=java.io.File(encryptedFolder,"$safeEvent.txt")
-   encryptedFile.writeText(pendingReportText?:throw java.io.IOException("No se generó el reporte cifrado"),Charsets.UTF_8)
-   if(!encryptedFile.isFile||encryptedFile.length()==0L)throw java.io.IOException("No se pudo verificar el reporte cifrado guardado")
-   pendingFinalShare=final
-   launchPendingReportShare()
+   saveDailyReport(tree,file,s.optString("employeeId"),s.optString("worker"))
+   // Paquete [SYNC] con los eventos pendientes (protocolo v1, diccionario
+   // docs/DICCIONARIO-SYNC-v1.md). Sin WhatsApp. Transporte al servidor
+   // PENDIENTE: el paquete queda guardado en SYNC-PENDIENTES/ y los
+   // eventos siguen pendientes hasta el ACK.
+   SeneSync.buildAndSavePackage(this,ActivationApi.installationId(this))
+   finishReportLocally(final)
   }catch(e:Exception){msg("No se pudo guardar el reporte. No se cerró el turno ni se reactivaron las ventas: "+(e.message?:"error"))}
  }
- private fun launchPendingReportShare(){
-  val body=pendingReportText?:return
-  openWhatsAppText(this,body)
- }
- private fun confirmReportSent(){
-  if(confirmingReport||pendingShareUri==null)return
-  confirmingReport=true
-  AlertDialog.Builder(this).setTitle("Confirmar envío del reporte")
-   .setMessage("¿Ya enviaste el reporte escrito por WhatsApp? El respaldo TXT completo ya está guardado en INVENTARIO SENE. Las ventas seguirán bloqueadas hasta que confirmes.")
-   .setCancelable(false)
-   .setPositiveButton("SÍ, YA LO ENVIÉ"){_,_->
-    confirmingReport=false
-    val final=pendingFinalShare;pendingShareUri=null;pendingReportText=null
-    val shift=Store.shift(this)
-    if(final){shift?.let{active->active.optString("employeeId").takeIf{id->id.isNotBlank()}?.let{id->EmployeePayroll.recordShiftEnd(this,id,active.optLong("closingTs",System.currentTimeMillis()),active.optString("closingReason"),active.optString("closingBy"),active.optBoolean("completedWorkday",false))}};Store.saveShift(this,null);if(pendingReportEventKey.isNotBlank())ReportCrypto.markSent(this,pendingReportEventKey);pendingReportEventKey="";ticket.clear();startActivity(Intent(this,InicioTurnoActivity::class.java));finish()}
-    else if(shift!=null){shift.put("lastReport",System.currentTimeMillis()).put("reportCount",shift.optInt("reportCount",0)+1);Store.saveShift(this,shift);if(pendingReportEventKey.isNotBlank())ReportCrypto.markSent(this,pendingReportEventKey);pendingReportEventKey="";reportDialog?.dismiss();sell.isEnabled=true;sell.alpha=1f;updateReportCountdown();msg("Envío confirmado. Puedes continuar trabajando.")}
-   }
-   .setNegativeButton("VOLVER A ENVIAR"){_,_->confirmingReport=false;launchPendingReportShare()}
-   .show()
+ private fun finishReportLocally(final:Boolean){
+  val shift=Store.shift(this)
+  if(final){
+   shift?.let{active->active.optString("employeeId").takeIf{id->id.isNotBlank()}?.let{id->EmployeePayroll.recordShiftEnd(this,id,active.optLong("closingTs",System.currentTimeMillis()),active.optString("closingReason"),active.optString("closingBy"),active.optBoolean("completedWorkday",false))}}
+   shift?.let{active->SeneSync.emitCashClose(this,active.optString("shiftId"),Store.cashBalance(this),active.optLong("closingTs",System.currentTimeMillis()))}
+   Store.saveShift(this,null);ticket.clear();startActivity(Intent(this,InicioTurnoActivity::class.java));finish()
+  } else if(shift!=null){
+   shift.put("lastReport",System.currentTimeMillis()).put("reportCount",shift.optInt("reportCount",0)+1);Store.saveShift(this,shift);reportDialog?.dismiss();sell.isEnabled=true;sell.alpha=1f;updateReportCountdown();msg("Reporte guardado en el teléfono. Pendiente de envío al servidor.")
+  }
  }
  private fun saveDailyReport(tree:Uri,source:java.io.File,employeeId:String="",workerName:String=""):Uri{
   val resolver=contentResolver
@@ -1409,14 +1441,14 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
 }
 
 class AgregarInventarioActivity:Activity(){
- private lateinit var code:EditText;private lateinit var name:EditText;private lateinit var price:EditText;private lateinit var qty:EditText;private lateinit var providerPayment:EditText;private var existing:JSONObject?=null
+ private lateinit var code:EditText;private lateinit var name:EditText;private lateinit var price:EditText;private lateinit var qty:EditText;private lateinit var providerPayment:EditText;private lateinit var category:EditText;private var existing:JSONObject?=null
  override fun onCreate(b:Bundle?){super.onCreate(b);draw();intent.getStringExtra("prefill_code")?.takeIf{it.isNotBlank()}?.let{code.setText(it);find()}}
  private lateinit var deviceClock:TextView;private lateinit var internetClock:TextView;private val clockHandler=Handler(Looper.getMainLooper());private val clockTick=object:Runnable{override fun run(){if(::deviceClock.isInitialized)deviceClock.text="Hora del celular: "+stamp();clockHandler.postDelayed(this,1000)}}
  override fun onResume(){super.onResume();if(::deviceClock.isInitialized)clockHandler.post(clockTick)}
  override fun onPause(){clockHandler.removeCallbacks(clockTick);super.onPause()}
  private fun consultProviderInternetTime(forceRefresh:Boolean=false){internetClock.text="Hora de Internet: consultando…";Thread{val value=if(forceRefresh)InternetTimeCache.refreshNow(this){internetTimeMillis()}else InternetTimeCache.currentTimeMillis(this){internetTimeMillis()};val text=value?.let{SimpleDateFormat("dd/MM/yyyy HH:mm:ss",Locale("es","MX")).format(Date(it))}?: "No disponible";runOnUiThread{if(::internetClock.isInitialized)internetClock.text="Hora de Internet: "+text}}.start()}
- private fun draw(){val v=page("Agregar Inventario - Llegó proveedor");deviceClock=txt("Hora del celular: "+stamp(),14f);internetClock=txt("Hora de Internet: consultando…",14f);v.addView(deviceClock);v.addView(internetClock);v.addView(txt("CAJA DISPONIBLE: "+Store.money(Store.cashBalance(this)),17f));v.addView(button("ACTUALIZAR HORA DE INTERNET",false){consultProviderInternetTime(true)});code=input("Escanea o escribe código");name=input("Descripción del producto");price=input("Precio de venta $",true);qty=input("¿Cuántos llegaron del proveedor?",true);providerPayment=input("¿Cuánto pagarás al proveedor? $",true);v.addView(code);v.addView(button("ESCANEAR CÓDIGO"){openScanner()});v.addView(button("Buscar producto",false){find()});v.addView(name);v.addView(price);v.addView(qty);v.addView(providerPayment);v.addView(txt("El pago se descontará de la caja al guardar. Si no pagarás ahora, escribe 0.",13f));v.addView(button("Continuar y confirmar"){confirm()});v.addView(button("Volver",false){finish()});display(v);consultProviderInternetTime()}
- private fun find(){existing=null;val p=Store.products(this);for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==code.text.toString())existing=x};if(existing!=null){name.setText(existing!!.optString("name"));price.setText(existing!!.optDouble("price").toString());price.isEnabled=false;msg("Producto existente. El precio no se puede cambiar.")}else{price.isEnabled=true;name.setText("");price.setText("");msg("Producto nuevo. Captura descripción y precio.")}}
+ private fun draw(){val v=page("Agregar Inventario - Llegó proveedor");deviceClock=txt("Hora del celular: "+stamp(),14f);internetClock=txt("Hora de Internet: consultando…",14f);v.addView(deviceClock);v.addView(internetClock);v.addView(txt("CAJA DISPONIBLE: "+Store.money(Store.cashBalance(this)),17f));v.addView(button("ACTUALIZAR HORA DE INTERNET",false){consultProviderInternetTime(true)});code=input("Escanea o escribe código");name=input("Descripción del producto");price=input("Precio de venta $",true);qty=input("¿Cuántos llegaron del proveedor?",true);providerPayment=input("¿Cuánto pagarás al proveedor? $",true);category=input("Categoría (opcional, ej. Bebidas)");v.addView(code);v.addView(button("ESCANEAR CÓDIGO"){openScanner()});v.addView(button("Buscar producto",false){find()});v.addView(name);v.addView(price);v.addView(qty);v.addView(providerPayment);v.addView(category);v.addView(txt("El pago se descontará de la caja al guardar. Si no pagarás ahora, escribe 0.",13f));v.addView(button("Continuar y confirmar"){confirm()});v.addView(button("Volver",false){finish()});display(v);consultProviderInternetTime()}
+ private fun find(){existing=null;val p=Store.products(this);for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==code.text.toString())existing=x};if(existing!=null){name.setText(existing!!.optString("name"));price.setText(existing!!.optDouble("price").toString());category.setText(existing!!.optString("category"));price.isEnabled=false;msg("Producto existente. El precio no se puede cambiar.")}else{price.isEnabled=true;name.setText("");price.setText("");category.setText("");msg("Producto nuevo. Captura descripción y precio.")}}
  private fun confirm(){val q=qty.text.toString().toIntOrNull();val payment=if(providerPayment.text.isBlank())0.0 else parseAmount(providerPayment.text.toString());val cash=Store.cashBalance(this);if(code.text.isBlank()||q==null||q<1){msg("Revisa código y cantidad");return};if(payment==null||payment<0){msg("Captura un pago válido");return};if(payment>cash){msg("El pago supera la caja disponible ("+Store.money(cash)+"). No se puede registrar.");return};if(existing==null&&(name.text.isBlank()||parseAmount(price.text.toString())==null)){msg("Captura descripción y precio");return};val old=existing?.optInt("stock")?:0;val summary="Código: "+code.text+"\nDescripción: "+name.text+"\nPrecio: "+price.text+"\nStock actual: "+old+"\nCantidad que llegó: "+q+"\nStock nuevo: "+(old+q)+"\n\nPago al proveedor: "+Store.money(payment)+"\nCaja antes del pago: "+Store.money(cash)+"\nCaja después del pago: "+Store.money(cash-payment)+"\n\nASEGÚRATE DE QUE LA CANTIDAD Y EL PAGO SEAN CORRECTOS. ESTA ACCIÓN NO SE PUEDE DESHACER."
  AlertDialog.Builder(this).setTitle("Confirmación 1 de 2").setMessage(summary).setPositiveButton("Sí, la cantidad es correcta"){_,_->AlertDialog.Builder(this).setTitle("¿Estás 100% seguro?").setMessage("Última oportunidad para revisar. Si guardas, ya no se puede deshacer.").setPositiveButton("SÍ, GUARDAR - YA REVISÉ"){_,_->save(q,payment)}.setNegativeButton("NO, ME EQUIVOQUÉ - REVISAR",null).show()}.setNegativeButton("No, revisar cantidad",null).show()}
  private fun presentCode(products:JSONArray,codeValue:String):Boolean{for(i in 0 until products.length())if(products.optJSONObject(i)?.optString("code")==codeValue)return true;return false}
@@ -1430,14 +1462,14 @@ class AgregarInventarioActivity:Activity(){
    p.optJSONObject(index)!!.put("stock",p.optJSONObject(index)!!.optInt("stock")+q)
   }else{
    if(presentCode(p,code.text.toString().trim())){msg("Ese código ya existe. Busca el producto antes de agregar.");return}
-   p.put(JSONObject().put("code",code.text.toString().trim()).put("name",label).put("price",price.text.toString().toDouble()).put("stock",q))
+   p.put(JSONObject().put("code",code.text.toString().trim()).put("name",label).put("price",price.text.toString().toDouble()).put("stock",q).put("category",category.text.toString().trim()))
   }
   // El permiso de la carpeta INVENTARIO SENE pertenece al teléfono del patrón.
   // El trabajador debe poder registrar la recepción en su propio dispositivo sin bloquearse por ese permiso.
-  val backup=StringBuilder("INVENTARIO_SENE_V1\\nActualizado: ").append(stamp()).append("\\nCódigo | Producto | Precio | Existencia | Pasillo | Estante")
+  val backup=StringBuilder("INVENTARIO_SENE_V1\\nActualizado: ").append(stamp()).append("\\nCódigo | Producto | Precio | Existencia | Pasillo | Estante | Categoría")
   for(i in 0 until p.length()){
    val item=p.optJSONObject(i)?:continue
-   backup.append("\\n").append(item.optString("code")).append(" | ").append(item.optString("name")).append(" | ").append(item.optDouble("price")).append(" | ").append(item.optInt("stock")).append(" | ").append(item.optString("aisle")).append(" | ").append(item.optString("shelf"))
+   backup.append("\\n").append(item.optString("code")).append(" | ").append(item.optString("name")).append(" | ").append(item.optDouble("price")).append(" | ").append(item.optInt("stock")).append(" | ").append(item.optString("aisle")).append(" | ").append(item.optString("shelf")).append(" | ").append(item.optString("category"))
   }
   var savedInSharedFolder=false
   val tree=getSharedPreferences("sene_ventas_local",0).getString("report_tree_uri",null)
@@ -1446,6 +1478,7 @@ class AgregarInventarioActivity:Activity(){
    if(!savedInSharedFolder){val active=Store.shift(this);saveTextBackupLocal(this,"SENE-INGRESO-PROVEEDOR",backup.toString(),active?.optString("employeeId").orEmpty(),active?.optString("worker").orEmpty())}
   }catch(e:Exception){msg("No se pudo crear el respaldo local: "+(e.message?:"error"));return}
   Store.saveProducts(this,p)
+  SeneSync.emitInventoryIn(this,code.text.toString().trim(),q,Store.shift(this)?.optString("employeeId").orEmpty())
   val s=Store.shift(this)?:JSONObject()
   val now=System.currentTimeMillis()
   val time=stamp()
@@ -1491,7 +1524,7 @@ class PatronActivity:FragmentActivity(){
   v.addView(adminTag("CAMBIAR PIN DE SOY PATRÓN","Actualiza tu clave privada"){changePatronPin()})
   v.addView(adminTag("HACER PRIMER INVENTARIO","Registrar el inventario inicial",0xFF25845A.toInt()){openFirstInventory()})
   v.addView(adminTag("AGREGAR O MODIFICAR PRODUCTO","Editar productos y existencias"){product()})
-  v.addView(adminTag("CAMBIAR NÚMERO DE WHATSAPP","Número para recibir reportes"){val e=input("Número con código de país");e.setText(Store.phone(this));AlertDialog.Builder(this).setTitle("WhatsApp para reportes").setView(e).setPositiveButton("Guardar"){_,_->Store.setPhone(this,e.text.toString().filter{it.isDigit()});msg("Número guardado")}.setNegativeButton("Cancelar",null).show()})
+  v.addView(adminTag("CAMBIAR NÚMERO DE CONTACTO","Número de contacto al que tus trabajadores podrán contactarte"){val e=input("Número con código de país");e.setText(Store.phone(this));AlertDialog.Builder(this).setTitle("Número de contacto").setView(e).setPositiveButton("Guardar"){_,_->Store.setPhone(this,e.text.toString().filter{it.isDigit()});msg("Número guardado")}.setNegativeButton("Cancelar",null).show()})
   v.addView(adminTag("CONECTAR MI MUSE","Tu asistente con tus datos"){startActivity(Intent(this,MuseConnectActivity::class.java))})
   v.addView(adminTag("CONSULTAR NÓMINA","Revisar nóminas de los trabajadores"){startActivity(Intent(this,PayrollAdminActivity::class.java))})
   v.addView(adminTag("VER INVENTARIO ACTUAL","Consultar productos, precios y existencias"){inventory()})
@@ -1542,22 +1575,22 @@ class PatronActivity:FragmentActivity(){
   val root=page("Primer inventario");root.addView(txt("Escanea cada producto y captura su descripción, cantidad inicial y precio. Pulsa AGREGAR PRODUCTO para incluirlo en la lista."))
   val code=input("Código de barras / código del producto");firstInventoryCode=code
   val name=input("Descripción del producto");val qty=input("Cantidad inicial",true);val price=input("Precio de venta $",true)
-  val aisle=input("Pasillo (opcional)");val shelf=input("Número de estante (opcional)",true)
-  root.addView(code);root.addView(button("ESCANEAR PRODUCTO"){openScanner()});root.addView(name);root.addView(qty);root.addView(price);root.addView(aisle);root.addView(shelf)
+  val aisle=input("Pasillo (opcional)");val shelf=input("Número de estante (opcional)",true);val category=input("Categoría (opcional, ej. Bebidas)")
+  root.addView(code);root.addView(button("ESCANEAR PRODUCTO"){openScanner()});root.addView(name);root.addView(qty);root.addView(price);root.addView(aisle);root.addView(shelf);root.addView(category)
   val list=LinearLayout(this).apply{orientation=1};val count=txt("Productos agregados: 0",15f);root.addView(count);root.addView(list)
   root.addView(button("AGREGAR PRODUCTO"){
    val q=qty.text.toString().toIntOrNull();val p=parseAmount(price.text.toString())
    if(code.text.isBlank()||name.text.isBlank()||q==null||q<0||p==null||p<0){msg("Captura código, descripción, cantidad y precio válidos");return@button}
    for(i in 0 until firstInventoryItems.length())if(firstInventoryItems.optJSONObject(i)?.optString("code")==code.text.toString().trim()){msg("Ese código ya está en la lista");return@button}
-   firstInventoryItems.put(JSONObject().put("code",code.text.toString().trim()).put("name",name.text.toString().trim()).put("stock",q).put("price",p).put("aisle",aisle.text.toString().trim()).put("shelf",shelf.text.toString().trim()))
+   firstInventoryItems.put(JSONObject().put("code",code.text.toString().trim()).put("name",name.text.toString().trim()).put("stock",q).put("price",p).put("aisle",aisle.text.toString().trim()).put("shelf",shelf.text.toString().trim()).put("category",category.text.toString().trim()))
    val location=listOf(aisle.text.toString().trim().takeIf{it.isNotBlank()}?.let{"Pasillo $it"},shelf.text.toString().trim().takeIf{it.isNotBlank()}?.let{"Estante $it"}).filterNotNull().joinToString(" · ").ifBlank{"Ubicación no indicada"}
    list.addView(txt(code.text.toString()+" | "+name.text.toString()+"\nCantidad: "+q+"   Precio: "+Store.money(p)+"\n"+location,14f));count.text="Productos agregados: "+firstInventoryItems.length()
-   code.setText("");name.setText("");qty.setText("");price.setText("");aisle.setText("");shelf.setText("");code.requestFocus()
+   code.setText("");name.setText("");qty.setText("");price.setText("");aisle.setText("");shelf.setText("");category.setText("");code.requestFocus()
   })
   root.addView(button("GUARDAR INVENTARIO"){
    if(firstInventoryItems.length()==0){msg("Agrega por lo menos un producto antes de guardar");return@button}
    AlertDialog.Builder(this).setTitle("Guardar inventario").setMessage("Se guardarán "+firstInventoryItems.length()+" productos en INVENTARIO SENE con la fecha y hora actuales. ¿Continuar?")
-    .setPositiveButton("GUARDAR"){_,_->try{if(InventoryArchive.save(this,firstInventoryItems)){Store.saveProducts(this,firstInventoryItems);getSharedPreferences("sene_ventas_local",0).edit().putBoolean("first_inventory_created",true).apply();msg("Inventario guardado correctamente en INVENTARIO SENE");draw()}else msg("No se pudo guardar. Verifica el acceso a INVENTARIO SENE.")}catch(e:Exception){msg("Error al guardar: "+(e.message?:"desconocido"))}}
+    .setPositiveButton("GUARDAR"){_,_->try{if(InventoryArchive.save(this,firstInventoryItems)){Store.saveProducts(this,firstInventoryItems);emitFirstInventoryEvents();getSharedPreferences("sene_ventas_local",0).edit().putBoolean("first_inventory_created",true).apply();msg("Inventario guardado correctamente en INVENTARIO SENE");draw()}else msg("No se pudo guardar. Verifica el acceso a INVENTARIO SENE.")}catch(e:Exception){msg("Error al guardar: "+(e.message?:"desconocido"))}}
     .setNegativeButton("Revisar",null).show()
   })
   root.addView(button("VOLVER",false){draw()});display(root)
@@ -1571,18 +1604,25 @@ class PatronActivity:FragmentActivity(){
    .setPositiveButton("ENCENDER ESCÁNER"){_,_->openScanner()}
    .setNegativeButton("Cancelar",null).show()
  }
+ private fun emitFirstInventoryEvents(){
+  // Stock inicial [EC] SI por producto: fija la existencia en SeneAdmin (no suma).
+  for(i in 0 until firstInventoryItems.length()){
+   val p=firstInventoryItems.optJSONObject(i)?:continue
+   SeneSync.emitStockInitial(this,p.optString("code"),p.optString("name"),p.optDouble("price"),p.optString("category"),p.optInt("stock"))
+  }
+ }
  private fun showProductActions(codeValue:String){
   val products=Store.products(this)
   var found:JSONObject?=null
   for(i in 0 until products.length()){val item=products.optJSONObject(i);if(item?.optString("code")==codeValue){found=item;break}}
   if(found==null){
    val name=input("Descripción del producto");val price=input("Precio de venta $",true);val stock=input("Existencia inicial",true)
-   val aisle=input("Pasillo (opcional)");val shelf=input("Número de estante (opcional)",true)
-   val box=LinearLayout(this).apply{orientation=1;setPadding(dp(18),dp(8),dp(18),dp(8));addView(txt("Código escaneado: "+codeValue));addView(name);addView(price);addView(stock);addView(aisle);addView(shelf)}
+   val aisle=input("Pasillo (opcional)");val shelf=input("Número de estante (opcional)",true);val category=input("Categoría (opcional, ej. Bebidas)")
+   val box=LinearLayout(this).apply{orientation=1;setPadding(dp(18),dp(8),dp(18),dp(8));addView(txt("Código escaneado: "+codeValue));addView(name);addView(price);addView(stock);addView(aisle);addView(shelf);addView(category)}
    AlertDialog.Builder(this).setTitle("Producto nuevo").setView(box).setPositiveButton("GUARDAR"){_,_->
     val p=parseAmount(price.text.toString());val q=stock.text.toString().toIntOrNull()
     if(name.text.isBlank()||p==null||p<0||q==null||q<0){msg("Completa descripción, precio y existencia válidos");return@setPositiveButton}
-    products.put(JSONObject().put("code",codeValue).put("name",name.text.toString().trim()).put("price",p).put("stock",q).put("aisle",aisle.text.toString().trim()).put("shelf",shelf.text.toString().trim()))
+    products.put(JSONObject().put("code",codeValue).put("name",name.text.toString().trim()).put("price",p).put("stock",q).put("aisle",aisle.text.toString().trim()).put("shelf",shelf.text.toString().trim()).put("category",category.text.toString().trim()))
     Store.saveProducts(this,products);saveInventorySnapshot();msg("Producto nuevo agregado")
    }.setNegativeButton("Cancelar",null).show()
    return
@@ -1590,12 +1630,13 @@ class PatronActivity:FragmentActivity(){
   val details=found!!
   AlertDialog.Builder(this).setTitle(details.optString("name"))
    .setMessage("Código: "+codeValue+"\nPrecio: "+Store.money(details.optDouble("price"))+"\nExistencia: "+details.optInt("stock"))
-   .setItems(arrayOf("AGREGAR MÁS","QUITAR PRODUCTO","MODIFICAR PRECIO","MODIFICAR PASILLO / ESTANTE")){_,which->
+   .setItems(arrayOf("AGREGAR MÁS","QUITAR PRODUCTO","MODIFICAR PRECIO","MODIFICAR PASILLO / ESTANTE","MODIFICAR CATEGORÍA")){_,which->
     when(which){
      0->adjustStock(codeValue,details,true)
      1->adjustStock(codeValue,details,false)
      2->changeProductPrice(codeValue,details)
      3->changeProductLocation(codeValue,details)
+     4->changeProductCategory(codeValue,details)
     }
    }.setNegativeButton("Cancelar",null).show()
  }
@@ -1609,6 +1650,14 @@ class PatronActivity:FragmentActivity(){
    Store.saveProducts(this,products);saveInventorySnapshot();msg("Ubicación actualizada")
   }.setNegativeButton("Cancelar",null).show()
  }
+ private fun changeProductCategory(codeValue:String,item:JSONObject){
+  val category=input("Categoría (ej. Bebidas, Snacks, Limpieza)").apply{setText(item.optString("category"))}
+  AlertDialog.Builder(this).setTitle("Categoría del producto").setView(category).setPositiveButton("GUARDAR"){_,_->
+   val products=Store.products(this)
+   for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;if(p.optString("code")==codeValue){p.put("category",category.text.toString().trim());break}}
+   Store.saveProducts(this,products);saveInventorySnapshot();SeneSync.emitCatalog(this,codeValue,item.optDouble("price"),category.text.toString().trim());msg("Categoría actualizada")
+  }.setNegativeButton("Cancelar",null).show()
+ }
  private fun adjustStock(codeValue:String,item:JSONObject,add:Boolean){
   val amount=input(if(add)"Cantidad que deseas agregar" else "Cantidad que deseas quitar",true)
   AlertDialog.Builder(this).setTitle(if(add)"Agregar existencia" else "Quitar existencia").setView(amount)
@@ -1620,6 +1669,7 @@ class PatronActivity:FragmentActivity(){
     val products=Store.products(this)
     for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;if(p.optString("code")==codeValue){p.put("stock",current+(if(add)q else -q));break}}
     Store.saveProducts(this,products);saveInventorySnapshot()
+    if(add)SeneSync.emitInventoryIn(this,codeValue,q,Store.shift(this)?.optString("employeeId").orEmpty()) else SeneSync.emitInventoryOut(this,codeValue,q,Store.shift(this)?.optString("employeeId").orEmpty())
     Store.addMove(this,JSONObject().put("time",stamp()).put("text",(if(add)"AJUSTE PATRÓN: +" else "AJUSTE PATRÓN: -")+q+" "+item.optString("name")))
     msg(if(add)"Existencia agregada" else "Existencia retirada")
    }.setNegativeButton("Cancelar",null).show()
@@ -1631,7 +1681,7 @@ class PatronActivity:FragmentActivity(){
    if(value==null||value<0){msg("Escribe un precio válido");return@setPositiveButton}
    val products=Store.products(this)
    for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;if(p.optString("code")==codeValue){p.put("price",value);break}}
-   Store.saveProducts(this,products);saveInventorySnapshot();msg("Precio actualizado")
+   Store.saveProducts(this,products);saveInventorySnapshot();SeneSync.emitCatalog(this,codeValue,value,item.optString("category"));msg("Precio actualizado")
   }.setNegativeButton("Cancelar",null).show()
  }
  private fun inventory(){
@@ -1973,7 +2023,7 @@ object ReportFile {
   for(i in 0 until moves.length()){val x=moves.optJSONObject(i)?:continue;if(x.optLong("ts",0L)>=shift.optLong("startTs",0L) && (x.optString("employeeId")==shift.optString("employeeId") || (x.optString("employeeId").isBlank() && shift.optString("employeeId").isBlank())))out.append("\n").append(x.optString("time")).append(" | ").append(x.optString("text"))}
   out.append("\n\nETIQUETA: EXISTENCIAS ACTUALES")
   val products=data.optJSONArray("products") ?: org.json.JSONArray()
-  for(i in 0 until products.length()){val x=products.optJSONObject(i)?:continue;out.append("\nPRODUCTO: ").append(x.optString("name")).append("\nCÓDIGO: ").append(x.optString("code")).append(" | PRECIO: ").append(Store.money(x.optDouble("price"))).append(" | STOCK: ").append(x.optInt("stock")).append("\nPASILLO: ").append(x.optString("aisle").ifBlank{"No indicado"}).append(" | ESTANTE: ").append(x.optString("shelf").ifBlank{"No indicado"})}
+  for(i in 0 until products.length()){val x=products.optJSONObject(i)?:continue;out.append("\nPRODUCTO: ").append(x.optString("name")).append("\nCÓDIGO: ").append(x.optString("code")).append(" | PRECIO: ").append(Store.money(x.optDouble("price"))).append(" | STOCK: ").append(x.optInt("stock")).append("\nPASILLO: ").append(x.optString("aisle").ifBlank{"No indicado"}).append(" | ESTANTE: ").append(x.optString("shelf").ifBlank{"No indicado"}).append(" | CATEGORÍA: ").append(x.optString("category").ifBlank{"No indicada"})}
   val workerId=shift.optString("employeeId")
   val dir=if(workerId.isNotBlank())WorkerArchive.localReportsFolder(c,workerId,shift.optString("worker")) else (c.getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS) ?: c.filesDir)
   if(!dir.exists()&&!dir.mkdirs())throw java.io.IOException("No se pudo crear la carpeta local del reporte")

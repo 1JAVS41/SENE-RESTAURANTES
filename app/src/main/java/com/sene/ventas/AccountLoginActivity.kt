@@ -17,7 +17,7 @@ class AccountLoginActivity : Activity() {
                 return
             }
             val phone = EditText(activity).apply {
-                hint = "Número de WhatsApp con lada y código de país"
+                hint = "Número de contacto con lada y código de país"
                 textSize = 16f
                 inputType = android.text.InputType.TYPE_CLASS_PHONE
                 setSingleLine(true)
@@ -27,7 +27,7 @@ class AccountLoginActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 setPadding((20 * resources.displayMetrics.density).toInt(), (8 * resources.displayMetrics.density).toInt(), (20 * resources.displayMetrics.density).toInt(), (4 * resources.displayMetrics.density).toInt())
                 addView(TextView(activity).apply {
-                    text = "Registra el número de WhatsApp donde recibirás los reportes de tus trabajadores."
+                    text = "Registra el número de contacto al que tus trabajadores podrán contactarte."
                     textSize = 15f
                     setTextColor(SENE_TEXT)
                 })
@@ -40,7 +40,7 @@ class AccountLoginActivity : Activity() {
                 addView(phone)
             }
             val dialog = AlertDialog.Builder(activity)
-                .setTitle("WHATSAPP PARA REPORTES")
+                .setTitle("NÚMERO DE CONTACTO")
                 .setView(content)
                 .setCancelable(false)
                 .setPositiveButton("GUARDAR Y CONTINUAR", null)
