@@ -47,7 +47,7 @@ object SeneSyncCore {
 
     /** Quita |, saltos de línea y espacios sobrantes; recorta a 120 caracteres. */
     fun sanitize(value: String): String =
-        value.replace('|', ' ').replace('\n', ' ').replace('\r', ' ').trim().take(120)
+        value.replace('|', ' ').replace('\n', ' ').replace('\r', ' ').replace(Regex("\\s+"), " ").trim().take(120)
 
     /** Dinero en pesos con 2 decimales, sin comas ni símbolo ($350.00 -> "350.00"). */
     fun money(value: Double): String =
