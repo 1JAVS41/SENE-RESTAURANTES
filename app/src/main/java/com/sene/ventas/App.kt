@@ -579,6 +579,10 @@ class InicioTurnoActivity:FragmentActivity(){
    if(!EmployeePayroll.recordShiftStart(this,workerId,now))msg("Aviso: no se pudo guardar el registro de asistencia local.")
    // Apertura de caja [EC] CA: se envía luego luego al iniciar el turno.
    SeneSync.emitCashOpen(this,shift.optString("shiftId"),shift.optDouble("cash"),now)
+   // Perfiles registrados antes del evento TR: se reenvían al iniciar el turno
+   // para que viajen sin tener que guardarlos uno por uno. SeneAdmin actualiza
+   // por EMP, así que repetirlo no duplica nada.
+   try{WorkerProfiles.all(this).forEach{existingProfile->EmployeePayroll.config(this,existingProfile.id)?.let{existingCfg->try{SeneSync.emitWorkerProfile(this,existingProfile,existingCfg)}catch(_:Exception){}}}}catch(_:Exception){}
    // Envío automático al iniciar el turno: paquete [SYNC] con lo pendiente,
    // best-effort en segundo plano; si no hay nada pendiente no se manda nada.
    // El try/catch garantiza que un fallo del envío jamás impida iniciar el turno.
