@@ -577,8 +577,16 @@ class InicioTurnoActivity:FragmentActivity(){
    else saveTextBackupLocal(this,"SENE-VENTAS-INICIO",body,workerId,worker)
    Store.saveShift(this,shift)
    if(!EmployeePayroll.recordShiftStart(this,workerId,now))msg("Aviso: no se pudo guardar el registro de asistencia local.")
-   // Apertura de caja [EC] CA: queda en cola para el paquete [SYNC] de cada 3 horas. Sin WhatsApp.
+   // Apertura de caja [EC] CA: se envía luego luego al iniciar el turno.
    SeneSync.emitCashOpen(this,shift.optString("shiftId"),shift.optDouble("cash"),now)
+   // Envío automático al iniciar el turno: paquete [SYNC] con lo pendiente,
+   // best-effort en segundo plano; si no hay nada pendiente no se manda nada.
+   // El try/catch garantiza que un fallo del envío jamás impida iniciar el turno.
+   try{
+    val startSyncInstallationId=ActivationApi.installationId(this)
+    val startSyncPackage=SeneSync.buildAndSavePackage(this,startSyncInstallationId)
+    if(startSyncPackage!=null)SyncTransport.sendPackageBestEffort(this,startSyncPackage,startSyncInstallationId)
+   }catch(_:Exception){}
    shiftStartReady=true
    msg("Turno iniciado. Reporte guardado en el teléfono.")
   }catch(e:Exception){AlertDialog.Builder(this).setTitle("No se pudo iniciar el turno").setMessage("No se pudo guardar el respaldo en INVENTARIO SENE. Verifica que la carpeta esté disponible y tenga permisos de escritura.\n\nDetalle: "+(e.message?:"Error desconocido.")).setPositiveButton("IR A SOY PATRÓN"){_,_->pin{startActivity(Intent(this,PatronActivity::class.java))}}.setNegativeButton("Cerrar",null).show()}
@@ -1388,6 +1396,11 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    // en SYNC-PENDIENTES/ y SyncTransport lo envía al servidor en segundo
    // plano (best-effort: nunca bloquea ni rompe nada); los eventos siguen
    // pendientes hasta el ACK.
+   // Cierre de caja [EC] CC: se emite ANTES de construir el paquete para que
+   // viaje en el paquete que se manda al cerrar el turno (antes se emitía
+   // después, en finishReportLocally, y quedaba esperando hasta 3 horas).
+   // Solo al cerrar (final); los reportes intermedios no cierran la caja.
+   if(final)SeneSync.emitCashClose(this,s.optString("shiftId"),Store.cashBalance(this),s.optLong("closingTs",System.currentTimeMillis()))
    val syncInstallationId=ActivationApi.installationId(this)
    val syncPackage=SeneSync.buildAndSavePackage(this,syncInstallationId)
    if(syncPackage!=null)SyncTransport.sendPackageBestEffort(this,syncPackage,syncInstallationId)
@@ -1398,7 +1411,6 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
   val shift=Store.shift(this)
   if(final){
    shift?.let{active->active.optString("employeeId").takeIf{id->id.isNotBlank()}?.let{id->EmployeePayroll.recordShiftEnd(this,id,active.optLong("closingTs",System.currentTimeMillis()),active.optString("closingReason"),active.optString("closingBy"),active.optBoolean("completedWorkday",false))}}
-   shift?.let{active->SeneSync.emitCashClose(this,active.optString("shiftId"),Store.cashBalance(this),active.optLong("closingTs",System.currentTimeMillis()))}
    Store.saveShift(this,null);ticket.clear();startActivity(Intent(this,InicioTurnoActivity::class.java));finish()
   } else if(shift!=null){
    shift.put("lastReport",System.currentTimeMillis()).put("reportCount",shift.optInt("reportCount",0)+1);Store.saveShift(this,shift);reportDialog?.dismiss();sell.isEnabled=true;sell.alpha=1f;updateReportCountdown();msg("Reporte guardado en el teléfono. Pendiente de envío al servidor.")
