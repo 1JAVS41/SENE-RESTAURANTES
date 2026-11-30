@@ -1,7 +1,6 @@
 package com.sene.ventas
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -13,7 +12,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -27,93 +25,6 @@ class PaymentInfoActivity : Activity() {
             cornerRadius = dp(radius).toFloat()
             if (stroke != 0) setStroke(dp(1), stroke)
         }
-
-    private fun requestCodeDialog() {
-        val savedFolio = intent.getStringExtra("folio")?.takeIf { it.isNotBlank() } ?: ActivationApi.pendingFolio(this)
-        val folioField = EditText(this).apply {
-            hint = "Folio de tu solicitud"
-            setSingleLine(true)
-            setText(savedFolio)
-            textSize = 16f
-            setPadding(dp(16), dp(13), dp(16), dp(13))
-        }
-        val codeField = EditText(this).apply {
-            hint = "Código de activación de 10 caracteres"
-            isSingleLine = true
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-            setPadding(dp(16), dp(13), dp(16), dp(13))
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Validar activación")
-            .setMessage("Escribe el folio de tu solicitud y el código de 10 caracteres que recibiste después de verificar tu pago.")
-            .setView(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(20), 0, dp(20), 0)
-                addView(folioField)
-                addView(codeField)
-            })
-            .setPositiveButton("VALIDAR CÓDIGO", null)
-            .setNegativeButton("CANCELAR", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val folio = folioField.text.toString().trim().uppercase()
-                val code = codeField.text.toString().trim().uppercase()
-                if (folio.isBlank()) {
-                    folioField.error = "Escribe el folio de tu solicitud"
-                    return@setOnClickListener
-                }
-                if (code.length != 10) {
-                    codeField.error = "El código debe tener 10 caracteres"
-                    return@setOnClickListener
-                }
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
-                Thread {
-                    val result = try { ActivationApi.redeem(this, folio, code) }
-                    catch (_: Exception) { org.json.JSONObject().put("ok", false).put("message", "No se pudo conectar con SERVER-SENE.") }
-                    runOnUiThread {
-                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
-                        if (result.optBoolean("ok")) {
-                            ActivationApi.saveActivationCredential(this, folio, code, result.optString("expires_at"))
-                            ActivationApi.clearPending(this)
-                            dialog.dismiss()
-                            AlertDialog.Builder(this)
-                                .setTitle("SENE VENTAS VINCULADO")
-                                .setMessage("La suscripción quedó activada por 30 días.\nVence: " + result.optString("expires_at") +
-                                    "\n\nTU CÓDIGO DE ACTIVACIÓN: " + code +
-                                    "\nFOLIO: " + folio +
-                                    "\n\nIMPORTANTE: SERVER-SENE conserva el registro de esta licencia durante 33 días. Guarda este código y folio en un lugar seguro. También quedaron guardados cifrados en este dispositivo.")
-                                .setPositiveButton("COPIAR CÓDIGO") { _, _ ->
-                                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Código de activación SENE", code))
-                                    Toast.makeText(this, "Código copiado. Guárdalo en un lugar seguro.", Toast.LENGTH_LONG).show()
-                                    finish()
-                                }
-                                .setNegativeButton("CONTINUAR") { _, _ -> finish() }
-                                .show()
-                        } else {
-                            val error = result.optString("error")
-                            val message = result.optString("message").ifBlank {
-                                when (error) {
-                                    "CODIGO_INCORRECTO" -> "El código no coincide. Revisa los 10 caracteres e inténtalo otra vez."
-                                    "CODIGO_BLOQUEADO" -> "Se agotaron los intentos permitidos. Contacta al responsable."
-                                    "CODIGO_YA_UTILIZADO" -> "Este código ya fue utilizado."
-                                    "CODIGO_INVALIDADO" -> "Este código fue invalidado al generarse una solicitud nueva."
-                                    "DISPOSITIVO_NO_AUTORIZADO" -> "Este código pertenece a otro dispositivo."
-                                    "FOLIO_NO_ENCONTRADO" -> "No encontramos ese folio. Verifica tu solicitud."
-                                    else -> "No se pudo activar. Revisa el código y el folio."
-                                }
-                            }
-                            AlertDialog.Builder(this).setTitle("No se pudo validar")
-                                .setMessage(message)
-                                .setPositiveButton("ENTENDIDO", null).show()
-                        }
-                    }
-                }.start()
-            }
-        }
-        dialog.show()
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -239,16 +150,14 @@ class PaymentInfoActivity : Activity() {
         }
         root.addView(sendReceipt, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(8) })
 
-        val confirm = Button(this).apply {
-            text = "YA REALICÉ EL PAGO Y ENVIÉ EL COMPROBANTE"
-            isAllCaps = false
+        root.addView(TextView(this).apply {
+            text = "Cuando verifiquemos tu pago, te llegará tu QR por WhatsApp. Con ese QR activas tu licencia, sin escribir nada."
             textSize = 14f
-            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = rounded(0xFF149B35.toInt(), 16)
-            setOnClickListener { requestCodeDialog() }
-        }
-        root.addView(confirm, LinearLayout.LayoutParams(-1, dp(66)))
+            gravity = Gravity.CENTER
+            setTextColor(SENE_MUTED)
+            setPadding(dp(8), dp(10), dp(8), dp(4))
+        })
+
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(root) }
         setContentView(scroll)
     }
