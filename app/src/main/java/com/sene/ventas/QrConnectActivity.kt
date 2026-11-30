@@ -33,6 +33,14 @@ import java.util.Locale
  * (también llega por "compartir" desde WhatsApp, porque el QR está en
  * este mismo teléfono). Esta pantalla NO exige licencia activa para
  * abrirse: el QR es justamente lo que activa la licencia.
+ *
+ * Modo traspaso (EXTRA_MODE = MODE_TRANSFER, desde "YA SOY CLIENTE SENE"):
+ * el QR se hizo para el teléfono viejo, así que NO se exige que su
+ * installationId coincida con este teléfono y NO se valida vigencia
+ * (por orden del usuario el QR no caduca). El folio y el código del QR
+ * se usan con el endpoint de traspaso que ya existe. Los tokens del QR
+ * viejo pertenecen a la instalación vieja y NO se guardan: después del
+ * traspaso la conexión de Muse se recrea con un QR nuevo del dueño.
  */
 class QrConnectActivity : Activity() {
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
@@ -86,16 +94,18 @@ class QrConnectActivity : Activity() {
 
     private lateinit var content: LinearLayout
     private var connection: SeneQr.Connection? = null
+    private var isTransfer = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        isTransfer = intent?.getStringExtra(EXTRA_MODE) == MODE_TRANSFER
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(26))
             setBackgroundColor(0xFFF3F6FC.toInt())
         }
         content.addView(TextView(this).apply {
-            text = "CONECTAR CON QR"
+            text = if (isTransfer) "INICIAR SESIÓN CON QR" else "CONECTAR CON QR"
             textSize = 25f
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             setTextColor(0xFF173C7B.toInt())
@@ -115,13 +125,23 @@ class QrConnectActivity : Activity() {
 
     private fun drawMain() {
         while (content.childCount > 1) content.removeViewAt(1)
-        content.addView(body("Escanea el código QR que te llegó por WhatsApp. Con ese QR se activa tu licencia, se conecta tu Muse y se vincula SeneAdmin, sin escribir nada a mano."))
+        if (isTransfer) {
+            content.addView(body("Escanea el código QR que te mandó el dueño por WhatsApp. Con ese QR se transfiere tu licencia a este teléfono, sin escribir nada a mano."))
+            content.addView(note("El teléfono anterior perderá el acceso. Tu suscripción y fecha de vencimiento se conservan."))
+        } else {
+            content.addView(body("Escanea el código QR que te llegó por WhatsApp. Con ese QR se activa tu licencia, se conecta tu Muse y se vincula SeneAdmin, sin escribir nada a mano."))
+        }
         content.addView(section("1. Lee el QR"))
         content.addView(action("ESCANEAR CON LA CÁMARA") { startCameraScan() })
         content.addView(action("ELEGIR IMAGEN DE LA GALERÍA", false) { pickFromGallery() })
         content.addView(note("Si el QR te llegó por WhatsApp a este mismo teléfono, elige la imagen de la galería o compártela directamente a SENE VENTAS."))
-        content.addView(section("2. Activa y conecta"))
-        content.addView(body("Al leer el QR verás de qué negocio es y podrás activar todo de una vez."))
+        if (isTransfer) {
+            content.addView(section("2. Transfiere"))
+            content.addView(body("Al leer el QR verás de qué negocio es y podrás transferir tu licencia a este teléfono."))
+        } else {
+            content.addView(section("2. Activa y conecta"))
+            content.addView(body("Al leer el QR verás de qué negocio es y podrás activar todo de una vez."))
+        }
         content.addView(action("VOLVER", false) { finish() })
     }
 
@@ -205,8 +225,13 @@ class QrConnectActivity : Activity() {
         showWorking("Revisando el código QR…")
         Thread {
             val result = try {
-                val myId = ActivationApi.installationId(this)
-                Result.success(SeneQr.validate(text, myId, System.currentTimeMillis()))
+                // En traspaso el QR es del teléfono viejo: no se exige su
+                // installationId ni se valida vigencia (el QR no caduca).
+                val conn = if (isTransfer) SeneQr.validateForTransfer(text) else {
+                    val myId = ActivationApi.installationId(this)
+                    SeneQr.validate(text, myId, System.currentTimeMillis())
+                }
+                Result.success(conn)
             } catch (e: SeneQr.QrException) {
                 Result.failure<SeneQr.Connection>(e)
             } catch (_: Exception) {
@@ -227,15 +252,32 @@ class QrConnectActivity : Activity() {
     }
 
     private fun confirmAndActivate(conn: SeneQr.Connection) {
-        AlertDialog.Builder(this)
-            .setTitle("QR DE ${conn.business}")
-            .setMessage("Este QR es de tu negocio \"${conn.business}\".\n\nAl continuar se activa tu licencia, se guarda tu clave de Muse y tu clave compartida, sin escribir nada a mano.")
-            .setPositiveButton("ACTIVAR Y CONECTAR") { _, _ -> activate(conn) }
-            .setNegativeButton("CANCELAR", null)
-            .show()
+        if (isTransfer) {
+            AlertDialog.Builder(this)
+                .setTitle("QR DE ${conn.business}")
+                .setMessage(
+                    "Este QR es de tu negocio \"${conn.business}\".\n\n" +
+                    "Al continuar, este teléfono sustituirá al anterior: el dispositivo anterior perderá el acceso. Tu suscripción y fecha de vencimiento se conservan.\n\n" +
+                    "Tu Muse se conectará después: el dueño te mandará un QR nuevo para tu Muse en este teléfono."
+                )
+                .setPositiveButton("SÍ, TRANSFERIR") { _, _ -> activate(conn) }
+                .setNegativeButton("CANCELAR", null)
+                .show()
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("QR DE ${conn.business}")
+                .setMessage("Este QR es de tu negocio \"${conn.business}\".\n\nAl continuar se activa tu licencia, se guarda tu clave de Muse y tu clave compartida, sin escribir nada a mano.")
+                .setPositiveButton("ACTIVAR Y CONECTAR") { _, _ -> activate(conn) }
+                .setNegativeButton("CANCELAR", null)
+                .show()
+        }
     }
 
     private fun activate(conn: SeneQr.Connection) {
+        if (isTransfer) {
+            transfer(conn)
+            return
+        }
         showWorking("Activando tu licencia…")
         Thread {
             val result = try {
@@ -263,6 +305,70 @@ class QrConnectActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    // Traspaso a este teléfono nuevo: usa el folio y el código del QR con
+    // el endpoint de traspaso que ya existe. Los tokens del QR viejo
+    // (museReadToken, ingestToken) pertenecen a la instalación vieja y NO
+    // se guardan: la conexión de Muse se recrea con un QR nuevo del dueño.
+    private fun transfer(conn: SeneQr.Connection) {
+        showWorking("Transfiriendo tu licencia a este teléfono…")
+        Thread {
+            val result = try {
+                ActivationApi.transferAccountDevice(this, conn.folio, conn.code)
+            } catch (_: Exception) {
+                org.json.JSONObject().put("ok", false)
+                    .put("message", "No se pudo conectar con SERVER-SENE. Revisa tu conexión e inténtalo de nuevo.")
+            }
+            // Después de transferir hay que confirmar con el servidor, igual
+            // que en YA SOY CLIENTE SENE.
+            val status = if (result.optBoolean("ok")) try {
+                ActivationApi.subscriptionStatus(this)
+            } catch (_: Exception) {
+                null
+            } else null
+            runOnUiThread {
+                if (result.optBoolean("ok") && status?.optBoolean("active") == true) {
+                    getSharedPreferences("sene_account_transfer", MODE_PRIVATE).edit()
+                        .putBoolean("linked_successfully", true).apply()
+                    finishTransfer(status.optString("business_name", conn.business), status.optString("expires_at"))
+                } else {
+                    drawMain()
+                    AlertDialog.Builder(this).setTitle("No se pudo iniciar sesión")
+                        .setMessage(transferErrorMessage(result))
+                        .setPositiveButton("ENTENDIDO", null).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun finishTransfer(businessName: String, expiresAt: String) {
+        while (content.childCount > 1) content.removeViewAt(1)
+        content.addView(body("Inicio de sesión correcto.", true))
+        content.addView(body("Este dispositivo quedó vinculado a $businessName. El dispositivo anterior perdió el acceso. Tu suscripción y fecha de vencimiento se conservaron."))
+        if (expiresAt.isNotBlank()) {
+            val dateText = try {
+                SimpleDateFormat("dd/MM/yyyy", Locale("es", "MX"))
+                    .format(Date(ActivationApi.parseLicenseExpiryMillis(expiresAt)))
+            } catch (_: Exception) {
+                expiresAt
+            }
+            content.addView(body("Licencia activa hasta $dateText"))
+        }
+        content.addView(section("Tu Muse en este teléfono"))
+        content.addView(body("La conexión de Muse era del teléfono anterior. El dueño te mandará un QR nuevo para conectar tu Muse en este teléfono."))
+        content.addView(action("VOLVER", false) { finish() })
+    }
+
+    private fun transferErrorMessage(result: org.json.JSONObject): String {
+        val fromServer = result.optString("message")
+        if (fromServer.isNotBlank()) return fromServer
+        return when (result.optString("error")) {
+            "CODIGO_INCORRECTO" -> "El código no coincide. Pide un QR nuevo al dueño."
+            "CODIGO_BLOQUEADO" -> "Se agotaron los intentos permitidos. Contacta al responsable."
+            "FOLIO_NO_ENCONTRADO" -> "No encontramos ese folio. Pide un QR nuevo al dueño."
+            else -> "No se pudo transferir. Revisa tu conexión e inténtalo de nuevo, o pide un QR nuevo al dueño."
+        }
     }
 
     private fun finishConnection(conn: SeneQr.Connection, expiresAt: String, alreadyActive: Boolean) {
@@ -333,6 +439,8 @@ class QrConnectActivity : Activity() {
     }
 
     companion object {
+        const val EXTRA_MODE = "mode"
+        const val MODE_TRANSFER = "transfer"
         private const val CAMERA_QR_REQUEST = 7419
         private const val GALLERY_QR_REQUEST = 7420
         private const val SENEADMIN_REQUEST = 7421
