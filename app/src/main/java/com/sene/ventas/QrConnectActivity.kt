@@ -27,7 +27,7 @@ import java.util.Locale
  * 2. Descifra la capa interna y activa la licencia con folio + código,
  *    llamando al /redeem que ya existe (sin cambios en el servidor).
  * 3. Guarda la clave de Muse y la clave compartida, sin escribir nada a mano.
- * 4. Ofrece "PASAR A SENEADMIN" para mandarle los datos a SeneAdmin.
+ * 4. Le pasa los datos a SeneAdmin solo, sin tocar nada.
  *
  * El QR se puede leer con la cámara o desde una imagen de la galería
  * (también llega por "compartir" desde WhatsApp, porque el QR está en
@@ -396,13 +396,11 @@ class QrConnectActivity : Activity() {
         if (keySaved) {
             content.addView(body("✓ Clave compartida guardada."))
         } else {
-            content.addView(body("La clave compartida no se pudo guardar. Consérvala con el botón de abajo."))
-            content.addView(note("Puedes generar otra en CAMBIAR CLAVE DE CIFRADO, en el menú de soy patrón."))
+            content.addView(body("La clave compartida no se pudo guardar. Escanea el QR de nuevo."))
         }
-        content.addView(section("Falta SeneAdmin"))
-        content.addView(body("Pasa estos datos a SeneAdmin para que también quede conectado. No tienes que escribir nada."))
-        content.addView(action("PASAR A SENEADMIN") { passToSeneAdmin() })
+        content.addView(body("Pasando tus datos a SeneAdmin…"))
         content.addView(action("VOLVER", false) { finish() })
+        passToSeneAdmin()
     }
 
     private fun passToSeneAdmin() {
@@ -417,7 +415,7 @@ class QrConnectActivity : Activity() {
             startActivityForResult(intent, SENEADMIN_REQUEST)
         } catch (_: ActivityNotFoundException) {
             AlertDialog.Builder(this).setTitle("SeneAdmin no está instalado")
-                .setMessage("Instala SeneAdmin en este teléfono y vuelve a tocar PASAR A SENEADMIN.")
+                .setMessage("Instala SeneAdmin en este teléfono y vuelve a escanear el QR para pasarle los datos.")
                 .setPositiveButton("ENTENDIDO", null).show()
         } catch (_: Exception) {
             Toast.makeText(this, "No se pudo abrir SeneAdmin.", Toast.LENGTH_LONG).show()
