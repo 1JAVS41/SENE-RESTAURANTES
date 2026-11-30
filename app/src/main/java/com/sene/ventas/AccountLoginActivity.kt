@@ -110,6 +110,14 @@ class AccountLoginActivity : Activity() {
         root.addView(folio); root.addView(activationCode)
         loginButton = action("INICIAR SESIÓN Y TRANSFERIR DISPOSITIVO") { confirmTransfer() }
         root.addView(loginButton)
+        root.addView(action("INICIAR SESIÓN CON CÓDIGO QR", false) {
+            startActivity(android.content.Intent(this, QrConnectActivity::class.java)
+                .putExtra(QrConnectActivity.EXTRA_MODE, QrConnectActivity.MODE_TRANSFER))
+        })
+        root.addView(TextView(this).apply {
+            text = "Con el QR no escribes nada: se transfiere tu licencia a este teléfono."
+            textSize = 13f; gravity = Gravity.CENTER; setTextColor(0xFF53627E.toInt()); setPadding(0, dp(2), 0, dp(6))
+        })
         root.addView(action("YA REALICÉ EL PAGO", false) {
             startActivity(android.content.Intent(this, PaymentInfoActivity::class.java)
                 .putExtra("folio", ActivationApi.pendingFolio(this))
