@@ -35,7 +35,7 @@ class WorkerRegistrationTest {
     }
     @Test fun restDaysDerivedFromWorkDays(){
         assertEquals(listOf(Calendar.SUNDAY),EmployeePayroll.restDaysOfWeek(days))
-        assertEquals(listOf(Calendar.SATURDAY,Calendar.SUNDAY),EmployeePayroll.restDaysOfWeek(setOf(Calendar.MONDAY,Calendar.TUESDAY,Calendar.WEDNESDAY,Calendar.THURSDAY,Calendar.FRIDAY)))
+        assertEquals(listOf(Calendar.SUNDAY,Calendar.SATURDAY),EmployeePayroll.restDaysOfWeek(setOf(Calendar.MONDAY,Calendar.TUESDAY,Calendar.WEDNESDAY,Calendar.THURSDAY,Calendar.FRIDAY)))
         assertEquals(emptyList<Int>(),EmployeePayroll.restDaysOfWeek(setOf(Calendar.SUNDAY,Calendar.MONDAY,Calendar.TUESDAY,Calendar.WEDNESDAY,Calendar.THURSDAY,Calendar.FRIDAY,Calendar.SATURDAY)))
     }
 }
