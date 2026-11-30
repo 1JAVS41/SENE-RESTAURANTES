@@ -226,10 +226,10 @@ class QrConnectActivity : Activity() {
         Thread {
             val result = try {
                 // En traspaso el QR es del teléfono viejo: no se exige su
-                // installationId ni se valida vigencia (el QR no caduca).
+                // installationId. El QR no caduca: validate ya no recibe fecha.
                 val conn = if (isTransfer) SeneQr.validateForTransfer(text) else {
                     val myId = ActivationApi.installationId(this)
-                    SeneQr.validate(text, myId, System.currentTimeMillis())
+                    SeneQr.validate(text, myId)
                 }
                 Result.success(conn)
             } catch (e: SeneQr.QrException) {
