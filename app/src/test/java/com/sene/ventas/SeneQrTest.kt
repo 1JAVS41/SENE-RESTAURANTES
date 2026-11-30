@@ -30,14 +30,17 @@ class SeneQrTest {
             "\"ingestToken\":\"FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAK\"," +
             "\"sharedKey\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"}"
 
-    // 2026-11-30: antes del vencimiento del QR (2026-12-01).
-    private val nowBeforeExpiry = 1796000000000L
-    // 2026-12-01 05:20 UTC: después del vencimiento del QR.
-    private val nowAfterExpiry = 1796100000000L
+    // Reconstruye el QR del prototipo sin el campo exp en la capa externa:
+    // el QR no caduca, así que la capa externa ya no lo necesita.
+    private fun qrSinExp(): String {
+        val outer = JSONObject(String(SeneQr.b64urlDecode(qrText.removePrefix(SeneQr.PREFIX)), Charsets.UTF_8))
+        outer.remove("exp")
+        return SeneQr.PREFIX + SeneQr.b64urlEncode(outer.toString().toByteArray(Charsets.UTF_8))
+    }
 
     @Test
     fun qrDelPrototipo_seValidaYDescifra() {
-        val conn = SeneQr.validate(qrText, installationId, nowBeforeExpiry)
+        val conn = SeneQr.validate(qrText, installationId)
         assertEquals("TIENDA EJEMPLO", conn.business)
         assertEquals("SENE-20261129-EJEMPLO", conn.folio)
         assertEquals("AB23CD45EF", conn.code)
@@ -53,16 +56,18 @@ class SeneQrTest {
     }
 
     @Test
-    fun qrVencido_seRechaza() {
-        assertThrows(SeneQr.QrException::class.java) {
-            SeneQr.validate(qrText, installationId, nowAfterExpiry)
-        }
+    fun qrSinCampoExp_seValida() {
+        // El QR no caduca: un QR sin campo exp en la capa externa se acepta.
+        val conn = SeneQr.validate(qrSinExp(), installationId)
+        assertEquals("TIENDA EJEMPLO", conn.business)
+        assertEquals("SENE-20261129-EJEMPLO", conn.folio)
+        assertEquals("AB23CD45EF", conn.code)
     }
 
     @Test
     fun qrDeOtroTelefono_seRechaza() {
         assertThrows(SeneQr.QrException::class.java) {
-            SeneQr.validate(qrText, otherInstallationId, nowBeforeExpiry)
+            SeneQr.validate(qrText, otherInstallationId)
         }
     }
 
@@ -78,12 +83,9 @@ class SeneQrTest {
     }
 
     @Test
-    fun qrDeTraspaso_noValidaVigencia() {
-        // El QR no caduca: un exp en el pasado también se acepta en traspaso.
-        val outer = JSONObject(String(SeneQr.b64urlDecode(qrText.removePrefix(SeneQr.PREFIX)), Charsets.UTF_8))
-        outer.put("exp", 1L)
-        val expiredQr = SeneQr.PREFIX + SeneQr.b64urlEncode(outer.toString().toByteArray(Charsets.UTF_8))
-        val conn = SeneQr.validateForTransfer(expiredQr)
+    fun qrDeTraspaso_sinCampoExp_seValida() {
+        // El QR no caduca: sin campo exp en la capa externa también se acepta en traspaso.
+        val conn = SeneQr.validateForTransfer(qrSinExp())
         assertEquals("SENE-20261129-EJEMPLO", conn.folio)
     }
 
@@ -109,7 +111,7 @@ class SeneQrTest {
     @Test
     fun qrSinPrefijo_seRechaza() {
         assertThrows(SeneQr.QrException::class.java) {
-            SeneQr.validate("Hola, esto no es un QR de SENE.", installationId, nowBeforeExpiry)
+            SeneQr.validate("Hola, esto no es un QR de SENE.", installationId)
         }
     }
 
@@ -122,7 +124,7 @@ class SeneQrTest {
         outer.put("enc", tamperedEnc)
         val tamperedQr = SeneQr.PREFIX + SeneQr.b64urlEncode(outer.toString().toByteArray(Charsets.UTF_8))
         assertThrows(SeneQr.QrException::class.java) {
-            SeneQr.validate(tamperedQr, installationId, nowBeforeExpiry)
+            SeneQr.validate(tamperedQr, installationId)
         }
     }
 
