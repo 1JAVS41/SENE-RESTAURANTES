@@ -1,9 +1,6 @@
 package com.sene.ventas
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -17,20 +14,6 @@ import java.util.TimeZone
 
 class MuseConnectActivity : Activity() {
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
-    private fun panel() = GradientDrawable().apply {
-        setColor(0xFFFFFFFF.toInt())
-        cornerRadius = dp(14).toFloat()
-        setStroke(dp(1), SENE_BORDER)
-    }
-    private fun field(hintText: String) = EditText(this).apply {
-        hint = hintText
-        textSize = 16f
-        setSingleLine(true)
-        setPadding(dp(15), dp(13), dp(15), dp(13))
-        background = panel()
-        setTextColor(SENE_TEXT)
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(7) }
-    }
     private fun action(label: String, primary: Boolean = true, click: () -> Unit) = Button(this).apply {
         text = label
         isAllCaps = false
@@ -68,7 +51,6 @@ class MuseConnectActivity : Activity() {
     }
 
     private lateinit var content: LinearLayout
-    private var editingToken = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -154,26 +136,10 @@ class MuseConnectActivity : Activity() {
             val dateText = SimpleDateFormat("dd/MM/yyyy", Locale("es", "MX")).format(Date(expiryMillis))
             content.addView(body("Licencia activa hasta $dateText"))
         }
-        content.addView(section("Tu dirección de Muse"))
-        val endpoint = ActivationApi.museEndpoint(this)
-        content.addView(body(endpoint))
-        content.addView(action("COPIAR", false) { copyToClipboard("Dirección de Muse", endpoint) })
         content.addView(section("Tu clave de Muse"))
         val savedToken = ActivationApi.savedMuseToken(this)
-        if (savedToken.isBlank() || editingToken) {
-            val tokenField = field("Pega aquí tu clave de Muse")
-            content.addView(tokenField)
-            content.addView(action("GUARDAR") {
-                val token = tokenField.text.toString().trim()
-                if (token.isBlank()) {
-                    Toast.makeText(this, "Pega tu clave de Muse para guardarla.", Toast.LENGTH_LONG).show()
-                    return@action
-                }
-                ActivationApi.saveMuseToken(this, token)
-                editingToken = false
-                Toast.makeText(this, "Clave guardada.", Toast.LENGTH_SHORT).show()
-                draw(true, expiryMillis, business)
-            })
+        if (savedToken.isBlank()) {
+            content.addView(body("Todavía no hay clave guardada. Escanea tu QR."))
         } else {
             val masked = if (savedToken.length >= 8) {
                 savedToken.take(4) + "…" + savedToken.takeLast(4)
@@ -181,30 +147,15 @@ class MuseConnectActivity : Activity() {
                 "••••"
             }
             content.addView(body(masked, true))
-            content.addView(action("COPIAR", false) { copyToClipboard("Clave de Muse", savedToken) })
-            content.addView(action("CAMBIAR CLAVE", false) {
-                editingToken = true
-                draw(true, expiryMillis, business)
-            })
         }
-        content.addView(note("Esta clave es solo tuya, no la compartas."))
+        content.addView(section("Conectar tu Muse"))
+        content.addView(body("Mándale este QR a tu Muse en el chat: lo lee y se conecta solo."))
         content.addView(action("ESCANEAR CÓDIGO QR", false) {
             startActivity(Intent(this, QrConnectActivity::class.java))
         })
         content.addView(note("Si te llegó un QR por WhatsApp, escanea ese QR y la licencia, la clave y la vinculación con SeneAdmin se activan solas."))
-        content.addView(section("Cómo conectar tu Muse"))
-        content.addView(body("1. Abre tu Muse."))
-        content.addView(body("2. Agrega una conexión nueva."))
-        content.addView(body("3. Pega la dirección de arriba."))
-        content.addView(body("4. Pega tu clave como contraseña Bearer."))
-        content.addView(body("5. Pregúntale algo de tu negocio, por ejemplo cuánto vendiste hoy."))
         content.addView(note("Si tu licencia vence, tu Muse solo te pedirá el pago y no responderá nada del negocio."))
         content.addView(action("VOLVER", false) { finish() })
     }
 
-    private fun copyToClipboard(label: String, text: String) {
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(this, "Copiado.", Toast.LENGTH_SHORT).show()
-    }
 }
