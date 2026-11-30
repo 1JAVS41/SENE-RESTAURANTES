@@ -141,7 +141,7 @@ private fun showSeneAdvice(activity: Activity) {
         setPadding(d(16), d(14), d(16), d(12))
         background = android.graphics.drawable.GradientDrawable(
             android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xFF17264A.toInt(), 0xFF263D70.toInt())
+            intArrayOf(GREEN_DARK, GREEN_MID)
         ).apply { cornerRadius = d(22).toFloat() }
     }
     root.addView(TextView(activity).apply {
@@ -178,7 +178,7 @@ private fun showSeneAdvice(activity: Activity) {
     scroll.addView(TextView(activity).apply {
         text = body
         textSize = 17.5f
-        setTextColor(0xFFEAF1FF.toInt())
+        setTextColor(SENE_TINT)
         setLineSpacing(d(6).toFloat(), 1.08f)
         setPadding(d(8), d(10), d(8), d(8))
     })
@@ -193,7 +193,7 @@ private fun showSeneAdvice(activity: Activity) {
         setTextColor(Color.WHITE)
         background = android.graphics.drawable.GradientDrawable(
             android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(0xFF4267B8.toInt(), 0xFF243D78.toInt())
+            intArrayOf(GREEN_MAIN, GREEN_MAIN)
         ).apply { cornerRadius = d(14).toFloat() }
         elevation = d(4).toFloat()
         setPadding(d(16), d(12), d(16), d(12))
@@ -221,7 +221,7 @@ private fun showSeneAdvice(activity: Activity) {
             background = android.graphics.drawable.LayerDrawable(arrayOf(
                 android.graphics.drawable.GradientDrawable(
                     android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(0xFF102346.toInt(), 0xFF102346.toInt())
+                    intArrayOf(GREEN_DARK, GREEN_DARK)
                 ).apply { cornerRadius = d(17).toFloat() },
                 android.graphics.drawable.GradientDrawable(
                     android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
@@ -446,11 +446,11 @@ private class SeneRobotBubble(context: Context) : View(context) {
         canvas.rotate(sin(phase * Math.PI * 2.0).toFloat() * 2.1f + sin(phase * Math.PI * 4.0).toFloat() * .7f, 84f, 100f)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.setShadowLayer(13f, 0f, 6f, 0x99000000.toInt())
-        p.color = 0xFF14284D.toInt()
+        p.color = GREEN_DARK
         canvas.drawCircle(84f, 100f, 77f, p)
         p.clearShadowLayer()
         p.style = Paint.Style.STROKE; p.strokeWidth = 4f
-        p.shader = LinearGradient(15f, 18f, 155f, 178f, intArrayOf(Color.WHITE, 0xFF62A5E8.toInt(), 0xFF10244A.toInt()), null, Shader.TileMode.CLAMP)
+        p.shader = LinearGradient(15f, 18f, 155f, 178f, intArrayOf(Color.WHITE, GREEN_MAIN, GREEN_DARK), null, Shader.TileMode.CLAMP)
         canvas.drawCircle(84f, 100f, 74f, p)
         p.shader = null; p.style = Paint.Style.FILL
         canvas.save()
@@ -462,7 +462,7 @@ private class SeneRobotBubble(context: Context) : View(context) {
         // Placa IA integrada al mismo lienzo: acompaña a la burbuja al arrastrarla.
         val iaPulse = (sin(phase * Math.PI * 2.0 * 2.0).toFloat() + 1f) * .5f
         p.setShadowLayer(7f + iaPulse * 5f, 0f, 3f, 0xAA000000.toInt())
-        p.color = 0xFF102346.toInt()
+        p.color = GREEN_DARK
         val tag = RectF(164f, 112f, 272f, 164f)
         canvas.drawRoundRect(tag, 20f, 20f, p)
         p.clearShadowLayer()
@@ -522,7 +522,7 @@ private class ComicThoughtView(context: Context, private val message: String) : 
         val bubble = RectF(dp(5f), dp(5f), w - dp(5f), h - dp(27f))
         canvas.drawRoundRect(bubble, dp(25f), dp(25f), p)
         p.clearShadowLayer()
-        p.style = Paint.Style.STROKE; p.strokeWidth = dp(3.2f); p.color = 0xFF17213A.toInt()
+        p.style = Paint.Style.STROKE; p.strokeWidth = dp(3.2f); p.color = SENE_TEXT
         canvas.drawRoundRect(bubble, dp(25f), dp(25f), p)
         p.style = Paint.Style.FILL
         canvas.drawCircle(w * .29f, h - dp(18f), dp(8f), p)
@@ -538,7 +538,7 @@ private class ComicThoughtView(context: Context, private val message: String) : 
         p.setShadowLayer(dp(1.5f), 0f, dp(1f), 0x884A2B00.toInt())
         canvas.drawText("¡OYE, PATRÓN!", w / 2f, dp(37f), p)
         p.clearShadowLayer()
-        p.color = 0xFF17213A.toInt()
+        p.color = SENE_TEXT
         p.typeface = Typeface.create("sans-serif", Typeface.BOLD_ITALIC)
         p.textSize = dp(25f)
         val maxWidth = w - dp(42f)

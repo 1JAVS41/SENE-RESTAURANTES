@@ -21,11 +21,11 @@ class LicenseExpiredActivity : Activity() {
         textSize = 16f
         typeface = Typeface.create("sans-serif", Typeface.BOLD)
         minHeight = dp(60)
-        setTextColor(if (primary) Color.WHITE else 0xFF24447C.toInt())
+        setTextColor(if (primary) Color.WHITE else GREEN_DARK)
         background = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
-            if (primary) intArrayOf(0xFF168B45.toInt(), 0xFF087332.toInt()) else intArrayOf(Color.WHITE, Color.WHITE)
-        ).apply { cornerRadius = dp(14).toFloat(); if (!primary) setStroke(dp(1), 0xFFD5DEEF.toInt()) }
+            if (primary) intArrayOf(GREEN_MAIN, GREEN_MAIN) else intArrayOf(Color.WHITE, Color.WHITE)
+        ).apply { cornerRadius = dp(14).toFloat(); if (!primary) setStroke(dp(1), SENE_BORDER) }
         setOnClickListener { click() }
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(9); bottomMargin = dp(9) }
     }
@@ -38,7 +38,7 @@ class LicenseExpiredActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(22), dp(35), dp(22), dp(30))
-            setBackgroundColor(0xFFF3F6FC.toInt())
+            setBackgroundColor(SENE_BG)
         }
         root.addView(TextView(this).apply {
             text = "LICENCIA VENCIDA"
@@ -54,7 +54,7 @@ class LicenseExpiredActivity : Activity() {
                 "La mensualidad de SENE VENTAS terminó. La aplicación está bloqueada hasta que renueves tu licencia."
             textSize = 17f
             gravity = Gravity.CENTER
-            setTextColor(0xFF263B65.toInt())
+            setTextColor(SENE_TEXT)
             setPadding(dp(8), dp(8), dp(8), dp(24))
         })
         root.addView(action("PAGAR MENSUALIDAD · LICENCIA VENCIDA", true) {

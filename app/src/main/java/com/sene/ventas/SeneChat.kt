@@ -24,17 +24,17 @@ internal fun Activity.showSeneChat() {
     val root = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(d(14), d(14), d(14), d(12))
-        setBackgroundColor(0xFFF3F6FC.toInt())
+        setBackgroundColor(SENE_BG)
     }
     root.addView(TextView(this).apply {
         text = "SENE IA · CHAT"; textSize = 21f; letterSpacing = .06f
         typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-        setTextColor(0xFF17264A.toInt()); gravity = Gravity.CENTER
+        setTextColor(GREEN_DARK); gravity = Gravity.CENTER
         setPadding(0, d(4), 0, d(5))
     })
     root.addView(TextView(this).apply {
         text = "Pregúntame por ventas, fechas, movimientos, caja e inventario. Si mencionas Internet, web, nube o red, buscaré información y mostraré un resumen con enlaces para abrir las fuentes. SENE no guarda las consultas ni los resultados web. La consulta se envía a DuckDuckGo, que aplica sus propias políticas de privacidad. Tus datos de ventas e inventario no se envían al buscador."
-        textSize = 13f; setTextColor(0xFF5C6880.toInt()); setPadding(d(5), d(5), d(5), d(10))
+        textSize = 13f; setTextColor(SENE_MUTED); setPadding(d(5), d(5), d(5), d(10))
     })
     val conversation = SeneConversation()
     val transcript = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -43,15 +43,15 @@ internal fun Activity.showSeneChat() {
     fun bubble(message: String, user: Boolean) {
         val item = TextView(this).apply {
             text = message; textSize = 15f
-            setTextColor(if (user) 0xFFFFFFFF.toInt() else 0xFF20304E.toInt())
+            setTextColor(if (user) 0xFFFFFFFF.toInt() else SENE_TEXT)
             setPadding(d(13), d(11), d(13), d(11))
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                if (user) intArrayOf(0xFF35599F.toInt(), 0xFF263E78.toInt()) else intArrayOf(0xFFFFFFFF.toInt(), 0xFFEAF0FA.toInt())
+                if (user) intArrayOf(GREEN_MAIN, GREEN_MAIN) else intArrayOf(0xFFFFFFFF.toInt(), SENE_TINT)
             ).apply { cornerRadius = d(16).toFloat() }
             setLineSpacing(d(2).toFloat(), 1.04f)
             if (!user) {
                 Linkify.addLinks(this, Linkify.WEB_URLS)
-                setLinkTextColor(0xFF1D5FBF.toInt())
+                setLinkTextColor(GREEN_DARK)
                 movementMethod = LinkMovementMethod.getInstance()
             }
         }
@@ -68,15 +68,15 @@ internal fun Activity.showSeneChat() {
     val composer = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, d(8), 0, 0) }
     val question = EditText(this).apply {
         hint = "Escribe tu pregunta…"; textSize = 15f; maxLines = 3
-        setTextColor(0xFF17213D.toInt()); setHintTextColor(0xFF929BB0.toInt())
+        setTextColor(SENE_TEXT); setHintTextColor(0xFF929BB0.toInt())
         setPadding(d(12), d(10), d(12), d(10))
-        background = GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = d(13).toFloat(); setStroke(d(1), 0xFFDCE2EF.toInt()) }
+        background = GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = d(13).toFloat(); setStroke(d(1), SENE_BORDER) }
         imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
     }
     val send = Button(this).apply {
         text = "Enviar"; isAllCaps = false; textSize = 14f
         typeface = Typeface.create("sans-serif-bold", Typeface.BOLD); setTextColor(0xFFFFFFFF.toInt())
-        background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF4267B8.toInt(), 0xFF243D78.toInt())).apply { cornerRadius = d(13).toFloat() }
+        background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(GREEN_MAIN, GREEN_MAIN)).apply { cornerRadius = d(13).toFloat() }
         setPadding(d(10), d(8), d(10), d(8))
     }
     composer.addView(question, LinearLayout.LayoutParams(0, d(50), 1f))
@@ -94,7 +94,7 @@ internal fun Activity.showSeneChat() {
         fun searchInternet() {
             val waiting = TextView(this).apply {
                 text = "Investigando en Internet…"
-                textSize = 13f; setTextColor(0xFF60718F.toInt())
+                textSize = 13f; setTextColor(SENE_MUTED)
                 setPadding(d(12), d(7), d(12), d(7))
             }
             transcript.addView(waiting)

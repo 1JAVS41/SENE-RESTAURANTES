@@ -14,24 +14,24 @@ import java.util.Date
 import java.util.Locale
 
 private fun FragmentActivity.payText(value:String,size:Float=16f,bold:Boolean=false)=TextView(this).apply{
- text=value;textSize=size;setTextColor(0xFF172B50.toInt());typeface=Typeface.create("sans-serif",if(bold)Typeface.BOLD else Typeface.NORMAL);setPadding(16,13,16,13)
- background=android.graphics.drawable.GradientDrawable().apply{setColor(-1);cornerRadius=18f;setStroke(1,0xFFDCE5F2.toInt())}
+ text=value;textSize=size;setTextColor(SENE_TEXT);typeface=Typeface.create("sans-serif",if(bold)Typeface.BOLD else Typeface.NORMAL);setPadding(16,13,16,13)
+ background=android.graphics.drawable.GradientDrawable().apply{setColor(-1);cornerRadius=18f;setStroke(1,SENE_BORDER)}
 }
 private fun FragmentActivity.payInput(hintText:String,number:Boolean=false)=EditText(this).apply{
  hint=hintText;textSize=16f;setSingleLine(true);setPadding(16,13,16,13)
- background=android.graphics.drawable.GradientDrawable().apply{setColor(-1);cornerRadius=16f;setStroke(1,0xFFCAD7EA.toInt())}
+ background=android.graphics.drawable.GradientDrawable().apply{setColor(-1);cornerRadius=16f;setStroke(1,SENE_BORDER)}
  if(number)inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
 }
 private fun FragmentActivity.payButton(label:String,action:()->Unit)=LinearLayout(this).apply{
  orientation=LinearLayout.HORIZONTAL;gravity=android.view.Gravity.CENTER_VERTICAL;setPadding(18,15,18,15)
- background=android.graphics.drawable.GradientDrawable().apply{setColor(0xFFFFFFFF.toInt());cornerRadius=18f;setStroke(1,0xFFDCE5F2.toInt())}
+ background=android.graphics.drawable.GradientDrawable().apply{setColor(0xFFFFFFFF.toInt());cornerRadius=18f;setStroke(1,SENE_BORDER)}
  elevation=3f;isClickable=true;isFocusable=true
- addView(TextView(this@payButton).apply{text=label;textSize=15f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF1C315B.toInt())},LinearLayout.LayoutParams(0,-2,1f))
- addView(TextView(this@payButton).apply{text="›";textSize=25f;setTextColor(0xFF365BA4.toInt())})
+ addView(TextView(this@payButton).apply{text=label;textSize=15f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT)},LinearLayout.LayoutParams(0,-2,1f))
+ addView(TextView(this@payButton).apply{text="›";textSize=25f;setTextColor(GREEN_MAIN)})
  setOnClickListener{action()}
 }
 private fun FragmentActivity.payPage(title:String)=LinearLayout(this).apply{
- orientation=1;setPadding(18,18,18,24);setBackgroundColor(0xFFF2F6FC.toInt())
+ orientation=1;setPadding(18,18,18,24);setBackgroundColor(SENE_BG)
  addView(payText("SENE VENTAS",21f,true));addView(payText(title,23f,true))
 }
 private fun FragmentActivity.payShow(root:LinearLayout){val scroll=ScrollView(this);scroll.addView(root);setContentView(scroll)}
@@ -213,7 +213,7 @@ class PayrollAdminActivity:FragmentActivity(){
   val days=listOf(Calendar.MONDAY,Calendar.TUESDAY,Calendar.WEDNESDAY,Calendar.THURSDAY,Calendar.FRIDAY,Calendar.SATURDAY,Calendar.SUNDAY)
   val labels=listOf("Lunes","Martes","Miércoles","Jueves","Viernes","Sábado","Domingo")
   val defaultDays=setOf(Calendar.MONDAY,Calendar.TUESDAY,Calendar.WEDNESDAY,Calendar.THURSDAY,Calendar.FRIDAY,Calendar.SATURDAY)
-  val checks=days.mapIndexed{i,d->d to CheckBox(this).apply{text=labels[i];textSize=15f;setTextColor(0xFF172B50.toInt());isChecked=d in defaultDays}}
+  val checks=days.mapIndexed{i,d->d to CheckBox(this).apply{text=labels[i];textSize=15f;setTextColor(SENE_TEXT);isChecked=d in defaultDays}}
   val restValue=payText("Domingo",16f)
   fun updateRest(){
    val chosen=checks.filter{it.second.isChecked}.map{it.first}.toSet()
@@ -254,7 +254,7 @@ class PayrollAdminActivity:FragmentActivity(){
   val days=listOf(Calendar.SUNDAY,Calendar.MONDAY,Calendar.TUESDAY,Calendar.WEDNESDAY,Calendar.THURSDAY,Calendar.FRIDAY,Calendar.SATURDAY)
   val labels=listOf("Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado")
   val selected=old?.workDaysOfWeek?:setOf(Calendar.MONDAY,Calendar.TUESDAY,Calendar.WEDNESDAY,Calendar.THURSDAY,Calendar.FRIDAY,Calendar.SATURDAY)
-  val checks=days.mapIndexed{i,d->d to CheckBox(this).apply{text=labels[i];textSize=15f;setTextColor(0xFF172B50.toInt());isChecked=d in selected}}
+  val checks=days.mapIndexed{i,d->d to CheckBox(this).apply{text=labels[i];textSize=15f;setTextColor(SENE_TEXT);isChecked=d in selected}}
   val pay=Spinner(this).apply{adapter=ArrayAdapter(this@PayrollAdminActivity,android.R.layout.simple_spinner_dropdown_item,labels);setSelection((old?.payDay?:Calendar.SATURDAY)-Calendar.SUNDAY)}
   root.addView(payText("CONFIGURACIÓN DEL EMPLEADO",17f,true));root.addView(name);root.addView(hours);root.addView(salary)
   root.addView(payText("SELECCIONA LOS DÍAS QUE TRABAJA",16f,true));checks.forEach{root.addView(it.second)}
