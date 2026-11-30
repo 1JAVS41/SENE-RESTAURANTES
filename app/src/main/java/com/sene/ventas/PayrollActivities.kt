@@ -241,6 +241,8 @@ class PayrollAdminActivity:FragmentActivity(){
    val cfg=EmployeePayroll.Config(profile.name,h!!,cents!!,chosen.size,EmployeePayroll.restDaysOfWeek(chosen).firstOrNull()?:Calendar.SUNDAY,Calendar.SUNDAY+pay.selectedItemPosition,chosen,profile.id,System.currentTimeMillis())
    if(!EmployeePayroll.saveConfig(this,cfg)){Toast.makeText(this,"El perfil se creó pero no se pudo guardar su configuración. Ábrelo en la lista para completarla.",Toast.LENGTH_LONG).show();draw();return@payButton}
    try{SeneSync.emitWorkerProfile(this,profile,cfg)}catch(_:Exception){}
+   // Envío inmediato: el perfil viaja luego luego, sin esperar el ciclo de 3 h.
+   try{val sendId=ActivationApi.installationId(this);val sendPackage=SeneSync.buildAndSavePackage(this,sendId);if(sendPackage!=null)SyncTransport.sendPackageBestEffort(this,sendPackage,sendId)}catch(_:Exception){}
    val daysText=chosen.sortedBy{if(it==Calendar.SUNDAY)0 else it}.joinToString(", "){dayLabels[it].orEmpty()}
    AlertDialog.Builder(this).setTitle("TRABAJADOR REGISTRADO").setMessage("Entrega estos datos al trabajador:\n\nNOMBRE: "+profile.name+"\nPIN DE ACCESO: "+pin.text.toString()+"\nTELÉFONO: "+profile.phone.ifBlank{"No registrado"}+"\nSUELDO SEMANAL: "+EmployeePayroll.money(cents)+"\nDÍAS: "+daysText+"\n\nEl PIN no volverá a mostrarse después de cerrar este aviso.").setPositiveButton("ENTENDIDO"){_,_->draw()}.setCancelable(false).show()
   })
@@ -266,7 +268,7 @@ class PayrollAdminActivity:FragmentActivity(){
    val h=hours.text.toString().toIntOrNull();val s=salary.text.toString().replace(",","\u002e").toDoubleOrNull();val chosen=checks.filter{it.second.isChecked}.map{it.first}.toSet()
    if(h==null||h !in 1..24||s==null||s<=0||chosen.isEmpty()){Toast.makeText(this,"Revisa horas, sueldo y días laborables.",Toast.LENGTH_LONG).show();return@payButton}
    val cfg=EmployeePayroll.Config(profile.name,h,moneyCents(s),chosen.size,(Calendar.SUNDAY..Calendar.SATURDAY).firstOrNull{it !in chosen}?:Calendar.SUNDAY,Calendar.SUNDAY+pay.selectedItemPosition,chosen,profile.id,old?.createdAt?:System.currentTimeMillis())
-   if(EmployeePayroll.saveConfig(this,cfg)){try{WorkerProfiles.updateRole(this,selectedId,role.text.toString())}catch(_:Exception){};try{SeneSync.emitWorkerProfile(this,profile.copy(role=role.text.toString().trim()),cfg)}catch(_:Exception){};Toast.makeText(this,"Nómina de "+profile.name+" guardada.",Toast.LENGTH_LONG).show();if(manage)drawEmployee(selectedId)else draw()}else Toast.makeText(this,"No se pudo guardar.",Toast.LENGTH_LONG).show()
+   if(EmployeePayroll.saveConfig(this,cfg)){try{WorkerProfiles.updateRole(this,selectedId,role.text.toString())}catch(_:Exception){};try{SeneSync.emitWorkerProfile(this,profile.copy(role=role.text.toString().trim()),cfg)}catch(_:Exception){};try{val sendId=ActivationApi.installationId(this);val sendPackage=SeneSync.buildAndSavePackage(this,sendId);if(sendPackage!=null)SyncTransport.sendPackageBestEffort(this,sendPackage,sendId)}catch(_:Exception){};Toast.makeText(this,"Nómina de "+profile.name+" guardada.",Toast.LENGTH_LONG).show();if(manage)drawEmployee(selectedId)else draw()}else Toast.makeText(this,"No se pudo guardar.",Toast.LENGTH_LONG).show()
   })
   val cfg=EmployeePayroll.config(this,selectedId)
   if(cfg!=null){
