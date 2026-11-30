@@ -206,6 +206,7 @@ class PayrollAdminActivity:FragmentActivity(){
   val root=payPage("REGISTRAR TRABAJADOR")
   val name=payInput("Nombre completo del trabajador")
   val phone=payInput("Número de celular (opcional)",true)
+  val role=payInput("Puesto (opcional)")
   val pin=payInput("Crea un PIN personal de 4 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
   val confirm=payInput("Confirma el PIN de 4 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
   val hours=payInput("Horas diarias (1 a 24)",true).apply{setText("8")}
@@ -223,7 +224,7 @@ class PayrollAdminActivity:FragmentActivity(){
   checks.forEach{it.second.setOnCheckedChangeListener{_,_->updateRest()}}
   val payLabels=listOf("Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado")
   val pay=Spinner(this).apply{adapter=ArrayAdapter(this@PayrollAdminActivity,android.R.layout.simple_spinner_dropdown_item,payLabels);setSelection(Calendar.SATURDAY-Calendar.SUNDAY)}
-  root.addView(payText("PERFIL DEL TRABAJADOR",17f,true));root.addView(name);root.addView(phone);root.addView(pin);root.addView(confirm)
+  root.addView(payText("PERFIL DEL TRABAJADOR",17f,true));root.addView(name);root.addView(phone);root.addView(role);root.addView(pin);root.addView(confirm)
   root.addView(payText("HORARIO Y SUELDO",17f,true));root.addView(hours);root.addView(salary)
   root.addView(payText("SELECCIONA LOS DÍAS QUE TRABAJA",16f,true));checks.forEach{root.addView(it.second)}
   root.addView(payText("DÍA DE DESCANSO (SE CALCULA SOLO)"));root.addView(restValue)
@@ -235,10 +236,11 @@ class PayrollAdminActivity:FragmentActivity(){
    val chosen=checks.filter{it.second.isChecked}.map{it.first}.toSet()
    val error=WorkerRegistration.validate(name.text.toString(),pin.text.toString(),confirm.text.toString(),h,cents,chosen)
    if(error!=null){Toast.makeText(this,error,Toast.LENGTH_LONG).show();return@payButton}
-   val profile=WorkerProfiles.create(this,name.text.toString(),phone.text.toString(),pin.text.toString())
+   val profile=WorkerProfiles.create(this,name.text.toString(),phone.text.toString(),pin.text.toString(),role.text.toString())
    if(profile==null){Toast.makeText(this,"Ese nombre ya existe o no se pudo guardar.",Toast.LENGTH_LONG).show();return@payButton}
    val cfg=EmployeePayroll.Config(profile.name,h!!,cents!!,chosen.size,EmployeePayroll.restDaysOfWeek(chosen).firstOrNull()?:Calendar.SUNDAY,Calendar.SUNDAY+pay.selectedItemPosition,chosen,profile.id,System.currentTimeMillis())
    if(!EmployeePayroll.saveConfig(this,cfg)){Toast.makeText(this,"El perfil se creó pero no se pudo guardar su configuración. Ábrelo en la lista para completarla.",Toast.LENGTH_LONG).show();draw();return@payButton}
+   try{SeneSync.emitWorkerProfile(this,profile,cfg)}catch(_:Exception){}
    val daysText=chosen.sortedBy{if(it==Calendar.SUNDAY)0 else it}.joinToString(", "){dayLabels[it].orEmpty()}
    AlertDialog.Builder(this).setTitle("TRABAJADOR REGISTRADO").setMessage("Entrega estos datos al trabajador:\n\nNOMBRE: "+profile.name+"\nPIN DE ACCESO: "+pin.text.toString()+"\nTELÉFONO: "+profile.phone.ifBlank{"No registrado"}+"\nSUELDO SEMANAL: "+EmployeePayroll.money(cents)+"\nDÍAS: "+daysText+"\n\nEl PIN no volverá a mostrarse después de cerrar este aviso.").setPositiveButton("ENTENDIDO"){_,_->draw()}.setCancelable(false).show()
   })
@@ -249,6 +251,7 @@ class PayrollAdminActivity:FragmentActivity(){
 
  private fun addEmployeeConfiguration(root:LinearLayout,profile:WorkerProfiles.Profile,old:EmployeePayroll.Config?,selectedId:String,manage:Boolean){
   val name=payInput("Nombre del empleado").apply{setText(profile.name);isEnabled=false}
+  val role=payInput("Puesto (opcional)").apply{setText(profile.role)}
   val hours=payInput("Horas diarias (1 a 24)",true).apply{setText((old?.dailyHours?:8).toString())}
   val salary=payInput("Sueldo semanal $",true).apply{old?.let{setText(String.format(Locale.US,"%.2f",it.weeklySalaryCents/100.0))}}
   val days=listOf(Calendar.SUNDAY,Calendar.MONDAY,Calendar.TUESDAY,Calendar.WEDNESDAY,Calendar.THURSDAY,Calendar.FRIDAY,Calendar.SATURDAY)
@@ -256,14 +259,14 @@ class PayrollAdminActivity:FragmentActivity(){
   val selected=old?.workDaysOfWeek?:setOf(Calendar.MONDAY,Calendar.TUESDAY,Calendar.WEDNESDAY,Calendar.THURSDAY,Calendar.FRIDAY,Calendar.SATURDAY)
   val checks=days.mapIndexed{i,d->d to CheckBox(this).apply{text=labels[i];textSize=15f;setTextColor(SENE_TEXT);isChecked=d in selected}}
   val pay=Spinner(this).apply{adapter=ArrayAdapter(this@PayrollAdminActivity,android.R.layout.simple_spinner_dropdown_item,labels);setSelection((old?.payDay?:Calendar.SATURDAY)-Calendar.SUNDAY)}
-  root.addView(payText("CONFIGURACIÓN DEL EMPLEADO",17f,true));root.addView(name);root.addView(hours);root.addView(salary)
+  root.addView(payText("CONFIGURACIÓN DEL EMPLEADO",17f,true));root.addView(name);root.addView(role);root.addView(hours);root.addView(salary)
   root.addView(payText("SELECCIONA LOS DÍAS QUE TRABAJA",16f,true));checks.forEach{root.addView(it.second)}
   root.addView(payText("Los días no seleccionados se consideran descanso."));root.addView(payText("DÍA DE PAGO"));root.addView(pay)
   root.addView(payButton("GUARDAR CONFIGURACIÓN"){
    val h=hours.text.toString().toIntOrNull();val s=salary.text.toString().replace(",","\u002e").toDoubleOrNull();val chosen=checks.filter{it.second.isChecked}.map{it.first}.toSet()
    if(h==null||h !in 1..24||s==null||s<=0||chosen.isEmpty()){Toast.makeText(this,"Revisa horas, sueldo y días laborables.",Toast.LENGTH_LONG).show();return@payButton}
    val cfg=EmployeePayroll.Config(profile.name,h,moneyCents(s),chosen.size,(Calendar.SUNDAY..Calendar.SATURDAY).firstOrNull{it !in chosen}?:Calendar.SUNDAY,Calendar.SUNDAY+pay.selectedItemPosition,chosen,profile.id,old?.createdAt?:System.currentTimeMillis())
-   if(EmployeePayroll.saveConfig(this,cfg)){Toast.makeText(this,"Nómina de "+profile.name+" guardada.",Toast.LENGTH_LONG).show();if(manage)drawEmployee(selectedId)else draw()}else Toast.makeText(this,"No se pudo guardar.",Toast.LENGTH_LONG).show()
+   if(EmployeePayroll.saveConfig(this,cfg)){try{WorkerProfiles.updateRole(this,selectedId,role.text.toString())}catch(_:Exception){};try{SeneSync.emitWorkerProfile(this,profile.copy(role=role.text.toString().trim()),cfg)}catch(_:Exception){};Toast.makeText(this,"Nómina de "+profile.name+" guardada.",Toast.LENGTH_LONG).show();if(manage)drawEmployee(selectedId)else draw()}else Toast.makeText(this,"No se pudo guardar.",Toast.LENGTH_LONG).show()
   })
   val cfg=EmployeePayroll.config(this,selectedId)
   if(cfg!=null){

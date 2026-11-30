@@ -157,6 +157,53 @@ class SeneSyncTest {
     }
 
     @Test
+    fun workerProfileEventHasExactFormat() {
+        // Evento TR: el perfil del trabajador viaja por [SYNC] con los
+        // campos del diccionario §6, en orden. SUE en pesos con 2
+        // decimales (480000 centavos -> 4800.00); DIA y DLAB son números
+        // de la semana (1=domingo … 7=sábado); FCH en milisegundos epoch.
+        val fields = listOf("TS" to "1000") + SeneSyncCore.workerProfileFields(
+            "emp-1", "María Torres", "3312345678", 480000L, 7, 8,
+            setOf(2, 3, 4, 5, 6, 7), 1732958400000L, "Auxiliar de Tienda"
+        )
+        val line = SeneSyncCore.buildEvent("E1-001", "TR", fields)
+        assertEquals(
+            "[EC] ID=E1-001|T=TR|TS=1000|EMP=emp-1|NOM=María Torres|TEL=3312345678" +
+                "|SUE=4800.00|DIA=7|HOR=8|DLAB=2,3,4,5,6,7|FCH=1732958400000|PUE=Auxiliar de Tienda",
+            line
+        )
+    }
+
+    @Test
+    fun workerProfileOmitsOptionalFields() {
+        // TEL y PUE son opcionales: si están vacíos no se escriben.
+        val fields = listOf("TS" to "1000") + SeneSyncCore.workerProfileFields(
+            "emp-2", "Juan Pérez", "", 350000L, 6, 8,
+            setOf(2, 3, 4, 5, 6), 1732958400000L, ""
+        )
+        val line = SeneSyncCore.buildEvent("E1-002", "TR", fields)
+        assertEquals(
+            "[EC] ID=E1-002|T=TR|TS=1000|EMP=emp-2|NOM=Juan Pérez" +
+                "|SUE=3500.00|DIA=6|HOR=8|DLAB=2,3,4,5,6|FCH=1732958400000",
+            line
+        )
+        assertFalse(line.contains("TEL="))
+        assertFalse(line.contains("PUE="))
+    }
+
+    @Test
+    fun workerProfileDaysAreSorted() {
+        // DLAB siempre ordenado, aunque el conjunto venga desordenado.
+        val fields = SeneSyncCore.workerProfileFields(
+            "emp-3", "Ana Ruiz", "3311112222", 400000L, 7, 8,
+            setOf(7, 2, 6), 1732958400000L, "Cajera"
+        )
+        val line = SeneSyncCore.buildEvent("E1-003", "TR", listOf("TS" to "1000") + fields)
+        assertTrue(line.contains("|DLAB=2,6,7|"))
+        assertFalse(line.contains("DLAB=7,2,6"))
+    }
+
+    @Test
     fun differentEventsAreBothKept() {
         val a = "[EC] ID=E1-001|T=V|TS=1000|TOT=10.00"
         val b = "[EC] ID=E1-002|T=V|TS=1001|TOT=20.00"
