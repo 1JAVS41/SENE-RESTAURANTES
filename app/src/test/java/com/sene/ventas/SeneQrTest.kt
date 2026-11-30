@@ -66,6 +66,46 @@ class SeneQrTest {
         }
     }
 
+    // Modo traspaso (teléfono nuevo): el QR es del teléfono viejo, así que
+    // no se exige que su installationId coincida con este teléfono.
+    @Test
+    fun qrDeTraspaso_seValidaEnTelefonoNuevo() {
+        val conn = SeneQr.validateForTransfer(qrText)
+        assertEquals("TIENDA EJEMPLO", conn.business)
+        assertEquals("SENE-20261129-EJEMPLO", conn.folio)
+        assertEquals("AB23CD45EF", conn.code)
+        assertEquals(installationId, conn.installationId)
+    }
+
+    @Test
+    fun qrDeTraspaso_noValidaVigencia() {
+        // El QR no caduca: un exp en el pasado también se acepta en traspaso.
+        val outer = JSONObject(String(SeneQr.b64urlDecode(qrText.removePrefix(SeneQr.PREFIX)), Charsets.UTF_8))
+        outer.put("exp", 1L)
+        val expiredQr = SeneQr.PREFIX + SeneQr.b64urlEncode(outer.toString().toByteArray(Charsets.UTF_8))
+        val conn = SeneQr.validateForTransfer(expiredQr)
+        assertEquals("SENE-20261129-EJEMPLO", conn.folio)
+    }
+
+    @Test
+    fun qrDeTraspaso_sinPrefijo_seRechaza() {
+        assertThrows(SeneQr.QrException::class.java) {
+            SeneQr.validateForTransfer("Hola, esto no es un QR de SENE.")
+        }
+    }
+
+    @Test
+    fun qrDeTraspaso_conCapaInternaAlterada_seRechaza() {
+        val tamperedEnc = enc.substring(0, 50) +
+            (if (enc[50] == 'A') 'B' else 'A') + enc.substring(51)
+        val outer = JSONObject(String(SeneQr.b64urlDecode(qrText.removePrefix(SeneQr.PREFIX)), Charsets.UTF_8))
+        outer.put("enc", tamperedEnc)
+        val tamperedQr = SeneQr.PREFIX + SeneQr.b64urlEncode(outer.toString().toByteArray(Charsets.UTF_8))
+        assertThrows(SeneQr.QrException::class.java) {
+            SeneQr.validateForTransfer(tamperedQr)
+        }
+    }
+
     @Test
     fun qrSinPrefijo_seRechaza() {
         assertThrows(SeneQr.QrException::class.java) {
