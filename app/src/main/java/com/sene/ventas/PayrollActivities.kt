@@ -49,7 +49,7 @@ class PayrollRequestActivity:FragmentActivity(){
  private fun draw(){
   val root=payPage("SOLICITA");val cap=EmployeePayroll.capacity(this,workerId)
   root.addView(payText("TRABAJADOR: $workerName",16f,true))
-  root.addView(payText("LÍMITE CONJUNTO (50%)\nSueldo ajustado por faltas: "+EmployeePayroll.money(cap.adjustedSalaryCents)+"\nDisponible: "+EmployeePayroll.money(cap.availableCents),18f,true))
+  root.addView(payText("LÍMITE TOTAL (50% DEL SUELDO)\nPréstamos y consumos juntos no pueden pasar la mitad de tu sueldo.\nSueldo ajustado por faltas: "+EmployeePayroll.money(cap.adjustedSalaryCents)+"\nDisponible: "+EmployeePayroll.money(cap.availableCents),18f,true))
   root.addView(payButton("CONSUMO"){consumptionForm()});root.addView(payButton("PRÉSTAMO"){loanForm()})
   root.addView(payButton("MI NÓMINA"){startActivity(Intent(this,PayrollEmployeeActivity::class.java).putExtra("employee_id",workerId))})
   root.addView(payText("Los consumos y préstamos se descuentan de la nómina. Los préstamos también reducen la caja al entregarse.",13f));payShow(root)
@@ -134,7 +134,6 @@ class PayrollEmployeeActivity:FragmentActivity(){
   root.addView(payText("DÍAS LABORABLES: $work\nDESCANSOS: "+rest.ifBlank{"Ninguno"}+"\nDía de pago: "+dayName(cfg.payDay)))
   root.addView(payText("Faltas: $abs\nDescuento por faltas: "+EmployeePayroll.money(absenceDeduction)+"\nSalidas anticipadas: $earlyMinutes minutos\nDescuento por salidas anticipadas: "+EmployeePayroll.money(earlyDeduction)+"\nConsumos pendientes: "+EmployeePayroll.money(consumption)+"\nPréstamos pendientes: "+EmployeePayroll.money(loans)))
   root.addView(payText("TOTAL A RECIBIR\n"+EmployeePayroll.money(net),24f,true))
-  root.addView(payText("HISTORIAL DEL PERIODO",17f,true))
   root.addView(payText("HISTORIAL COMPLETO",17f,true))
   EmployeePayroll.entries(this,employeeId).sortedByDescending{it.timestamp}.forEach{e->root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+e.description+" · "+EmployeePayroll.money(e.amountCents)+"\n"+if(e.settled)"LIQUIDADO" else "PENDIENTE"))}
   payShow(root)
@@ -205,7 +204,7 @@ class PayrollAdminActivity:FragmentActivity(){
   val dayLabels=mapOf(Calendar.SUNDAY to "Domingo",Calendar.MONDAY to "Lunes",Calendar.TUESDAY to "Martes",Calendar.WEDNESDAY to "Miércoles",Calendar.THURSDAY to "Jueves",Calendar.FRIDAY to "Viernes",Calendar.SATURDAY to "Sábado")
   val root=payPage("REGISTRAR TRABAJADOR")
   val name=payInput("Nombre completo del trabajador")
-  val phone=payInput("Número de celular (opcional)",true)
+  val phone=payInput("Número de celular (opcional)",true).apply{inputType=android.text.InputType.TYPE_CLASS_PHONE}
   val role=payInput("Puesto (opcional)")
   val pin=payInput("Crea un PIN personal de 4 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
   val confirm=payInput("Confirma el PIN de 4 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}

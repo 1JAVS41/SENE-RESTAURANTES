@@ -41,7 +41,7 @@ object Store {
  fun sales(c:Context)=db(c).all("sales")
  fun moves(c:Context)=db(c).all("moves")
  fun shift(c:Context)=root(c).optJSONObject("shift")
- fun phone(c:Context)=root(c).optString("phone","523311337592")
+ fun phone(c:Context)=root(c).optString("phone","")
  fun setPhone(c:Context,p:String){ val r=root(c);r.put("phone",p);put(c,r) }
  fun saveProducts(c:Context,a:JSONArray,saveAsMaster:Boolean=true){val r=root(c);r.put("products",a).put("stockUpdatedAt",System.currentTimeMillis());if(saveAsMaster&&shift(c)==null)c.getSharedPreferences(PREF,0).edit().putString("master_products",a.toString()).apply();put(c,r)}
  fun publishMasterProducts(c:Context,a:JSONArray){c.getSharedPreferences(PREF,0).edit().putString("master_products",a.toString()).apply()}

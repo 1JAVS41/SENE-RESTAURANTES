@@ -258,7 +258,7 @@ class QrConnectActivity : Activity() {
                 .setMessage(
                     "Este QR es de tu negocio \"${conn.business}\".\n\n" +
                     "Al continuar, si ya tenías vinculado un equipo, este QR sustituirá al anterior: el dispositivo anterior perderá el acceso. Tu suscripción y fecha de vencimiento se conservan.\n\n" +
-                    "Si deseas tener tu asistente Muse envíale este QR"
+                    "Si deseas tener tu asistente Muse en este teléfono, pídele al dueño un QR nuevo."
                 )
                 .setPositiveButton("SÍ, TRANSFERIR") { _, _ -> activate(conn) }
                 .setNegativeButton("CANCELAR", null)
@@ -356,7 +356,7 @@ class QrConnectActivity : Activity() {
             content.addView(body("Licencia activa hasta $dateText"))
         }
         content.addView(section("Tu Muse en este teléfono"))
-        content.addView(body("Si deseas tener tu asistente Muse en este teléfono, envíale este QR."))
+        content.addView(body("Para tener tu asistente Muse en este teléfono, pídele al dueño un QR nuevo."))
         content.addView(action("VOLVER", false) { finish() })
     }
 
@@ -365,7 +365,7 @@ class QrConnectActivity : Activity() {
         if (fromServer.isNotBlank()) return fromServer
         return when (result.optString("error")) {
             "CODIGO_INCORRECTO" -> "El código no coincide. Pide un QR nuevo al dueño."
-            "CODIGO_BLOQUEADO" -> "Se agotaron los intentos permitidos. Contacta al responsable."
+            "CODIGO_BLOQUEADO" -> "Se agotaron los intentos permitidos. Pide un QR nuevo al dueño."
             "FOLIO_NO_ENCONTRADO" -> "No encontramos ese folio. Pide un QR nuevo al dueño."
             else -> "No se pudo transferir. Revisa tu conexión e inténtalo de nuevo, o pide un QR nuevo al dueño."
         }
@@ -410,6 +410,7 @@ class QrConnectActivity : Activity() {
             putExtra("installation_id", conn.installationId)
             putExtra("ingest_token", conn.ingestToken)
             putExtra("shared_key", conn.sharedKey)
+            putExtra("businessName", conn.business)
         }
         try {
             startActivityForResult(intent, SENEADMIN_REQUEST)
@@ -427,7 +428,7 @@ class QrConnectActivity : Activity() {
         if (fromServer.isNotBlank()) return fromServer
         return when (result.optString("error")) {
             "CODIGO_INCORRECTO" -> "El código no coincide. Pide un QR nuevo."
-            "CODIGO_BLOQUEADO" -> "Se agotaron los intentos permitidos. Contacta al responsable."
+            "CODIGO_BLOQUEADO" -> "Se agotaron los intentos permitidos. Pide un QR nuevo al dueño."
             "CODIGO_YA_UTILIZADO" -> "Este código ya fue utilizado."
             "CODIGO_INVALIDADO" -> "Este código fue invalidado al generarse una solicitud nueva."
             "DISPOSITIVO_NO_AUTORIZADO" -> "Este código pertenece a otro dispositivo."

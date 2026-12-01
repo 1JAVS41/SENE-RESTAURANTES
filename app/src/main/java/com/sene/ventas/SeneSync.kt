@@ -215,9 +215,9 @@ object SeneSync {
     /**
      * Construye el paquete [SYNC] con los eventos pendientes y lo guarda
      * en SYNC-PENDIENTES/batch-NNNNNN.txt. Devuelve el texto o null si
-     * no hay eventos pendientes. NO envía nada al servidor: no existe
-     * endpoint todavía; el transporte es trabajo pendiente. Los eventos
-     * quedan en cola hasta que llegue un ACK.
+     * no hay eventos pendientes. Los eventos quedan en cola hasta que
+     * llegue un ACK; SyncTransport los envía al servidor con
+     * POST /sync/upload y aplica el ACK con POST /sync/status.
      */
     fun buildAndSavePackage(c: Context, installationId: String): String? {
         val events = pending(c)
@@ -251,12 +251,10 @@ object SeneSync {
     /** Texto de última sincronización (regla 11 del protocolo). */
     fun lastSyncText(c: Context): String {
         val p = prefs(c)
-        val pkg = p.getLong(KEY_LAST_PACKAGE_TS, 0L)
         val ack = p.getLong(KEY_LAST_ACK_TS, 0L)
         val fmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("es", "MX"))
-        val pkgText = if (pkg > 0) fmt.format(Date(pkg)) else "sin paquetes aún"
         val ackText = if (ack > 0) fmt.format(Date(ack)) else "sin confirmación aún"
-        return "Último paquete: " + pkgText + " · Último ACK: " + ackText + " · Pendientes: " + pendingCount(c)
+        return "Último envío: " + ackText + " · Pendientes: " + pendingCount(c)
     }
 
     // ---------- Emisores por operación ----------
@@ -311,10 +309,11 @@ object SeneSync {
         emit(c, SeneSyncCore.T_CASH_OPEN, ts, listOf(
             "TUR" to shiftId, "INI" to SeneSyncCore.money(initial)))
 
-    /** Cierre de caja: TUR=turno, ESP=efectivo esperado. CON no se captura en VENTAS todavía. */
-    fun emitCashClose(c: Context, shiftId: String, expected: Double, ts: Long): String? =
-        emit(c, SeneSyncCore.T_CASH_CLOSE, ts, listOf(
-            "TUR" to shiftId, "ESP" to SeneSyncCore.money(expected)))
+    /** Cierre de caja: TUR=turno, ESP=efectivo esperado, CON=efectivo contado (si se capturó). */
+    fun emitCashClose(c: Context, shiftId: String, expected: Double, ts: Long, counted: Double? = null): String? =
+        emit(c, SeneSyncCore.T_CASH_CLOSE, ts, listOfNotNull(
+            "TUR" to shiftId, "ESP" to SeneSyncCore.money(expected),
+            counted?.let { "CON" to SeneSyncCore.money(it) }))
 
     /** Entrada de asistencia: EMP, H=HH:mm, TUR=turno. */
     fun emitAttendanceIn(c: Context, employeeId: String, shiftId: String, ts: Long): String? =

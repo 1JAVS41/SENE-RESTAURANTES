@@ -231,7 +231,7 @@ private object SeneLocalAssistant {
                 ).random()
             listOf("quitar existencia", "quitar stock", "retirar producto", "ajustar inventario", "ajuste de inventario", "corregir existencia").any { it in q } ->
                 listOf(
-                    "Los ajustes manuales de existencia se hacen desde Soy Patrón. Entra a AGREGAR O MODIFICAR PRODUCTO, escanea el artículo y elige AGREGAR MÁS o QUITAR PRODUCTO. El sistema no permite retirar más piezas de las que existen.",
+                    "Los ajustes manuales de existencia se hacen desde Soy Patrón. Entra a AGREGAR O MODIFICAR PRODUCTO, escanea el artículo y elige AGREGAR MÁS o QUITAR EXISTENCIA. El sistema no permite retirar más piezas de las que existen.",
                     "Para corregir una cantidad, el patrón debe localizar el producto con el escáner y elegir el ajuste correspondiente. La app guarda el cambio y registra un movimiento de ajuste.",
                     "El trabajador solo puede recibir productos nuevos o reponer productos agotados conforme al permiso de recepción. Los ajustes manuales del catálogo corresponden al patrón."
                 ).random()
