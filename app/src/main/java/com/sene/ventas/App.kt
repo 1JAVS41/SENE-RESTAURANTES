@@ -728,7 +728,7 @@ class MainActivity:FragmentActivity(){
    }
   }.start()
  }
- private fun showReportAlert(){if(reportDialog?.isShowing==true)return;reportDialog=AlertDialog.Builder(this).setTitle("REPORTE CADA 3 HORAS").setMessage("Guarda el reporte de movimientos para continuar trabajando. El reporte se envía al servidor cada 3 horas.").setCancelable(false).setPositiveButton("GUARDAR REPORTE"){_,_->sendReport(false)}.create().also{it.setCanceledOnTouchOutside(false);it.show();it.window?.setLayout(-1,-2)}}
+ private fun showReportAlert(){if(reportDialog?.isShowing==true)return;reportDialog=AlertDialog.Builder(this).setTitle("REPORTE CADA 3 HORAS").setMessage("Guarda el reporte de movimientos para continuar trabajando. Al guardarlo, se envía al servidor.").setCancelable(false).setPositiveButton("GUARDAR REPORTE"){_,_->sendReport(false)}.create().also{it.setCanceledOnTouchOutside(false);it.show();it.window?.setLayout(-1,-2)}}
  private var selectedPrinterAddress:String?=null
  private var printerSocket:BluetoothSocket?=null
  private val printerSppUuid=UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -1418,16 +1418,19 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    val syncInstallationId=ActivationApi.installationId(this)
    val syncPackage=SeneSync.buildAndSavePackage(this,syncInstallationId)
    if(syncPackage!=null)SyncTransport.sendPackageBestEffort(this,syncPackage,syncInstallationId)
-   finishReportLocally(final)
+   // F-28: el aviso dice la verdad: el paquete ya se construyó y el envío
+   // ya empezó (se reintenta solo si falla, F-10); si no había nada
+   // pendiente, no hay paquete que enviar.
+   finishReportLocally(final,syncPackage!=null)
   }catch(e:Exception){msg("No se pudo guardar el reporte. No se cerró el turno ni se reactivaron las ventas: "+(e.message?:"error"))}
  }
- private fun finishReportLocally(final:Boolean){
+ private fun finishReportLocally(final:Boolean,packageSent:Boolean){
   val shift=Store.shift(this)
   if(final){
    // La salida de asistencia (AS) ya se registró en completeReport, antes de construir el paquete.
    Store.saveShift(this,null);ticket.clear();startActivity(Intent(this,InicioTurnoActivity::class.java));finish()
   } else if(shift!=null){
-   shift.put("lastReport",System.currentTimeMillis()).put("reportCount",shift.optInt("reportCount",0)+1);Store.saveShift(this,shift);reportDialog?.dismiss();sell.isEnabled=true;sell.alpha=1f;updateReportCountdown();msg("Reporte guardado en el teléfono. Pendiente de envío al servidor.")
+   shift.put("lastReport",System.currentTimeMillis()).put("reportCount",shift.optInt("reportCount",0)+1);Store.saveShift(this,shift);reportDialog?.dismiss();sell.isEnabled=true;sell.alpha=1f;updateReportCountdown();msg(if(packageSent)"Reporte guardado. Se envía solo al servidor." else "Reporte guardado en el teléfono. No había nada que enviar.")
   }
  }
  private fun saveDailyReport(tree:Uri,source:java.io.File,employeeId:String="",workerName:String=""):Uri{
