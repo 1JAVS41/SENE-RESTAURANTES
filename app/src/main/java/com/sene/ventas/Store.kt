@@ -56,8 +56,14 @@ object Store {
  fun moneyToCents(value:Double):Long=kotlin.math.round(value*100.0).toLong()
  private fun providerExpensesCents(c:Context,since:Long=0L,employeeId:String?=null):Long{val all=moves(c);var total=0L;for(i in 0 until all.length()){val x=all.optJSONObject(i)?:continue;if(x.optString("type")=="PROVIDER_PAYMENT"&&x.optLong("ts",0L)>=since&&(employeeId.isNullOrBlank()||x.optString("employeeId")==employeeId||x.optString("employeeId").isBlank()))total+=moneyToCents(x.optDouble("amount",0.0))};return total}
  fun providerExpenses(c:Context,since:Long=0L,employeeId:String?=null):Double=providerExpensesCents(c,since,employeeId)/100.0
+ // F-21: préstamos entregados en el turno, en centavos enteros, para que el
+ // consejero pueda mostrar el renglón sin volver a calcular la caja a mano.
+ private fun loanDisbursementsCents(c:Context,since:Long=0L):Long{val movements=moves(c);var total=0L;for(i in 0 until movements.length()){val x=movements.optJSONObject(i)?:continue;if(x.optString("type")=="LOAN_DISBURSEMENT"&&x.optLong("ts",0L)>=since)total+=moneyToCents(x.optDouble("amount",0.0))};return total}
+ fun loanDisbursements(c:Context,since:Long=0L):Double=loanDisbursementsCents(c,since)/100.0
  // F-11: la caja se suma en centavos enteros (apertura + ventas - proveedor
  // - préstamos) para que el ESP del cierre no pierda ni un centavo.
- fun cashBalance(c:Context):Double{val s=shift(c)?:return 0.0;val start=s.optLong("startTs",0L);val all=sales(c);var soldCents=0L;for(i in 0 until all.length()){val x=all.optJSONObject(i)?:continue;if(x.optLong("ts",0L)>=start)soldCents+=moneyToCents(x.optDouble("subtotal",0.0))};var loanCents=0L;val movements=moves(c);for(i in 0 until movements.length()){val x=movements.optJSONObject(i)?:continue;if(x.optString("type")=="LOAN_DISBURSEMENT"&&x.optLong("ts",0L)>=start)loanCents+=moneyToCents(x.optDouble("amount",0.0))};return (moneyToCents(s.optDouble("cash",0.0))+soldCents-providerExpensesCents(c,start)-loanCents)/100.0}
+ // F-21: esta es LA fórmula de la caja esperada; el consejero y las
+ // pantallas la usan, nadie la vuelve a calcular a mano.
+ fun cashBalance(c:Context):Double{val s=shift(c)?:return 0.0;val start=s.optLong("startTs",0L);val all=sales(c);var soldCents=0L;for(i in 0 until all.length()){val x=all.optJSONObject(i)?:continue;if(x.optLong("ts",0L)>=start)soldCents+=moneyToCents(x.optDouble("subtotal",0.0))};return (moneyToCents(s.optDouble("cash",0.0))+soldCents-providerExpensesCents(c,start)-loanDisbursementsCents(c,start))/100.0}
  fun money(v:Double)="$"+String.format(java.util.Locale.US,"%.2f",v)
 }

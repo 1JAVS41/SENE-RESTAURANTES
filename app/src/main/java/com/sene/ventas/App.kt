@@ -1126,8 +1126,9 @@ class MainActivity:FragmentActivity(){
   }
   val opening=shift.optDouble("cash",0.0)
   val providerExpenses=Store.providerExpenses(this,startTs)
-  val loanExpenses=Store.moves(this).let{moves->(0 until moves.length()).sumOf{i->val m=moves.optJSONObject(i);if(m?.optString("type")=="LOAN_DISBURSEMENT"&&m.optLong("ts",0L)>=startTs)m.optDouble("amount",0.0)else 0.0}}
-  val estimated=opening+shiftTotal-providerExpenses-loanExpenses
+  // F-21: la caja estimada es la misma del cierre (Store.cashBalance);
+  // antes se calculaba aquí a mano en Double y podía diferir un centavo.
+  val estimated=Store.cashBalance(this)
   val report=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
   fun summaryLine(label:String,value:String,emphasis:Boolean=false){
    val line=TextView(this).apply{
@@ -1146,7 +1147,7 @@ class MainActivity:FragmentActivity(){
   summaryLine("CAJA ACTUAL ESTIMADA",Store.money(estimated),true)
   summaryLine("VENTAS ACUMULADAS DEL DÍA",Store.money(dayTotal)+"\n"+dayTickets.size+" ventas · "+dayUnits+" piezas")
   report.addView(TextView(this).apply{
-   text="La caja actual suma la caja inicial y las ventas del turno, y resta los pagos registrados a proveedores."
+   text="La caja actual suma la caja inicial y las ventas del turno, y resta los pagos a proveedores y los préstamos entregados."
    textSize=12f;setTextColor(SENE_MUTED);setPadding(dp(5),dp(9),dp(5),dp(4))
   })
   AlertDialog.Builder(this).setTitle("VENTAS HASTA EL MOMENTO").setView(report)
@@ -1341,45 +1342,6 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
   showTicketQr(ticketId,total,saleItems)
   msg("Venta guardada: "+count+" productos | Total "+Store.money(total)+" | Cambio "+Store.money(change))
   draw()
- }
- private fun reportText(final:Boolean):String{
-  val shift=Store.shift(this)?:JSONObject();val all=Store.sales(this)
-  val out=StringBuilder("SENE VENTAS  •  "+if(final)"CIERRE DE TURNO" else "REPORTE DE TURNO")
-  out.append("\n━━━━━━━━━━━━━━━━━━━━").append("\nETIQUETA: DATOS DEL TURNO")
-   .append("\nTRABAJADOR: ").append(shift.optString("worker","-"))
-   .append("\nFECHA Y HORA: ").append(stamp())
-   .append("\nINICIO: ").append(shift.optString("started","-"))
-   .append("\nCAJA INICIAL: ").append(Store.money(shift.optDouble("cash")))
-   .append("\n\nETIQUETA: MOVIMIENTOS DE VENTA")
-  var total=0.0
-  for(i in 0 until all.length()){
-   val sale=all.optJSONObject(i)?:continue
-   if(sale.optLong("ts")>=shift.optLong("startTs",0L) && (sale.optString("employeeId")==shift.optString("employeeId") || sale.optString("employeeId").isBlank())){
-    val amount=sale.optDouble("subtotal");total+=amount
-    val kind=sale.optString("type","SALE")
-    val label=when(kind){"SALE_DELETE"->"DEVOLUCIÓN";"SALE_REPLACE_OLD"->"PRODUCTO DEVUELTO";"SALE_REPLACE_NEW"->"PRODUCTO ENTREGADO";else->"VENTA"}
-    out.append("\n[").append(label).append("] ").append(sale.optString("time"))
-     .append("\n").append(sale.optString("name")).append(" x").append(sale.optInt("qty",1))
-     .append("  |  ").append(Store.money(amount))
-    if(sale.optString("reason").isNotBlank())out.append("\nMOTIVO: ").append(sale.optString("reason"))
-   }
-  }
-  val expenses=Store.providerExpenses(this,shift.optLong("startTs",0L),shift.optString("employeeId").takeIf{it.isNotBlank()})
-  val expectedCash=shift.optDouble("cash")+total-expenses
-  out.append("\n\nETIQUETA: RESUMEN DE CAJA")
-   .append("\nVENTAS NETAS: ").append(Store.money(total))
-   .append("\nPAGOS A PROVEEDORES: ").append(Store.money(expenses))
-   .append("\nEFECTIVO ESTIMADO: ").append(Store.money(expectedCash))
-  if(shift.has("countedCash")){val countedCash=shift.optDouble("countedCash");out.append("\nEFECTIVO CONTADO: ").append(Store.money(countedCash)).append("\nDIFERENCIA: ").append(Store.money(countedCash-expectedCash))} else out
-   .append("\n\nETIQUETA: EXISTENCIAS ACTUALES")
-  val products=Store.products(this)
-  for(i in 0 until products.length()){
-   val item=products.optJSONObject(i)?:continue
-   out.append("\n").append(item.optString("name")).append(" | COD: ").append(item.optString("code"))
-    .append(" | PRECIO: ").append(Store.money(item.optDouble("price")))
-    .append(" | STOCK: ").append(item.optInt("stock"))
-  }
-  return out.toString()
  }
  private fun sendReport(final:Boolean){
   // Al cerrar el turno se pregunta cuánto efectivo hay en caja, para

@@ -329,10 +329,14 @@ private object SeneLocalAssistant {
             val start = shift.optLong("startTs", 0L)
             var sold = 0.0
             for (i in 0 until sales.length()) { val x = sales.optJSONObject(i) ?: continue; if (x.optLong("ts", 0L) >= start) sold += x.optDouble("subtotal") }
-            val expenses = Store.providerExpenses(a, start); val opening = shift.optDouble("cash")
+            // F-21: la caja estimada es la misma del cierre (Store.cashBalance):
+            // caja inicial + ventas - proveedor - préstamos. Antes no restaba
+            // los préstamos y decía $900 más de lo real con un préstamo de $900.
+            val expenses = Store.providerExpenses(a, start); val loans = Store.loanDisbursements(a, start); val opening = shift.optDouble("cash")
             return "RESUMEN DE CAJA\nTrabajador: " + shift.optString("worker") + "\nCaja inicial: " + Store.money(opening) +
                 "\nVentas del turno: " + Store.money(sold) + "\nPagos a proveedores: " + Store.money(expenses) +
-                "\nCAJA ACTUAL ESTIMADA: " + Store.money(opening + sold - expenses)
+                "\nPréstamos entregados: " + Store.money(loans) +
+                "\nCAJA ACTUAL ESTIMADA: " + Store.money(Store.cashBalance(a))
         }
         if (salesQuery) {
             var total = 0.0; var units = 0; var count = 0
