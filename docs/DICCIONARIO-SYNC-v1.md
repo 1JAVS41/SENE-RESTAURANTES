@@ -1,11 +1,16 @@
 # DICCIONARIO COMÚN DE CÓDIGOS COMPACTOS SENE — v1
 
-**Versión:** 1 · **Fecha:** 2026-11-30 · **Estado:** vigente para SENE VENTAS y SeneAdmin
+**Versión:** 1 · **Fecha:** 2026-11-30 · **Corregido:** 2026-12-01 (F-31) · **Estado:** vigente para SENE VENTAS y SeneAdmin
 **Origen:** protocolo enviado por el dueño 2026-11-30 04:03 CST
 (`protocolo-codigos-compactos-seneadmin-2026-11-30.md`).
 **Regla de oro:** este archivo es el contrato. Las dos apps usan los mismos
 nombres, campos y versión. Si algo no está aquí, no existe en el protocolo.
 Cualquier cambio sube la versión (V=2) y se acuerda con el dueño.
+Aclaración 2026-12-01 (F-31): las correcciones que solo ponen el documento
+al día con lo que el código ya hace, sin cambiar el formato en el cable,
+se anotan en el historial y no suben a V=2 (precedente: `SI`, `MC`, `TR`,
+la corrección `V` con negativos de la F-06 y `PAG` en `IE` de la F-29).
+Solo un cambio de formato sube la versión, y se acuerda con el dueño.
 
 ## 1. Objetivo
 
@@ -29,8 +34,15 @@ posible de solicitudes, datos y recursos del servidor.
 | `ACK` | Confirmación: qué eventos se guardaron bien y cuáles fallaron. |
 
 Flujo: VENTAS registra la operación → la convierte en `[EC]` → la guarda
-en cola pendiente → cada 3 horas agrupa los pendientes en un `[SYNC]` →
-el servidor lo entrega a SeneAdmin → SeneAdmin valida, guarda y responde
+en cola pendiente → el paquete `[SYNC]` se construye con TODOS los
+pendientes y se envía al servidor: al instante al abrir el turno (CA+TR),
+al cerrar el turno (CC+AS), al pedir un préstamo o un consumo (PR/CO) y
+al registrar o editar un trabajador (TR); el resto viaja a más tardar con
+el reporte de cada 3 horas (el reporte es obligatorio: sin guardarlo no se
+puede seguir vendiendo). Si el envío falla, se reintenta solo en segundo
+plano con el mismo paquete (F-10). El servidor guarda el paquete y avisa
+a SeneAdmin (push FCM al instante; el Worker de 15 min es solo respaldo);
+SeneAdmin pide los pendientes, valida cada evento, guarda y responde
 `ACK` → VENTAS deja de reenviar solo los eventos confirmados.
 
 Si SeneAdmin no logra guardar un evento, **no lo confirma ni avanza su
@@ -98,7 +110,7 @@ N=3
 | `MC` * | Cambio de catálogo | `P`, `PRC`, `CAT` | Cambiar precio / categoría |
 | `PD` | Producto dañado | `P`, `Q`, `M`, `D`, `EMP` | Corrección de ticket (dañado) |
 | `CA` | Apertura de caja | `TUR`, `INI` | Inicio de turno |
-| `CC` | Cierre de caja | `TUR`, `ESP` (+`CON` cuando exista) | Cierre de turno |
+| `CC` | Cierre de caja | `TUR`, `ESP`, `CON` | Cierre de turno |
 | `AE` | Asistencia: entrada | `EMP`, `H`, `TUR` | Inicio de turno (registro) |
 | `AS` | Asistencia: salida | `EMP`, `H`, `TUR`, `MOT` | Cierre de turno (registro) |
 | `PR` | Préstamo a trabajador | `D`, `EMP`, `IMP`, `M` | Solicitud de préstamo |
@@ -214,10 +226,15 @@ Apertura del turno `TUR` con `INI` de efectivo inicial contado.
 ```
 
 - `ESP`: efectivo esperado (caja inicial + ventas − pagos a proveedor −
-  préstamos entregados).
-- `CON`: efectivo contado al cierre. **Hoy VENTAS no pide el efectivo
-  contado al cerrar**, así que `CON` se omite hasta que exista ese paso.
-  La diferencia se calcula cuando `CON` llegue.
+  préstamos entregados, en centavos enteros). `ESP` **puede ser
+  negativo**: es aritmética, no un importe (por ejemplo, una devolución
+  o un desembolso mayor que la apertura); SeneAdmin lo acepta así
+  desde la F-05.
+- `CON`: efectivo contado al cierre. VENTAS **sí pide el efectivo
+  contado al cerrar** el turno y el `CC` lo lleva siempre que se
+  capturó; solo se omite si por alguna razón no se capturó (SeneAdmin
+  acepta el `CC` sin `CON`). `CON` nunca es negativo. La diferencia
+  `ESP − CON` es el sobrante o faltante de caja al cierre.
 
 ### AE — Asistencia: entrada
 
@@ -300,33 +317,41 @@ SeneAdmin lo descuenta de su nómina y baja la existencia.
 - Se emite al registrar al trabajador y al guardar su configuración
   (editar). Un `TR` nuevo no borra sus asistencias ni su nómina.
 - SeneAdmin no reactiva con `TR` un perfil dado de baja.
-- Para que el evento llegue, el servidor debe aceptar `TR` (su lista
-  `SYNC_EVENT_TYPES`) y SeneAdmin debe aplicarlo; mientras tanto el
-  evento queda pendiente y se reintenta con el siguiente paquete.
+- El servidor acepta `TR` (está en su lista `SYNC_EVENT_TYPES`) y
+  SeneAdmin lo aplica (crea o actualiza el perfil). Al registrar o
+  editar un trabajador el evento se envía al instante.
 
 ## 7. Confirmación ACK
 
-```
-ACK
-BATCH=000125
-OK=E001,E002,E003
-ERROR=
+El `ACK` viaja como `POST /sync/ack` (JSON) al servidor, con los mismos
+campos del diseño original:
+
+```json
+{ "installation_id": "976e2d2b-1a9e-4a1b-99c9-f63eed15dbed",
+  "batch": "000125",
+  "ok": ["E001", "E002", "E003"],
+  "error": [] }
 ```
 
-Si un evento falla:
+Si un evento falla, su ID va en `error` y los demás en `ok`:
 
+```json
+{ "installation_id": "976e2d2b-1a9e-4a1b-99c9-f63eed15dbed",
+  "batch": "000125",
+  "ok": ["E001", "E002"],
+  "error": ["E003"] }
 ```
-ACK
-BATCH=000125
-OK=E001,E002
-ERROR=E003
-```
+
+El servidor responde `{ "ok": true, "batch": "000125",
+"acked": [...], "still_pending": N }`.
 
 - Solo se confirman los eventos guardados correctamente.
-- Los que fallaron (`ERROR`) permanecen pendientes de reintento.
-- `BATCH` es el número del paquete que se confirma.
-- VENTAS quita de su cola solo los IDs de `OK`. Nunca borra un evento
+- Los que fallaron (`error`) permanecen pendientes de reintento.
+- `batch` es el número del paquete que se confirma.
+- VENTAS quita de su cola solo los IDs de `ok`. Nunca borra un evento
   por haberlo enviado: solo por haber sido confirmado.
+- SeneAdmin procesa cada evento una sola vez por su ID (idempotente):
+  si un evento llega dos veces, la segunda no se guarda de nuevo.
 
 ## 8. Cola, cursor e idempotencia (lado VENTAS)
 
@@ -334,8 +359,9 @@ ERROR=E003
    se guarda una sola vez.
 2. Los eventos pendientes se conservan hasta su confirmación (aunque se
    apague el teléfono o no haya internet).
-3. El paquete `[SYNC]` se construye cada 3 horas con **todos** los
-   pendientes (no solo los de ese periodo).
+3. El paquete `[SYNC]` se construye en cada envío con **todos** los
+   pendientes (no solo los de ese periodo): al instante en los casos
+   de la §2, y a más tardar con el reporte de cada 3 horas.
 4. Si un paquete no recibe ACK, el siguiente paquete vuelve a incluir
    sus eventos con un `BATCH` nuevo. No se pierde nada.
 5. El contador de `BATCH` sube por cada paquete construido.
@@ -349,12 +375,18 @@ ERROR=E003
 
 Solo cuando hay necesidad real:
 
-1. Hay eventos nuevos pendientes de enviar.
-2. SeneAdmin tiene que recibir eventos pendientes.
-3. El usuario pide una sincronización manual.
-4. Corresponde la sincronización automática programada (cada 3 horas).
-5. Se necesita confirmar la recepción de un paquete (ACK).
-6. Se requiere una operación de licencia o seguridad del servidor.
+1. Hay eventos nuevos pendientes de enviar (al instante en los casos
+   de la §2, o con el reporte de cada 3 horas para el resto).
+2. Un envío falló y toca reintentarlo en segundo plano (F-10).
+3. SeneAdmin tiene que recibir eventos pendientes: el servidor le avisa
+   con push FCM al instante (el Worker de 15 min es solo respaldo), y
+   SeneAdmin los pide con `POST /sync/pending`.
+4. Se necesita confirmar la recepción de un paquete (ACK).
+5. Se requiere una operación de licencia o seguridad del servidor.
+
+No hay botón de sincronización manual en ninguna de las dos apps: los
+envíos son automáticos. La primera vez, al vincularse por QR, SeneAdmin
+pide una sincronización al abrirse.
 
 Nunca por abrir una pantalla, buscar, consultar ventas o generar un
 reporte. Generar reportes no requiere conexión: se hacen con datos
@@ -372,23 +404,26 @@ actualización. Los datos locales siguen disponibles sin internet.
 
 ## 11. Huecos conocidos en v1 (no se esconden)
 
-1. **Transporte al servidor**: no existe endpoint en server-sene para
-   recibir `[SYNC]` ni devolver `ACK` (verificado 2026-11-30: el servidor
-   solo tiene rutas de licencias). VENTAS construye el paquete y lo
-   guarda en `SYNC-PENDIENTES/batch-NNNNNN.txt` en el teléfono; los
-   eventos quedan pendientes hasta el ACK. Falta: ruta en el servidor +
-   entrega a SeneAdmin + ACK de vuelta.
-2. **Recepción en SeneAdmin**: SeneAdmin aún no interpreta `[EC]`,
-   no valida ni guarda, ni responde `ACK`. Es el trabajo siguiente
-   (después de su PR actual de tablero). Este diccionario es el contrato
-   para implementarlo.
+1. **Transporte al servidor** (resuelto 2026-11-30): server-sene ya
+   tiene las rutas `POST /sync/upload` (VENTAS sube el paquete),
+   `POST /sync/pending` (SeneAdmin pide los pendientes),
+   `POST /sync/ack` (SeneAdmin confirma) y `POST /sync/register-push`
+   (SeneAdmin registra su token FCM). VENTAS construye el paquete, lo
+   guarda en `SYNC-PENDIENTES/batch-NNNNNN.txt` en el teléfono como
+   cola y lo envía al servidor; los eventos quedan pendientes hasta el
+   ACK. El servidor además avisa a SeneAdmin con push FCM al instante.
+2. **Recepción en SeneAdmin** (resuelto 2026-11-30): SeneAdmin ya
+   interpreta `[EC]`, valida cada evento (`SeneSyncProtocol`), lo
+   guarda (`SeneSyncApplier`, idempotente por ID) y responde `ACK`
+   por `POST /sync/ack`.
 3. **AB sin emisor**: VENTAS no tiene flujo de abono de préstamo.
-4. **CON no capturado**: VENTAS no pide el efectivo contado al cerrar
-   el turno; el evento `CC` viaja sin `CON` hasta que exista ese paso.
+4. **CON no capturado** (resuelto): VENTAS sí pide el efectivo contado
+   al cerrar el turno y el `CC` lleva `CON` (§6).
 5. **Restaurar inventario desde TXT**: reponer el inventario desde un
    TXT no emite `SI` todavía (solo el primer inventario lo emite).
-6. **Sincronización manual**: el botón de sync manual no existe todavía
-   (solo la automática cada 3 horas).
+6. **Sincronización manual**: no hay botón de sync manual en ninguna
+   de las dos apps (por diseño: los envíos son automáticos, al
+   instante o cada 3 horas, con reintento solo).
 
 ## 12. Pruebas obligatorias (protocolo §11)
 
@@ -400,12 +435,12 @@ La lista completa del protocolo, con el estado en este PR (lado VENTAS):
 | Buscar un producto no genera solicitud | Sí: igual que arriba. |
 | Consultar ventas no vuelve a descargar las ventas | Sí: las ventas se leen del almacenamiento local. |
 | Generar reportes no requiere conexión | Sí: el reporte se genera local; el paquete solo se guarda. |
-| Recibir un paquete actualiza los datos locales | Pendiente: lado SeneAdmin (aún no implementado). |
-| Recibir dos veces el mismo evento no duplica | Sí (lado VENTAS): `dedupeAdd` probado en `SeneSyncTest`; SeneAdmin debe probarlo al implementarlo. |
+| Recibir un paquete actualiza los datos locales | Sí: SeneAdmin valida, aplica y guarda cada evento (`SeneSyncApplier`) y confirma con ACK. |
+| Recibir dos veces el mismo evento no duplica | Sí en ambas: VENTAS `dedupeAdd` probado en `SeneSyncTest`; SeneAdmin es idempotente por ID (guarda los últimos 1000 IDs) y el servidor ignora eventos ya guardados por `event_id`. |
 | Un evento fallido permanece pendiente | Sí: `applyAckToList` probado en `SeneSyncTest` (solo se quitan los `OK`). |
-| Al recuperar internet, se reintentan los pendientes | Parcial: la cola se conserva y el siguiente paquete los incluye; el envío real depende del transporte (hueco 1). |
+| Al recuperar internet, se reintentan los pendientes | Sí: `SyncRetryWorker` reenvía el mismo paquete en segundo plano con espera creciente, solo con internet; no reintenta si la licencia no está vigente, el negocio no existe o el paquete es inválido. |
 | Los datos locales siguen disponibles sin internet | Sí: todo (cola, paquetes, reportes) es local. |
-| Los cambios nuevos llegan por sync y quedan registrados | Pendiente: cadena completa (transporte + SeneAdmin). |
+| Los cambios nuevos llegan por sync y quedan registrados | Sí en código (subida → push → recepción → aplicación → ACK); prueba en vivo en teléfono real pendiente: el sync está parado desde que se borraron las licencias el 2026-12-01, hasta que cada negocio pida una licencia nueva. |
 
 No se da por terminado el sistema solo porque existan los códigos: falta
 demostrar el envío, recepción, interpretación, almacenamiento,
@@ -420,5 +455,16 @@ confirmación y consulta local en vivo.
   `EMP`, `NOM`, `TEL`, `SUE`, `DIA`, `HOR`, `DLAB`, `FCH`, `PUE`),
   agregado a v1 sin subir a V=2, como `SI` y `MC`, por orden del dueño:
   sin él el perfil nunca salía de SENE VENTAS. El servidor acepta `TR`
-  (`SYNC_EVENT_TYPES` en `server-sene/worker.js`); SeneAdmin debe
-  aplicarlo con el mismo contrato.
+  (`SYNC_EVENT_TYPES` en `server-sene/worker.js`); SeneAdmin lo aplica
+  con el mismo contrato.
+- **v1 + correcciones 2026-12-01 (F-31):** el documento decía cosas
+  viejas y se puso al día sin subir a V=2 (nada cambia en el cable):
+  el `CC` sí lleva `CON` y `ESP` puede ser negativo; el `ACK` viaja
+  como `POST /sync/ack` (JSON); el transporte `/sync` está en vivo
+  (`upload`, `pending`, `ack`, `register-push`) con push FCM al
+  instante; SeneAdmin ya valida, aplica y confirma; los envíos
+  inmediatos (apertura, cierre, préstamo/consumo, trabajador) y el
+  reintento solo (F-10) quedan escritos; las pruebas de la §12 se
+  actualizan a su estado real. Ya estaban en v1 desde antes: la
+  corrección `V` con cantidades negativas (F-06) y `PAG` en `IE`
+  (F-29).
