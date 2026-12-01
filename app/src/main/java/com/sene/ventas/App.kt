@@ -322,7 +322,8 @@ private object InventoryArchive {
  }
  private fun writeInventory(stream:java.io.OutputStream,products:JSONArray){
   val out=StringBuilder("INVENTARIO_SENE_V1\nActualizado: ").append(stamp()).append("\nCódigo | Producto | Precio | Existencia | Pasillo | Estante | Categoría")
-  for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;out.append("\n").append(p.optString("code")).append(" | ").append(p.optString("name")).append(" | ").append(p.optDouble("price")).append(" | ").append(p.optInt("stock")).append(" | ").append(p.optString("aisle")).append(" | ").append(p.optString("shelf")).append(" | ").append(p.optString("category"))}
+  // F-33: el precio en el TXT lleva $ y 2 decimales (Store.money), igual que el reporte de turno.
+  for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;out.append("\n").append(p.optString("code")).append(" | ").append(p.optString("name")).append(" | ").append(Store.money(p.optDouble("price"))).append(" | ").append(p.optInt("stock")).append(" | ").append(p.optString("aisle")).append(" | ").append(p.optString("shelf")).append(" | ").append(p.optString("category"))}
   stream.use{it.write(out.toString().toByteArray(Charsets.UTF_8))}
  }
  fun save(activity:Activity,products:JSONArray,employeeId:String?=null,workerName:String=""):Boolean {
@@ -1502,9 +1503,10 @@ class AgregarInventarioActivity:Activity(){
   // El permiso de la carpeta INVENTARIO SENE pertenece al teléfono del patrón.
   // El trabajador debe poder registrar la recepción en su propio dispositivo sin bloquearse por ese permiso.
   val backup=StringBuilder("INVENTARIO_SENE_V1\\nActualizado: ").append(stamp()).append("\\nCódigo | Producto | Precio | Existencia | Pasillo | Estante | Categoría")
+  // F-33: el precio en el respaldo lleva $ y 2 decimales (Store.money), igual que el reporte de turno.
   for(i in 0 until p.length()){
    val item=p.optJSONObject(i)?:continue
-   backup.append("\\n").append(item.optString("code")).append(" | ").append(item.optString("name")).append(" | ").append(item.optDouble("price")).append(" | ").append(item.optInt("stock")).append(" | ").append(item.optString("aisle")).append(" | ").append(item.optString("shelf")).append(" | ").append(item.optString("category"))
+   backup.append("\\n").append(item.optString("code")).append(" | ").append(item.optString("name")).append(" | ").append(Store.money(item.optDouble("price"))).append(" | ").append(item.optInt("stock")).append(" | ").append(item.optString("aisle")).append(" | ").append(item.optString("shelf")).append(" | ").append(item.optString("category"))
   }
   var savedInSharedFolder=false
   val tree=getSharedPreferences("sene_ventas_local",0).getString("report_tree_uri",null)
