@@ -1,0 +1,77 @@
+package com.sene.ventas
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+// Pruebas de centavos (F-11, requisito 2026-12-01): las 4 sumas obligatorias
+// sobre las funciones reales de VENTAS, más los casos trampa donde el Double
+// pierde un centavo si se recorta en vez de redondear. Lógica pura: sin
+// teléfono, sin red, sin servidor. Se corren con el flujo manual de pruebas
+// antes de la APK final (ventas-tests.yml solo corre en PR o manual, no en
+// cada subida directa a main).
+class CentsTest {
+
+    // 100.50 + 25.75 = 126.25 (parseo + suma, como una venta de 2 productos).
+    @Test
+    fun sum10050plus2575is12625() {
+        val a = parseAmount("100.50")!!
+        val b = parseAmount("25.75")!!
+        assertEquals("126.25", SeneSyncCore.money(a + b))
+        assertEquals(12625L, Store.moneyToCents(a) + Store.moneyToCents(b))
+    }
+
+    // 500.00 - 125.50 = 374.50 (caja: apertura menos pago a proveedor).
+    @Test
+    fun sub500minus12550is37450() {
+        val caja = Store.moneyToCents(500.00)
+        val pago = Store.moneyToCents(125.50)
+        assertEquals("374.50", SeneSyncCore.moneyCents(caja - pago))
+    }
+
+    // 99.99 + 0.01 = 100.00 (el centavo que se perdía al recortar).
+    @Test
+    fun sum9999plus001is10000() {
+        assertEquals(10000L, Store.moneyToCents(99.99) + Store.moneyToCents(0.01))
+        assertEquals("100.00", SeneSyncCore.moneyCents(Store.moneyToCents(99.99) + Store.moneyToCents(0.01)))
+        assertEquals("100.00", SeneSyncCore.money(parseAmount("99.99")!! + parseAmount("0.01")!!))
+    }
+
+    // 3 x 12.50 = 37.50 (total de venta: 3 unidades a $12.50).
+    @Test
+    fun threeTimes1250is3750() {
+        assertEquals(3750L, ticketTotalCents(listOf(12.50 to 3)))
+        assertEquals("37.50", SeneSyncCore.moneyCents(ticketTotalCents(listOf(12.50 to 3))))
+    }
+
+    // Trampa: 19.99*100 en Double es 1998.9999...; recortar daría 1998.
+    @Test
+    fun moneyToCentsRoundsInsteadOfTruncating() {
+        assertEquals(1999L, Store.moneyToCents(19.99))
+        assertEquals(29L, Store.moneyToCents(0.29))
+        assertEquals(10050L, Store.moneyToCents(100.50))
+    }
+
+    // Total con precios que no caen exactos en binario.
+    @Test
+    fun ticketTotalWithInexactPrices() {
+        assertEquals(5997L, ticketTotalCents(listOf(19.99 to 3)))
+        assertEquals(87L, ticketTotalCents(listOf(0.29 to 3)))
+        assertEquals(1305L, ticketTotalCents(listOf(4.35 to 3)))
+        assertEquals("59.97", SeneSyncCore.moneyCents(ticketTotalCents(listOf(19.99 to 3))))
+    }
+
+    // Caja en centavos: apertura 500 + ventas 126.25 - proveedor 125.50 = 500.75.
+    @Test
+    fun cashBalanceArithmeticInCents() {
+        val caja = Store.moneyToCents(500.00) + Store.moneyToCents(126.25) - Store.moneyToCents(125.50)
+        assertEquals(50075L, caja)
+        assertEquals("500.75", SeneSyncCore.moneyCents(caja))
+    }
+
+    // parseAmount con coma (F-01): "100,50" vale $100.50.
+    @Test
+    fun parseAmountCommaIsDecimal() {
+        assertEquals(100.50, parseAmount("100,50")!!, 0.0)
+        assertEquals(100.50, parseAmount("100.50")!!, 0.0)
+    }
+}

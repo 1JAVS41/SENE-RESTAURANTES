@@ -65,7 +65,7 @@ private const val PATRON_PREFS="sene_patron_security"
 private fun currentPatronPin(c:Context)=c.getSharedPreferences(PATRON_PREFS,Context.MODE_PRIVATE).getString("pin",DEFAULT_PIN)?:DEFAULT_PIN
 private fun configuredWorkHours(c:Context)=c.getSharedPreferences(PATRON_PREFS,Context.MODE_PRIVATE).getInt("work_hours",8).coerceIn(1,24)
 private fun stamp()=SimpleDateFormat("dd/MM/yyyy HH:mm:ss",Locale("es","MX")).format(Date())
-private fun parseAmount(raw:String):Double? {
+internal fun parseAmount(raw:String):Double? {
  val value=raw.trim().replace("$","").replace(" ","").replace("\u00A0","")
  if(value.isEmpty())return null
  val comma=value.lastIndexOf(',');val dot=value.lastIndexOf('.')
@@ -80,6 +80,10 @@ private fun parseAmount(raw:String):Double? {
  }
  return normalized.toDoubleOrNull()
 }
+// F-11: el total de una venta se suma en centavos enteros (cada línea se
+// redondea a centavos y se suma en Long) para no perder ni un centavo por
+// el redondeo del Double. 3×$12.50=$37.50 exacto.
+internal fun ticketTotalCents(items:List<Pair<Double,Int>>):Long{var total=0L;for((price,quantity) in items)total+=Store.moneyToCents(price*quantity);return total}
 private fun internetTimeMillis():Long?{
  val endpoints=listOf(
   "https://worldtimeapi.org/api/timezone/America/Mexico_City",
@@ -1307,14 +1311,16 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
  private fun sellTicket(){
   if(due()){showReportAlert();return}
   if(ticket.isEmpty()){msg("Ticket vacío. Escanea un producto.");return}
-  val products=Store.products(this);val list=mutableListOf<Pair<JSONObject,Int>>();var total=0.0
+  val products=Store.products(this);val list=mutableListOf<Pair<JSONObject,Int>>()
   for((productCode,quantity) in ticket){
    var found:JSONObject?=null
    for(i in 0 until products.length()){val item=products.optJSONObject(i);if(item?.optString("code")==productCode){found=item;break}}
    if(found==null){msg("Producto no encontrado: "+productCode);return}
    if(found.optInt("stock")<quantity){msg("Stock insuficiente: "+found.optString("name")+". Quedan "+found.optInt("stock"));return}
-   list.add(found to quantity);total+=found.optDouble("price")*quantity
+   list.add(found to quantity)
   }
+  // F-11: el total se suma en centavos enteros (ver ticketTotalCents).
+  val total=ticketTotalCents(list.map{it.first.optDouble("price") to it.second})/100.0
   val payment=parseAmount(paid.text.toString())?:0.0
   if(payment<total){msg("Falta dinero");return}
   val change=payment-total;val availableCash=Store.cashBalance(this)
@@ -1325,7 +1331,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    item.put("stock",item.optInt("stock")-quantity)
    saleItems.add(JSONObject().put("ts",saleTs).put("time",saleTime).put("ticketId",ticketId)
     .put("code",item.optString("code")).put("name",item.optString("name")).put("qty",quantity)
-    .put("price",item.optDouble("price")).put("subtotal",item.optDouble("price")*quantity)
+    .put("price",item.optDouble("price")).put("subtotal",Store.moneyToCents(item.optDouble("price")*quantity)/100.0)
     .put("worker",shift.optString("worker")).put("employeeId",shift.optString("employeeId")).put("type","SALE"))
   }
   Store.saveProducts(this,products);Store.addSales(this,saleItems)
