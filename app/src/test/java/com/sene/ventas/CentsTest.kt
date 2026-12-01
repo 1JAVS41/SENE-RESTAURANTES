@@ -74,4 +74,14 @@ class CentsTest {
         assertEquals(100.50, parseAmount("100,50")!!, 0.0)
         assertEquals(100.50, parseAmount("100.50")!!, 0.0)
     }
+
+    // F-15: más de 2 decimales se rechaza (nulo), no se redondea en silencio.
+    @Test
+    fun parseAmountRejectsMoreThan2Decimals() {
+        assertEquals(null, parseAmount("100.505"))
+        assertEquals(null, parseAmount("100,500"))
+        assertEquals(null, parseAmount("100.999"))
+        assertEquals(100.50, parseAmount("100.50")!!, 0.0)
+        assertEquals(1000.50, parseAmount("1,000.50")!!, 0.0)
+    }
 }

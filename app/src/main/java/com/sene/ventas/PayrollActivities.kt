@@ -83,7 +83,7 @@ class PayrollRequestActivity:FragmentActivity(){
   val reason=payInput("Motivo del préstamo");val amount=payInput("Cantidad $",true);box.addView(reason);box.addView(amount)
   val d=AlertDialog.Builder(this).setTitle("SOLICITAR PRÉSTAMO").setMessage("El préstamo se descuenta de tu nómina y el efectivo sale de caja al entregarse.").setView(box).setPositiveButton("REVISAR",null).setNegativeButton("CANCELAR",null).create()
   d.setOnShowListener{d.getButton(-1).setOnClickListener{
-   val value=amount.text.toString().replace(",",".").toDoubleOrNull()
+   val value=parseAmount(amount.text.toString())
    if(reason.text.isBlank()){reason.error="Indica el motivo";return@setOnClickListener}
    if(value==null||value<=0){amount.error="Cantidad inválida";return@setOnClickListener}
    val cents=moneyCents(value);val cap=EmployeePayroll.capacity(this,workerId)
@@ -232,8 +232,9 @@ class PayrollAdminActivity:FragmentActivity(){
   root.addView(payText("DÍA DE PAGO"));root.addView(pay)
   root.addView(payButton("GUARDAR"){
    val h=hours.text.toString().toIntOrNull()
-   val s=salary.text.toString().replace(",",".").toDoubleOrNull()
-   val cents=if(s==null)null else moneyCents(s)
+   val s=parseAmount(salary.text.toString())
+   if(s==null){Toast.makeText(this,"Escribe un sueldo válido con máximo 2 decimales.",Toast.LENGTH_LONG).show();return@payButton}
+   val cents=moneyCents(s)
    val chosen=checks.filter{it.second.isChecked}.map{it.first}.toSet()
    val error=WorkerRegistration.validate(name.text.toString(),pin.text.toString(),confirm.text.toString(),h,cents,chosen)
    if(error!=null){Toast.makeText(this,error,Toast.LENGTH_LONG).show();return@payButton}
@@ -266,7 +267,7 @@ class PayrollAdminActivity:FragmentActivity(){
   root.addView(payText("SELECCIONA LOS DÍAS QUE TRABAJA",16f,true));checks.forEach{root.addView(it.second)}
   root.addView(payText("Los días no seleccionados se consideran descanso."));root.addView(payText("DÍA DE PAGO"));root.addView(pay)
   root.addView(payButton("GUARDAR CONFIGURACIÓN"){
-   val h=hours.text.toString().toIntOrNull();val s=salary.text.toString().replace(",","\u002e").toDoubleOrNull();val chosen=checks.filter{it.second.isChecked}.map{it.first}.toSet()
+   val h=hours.text.toString().toIntOrNull();val s=parseAmount(salary.text.toString());val chosen=checks.filter{it.second.isChecked}.map{it.first}.toSet()
    if(h==null||h !in 1..24||s==null||s<=0||chosen.isEmpty()){Toast.makeText(this,"Revisa horas, sueldo y días laborables.",Toast.LENGTH_LONG).show();return@payButton}
    val cfg=EmployeePayroll.Config(profile.name,h,moneyCents(s),chosen.size,(Calendar.SUNDAY..Calendar.SATURDAY).firstOrNull{it !in chosen}?:Calendar.SUNDAY,Calendar.SUNDAY+pay.selectedItemPosition,chosen,profile.id,old?.createdAt?:System.currentTimeMillis())
    if(EmployeePayroll.saveConfig(this,cfg)){try{WorkerProfiles.updateRole(this,selectedId,role.text.toString())}catch(_:Exception){};try{SeneSync.emitWorkerProfile(this,profile.copy(role=role.text.toString().trim()),cfg)}catch(_:Exception){};try{val sendId=ActivationApi.installationId(this);val sendPackage=SeneSync.buildAndSavePackage(this,sendId);if(sendPackage!=null)SyncTransport.sendPackageBestEffort(this,sendPackage,sendId)}catch(_:Exception){};Toast.makeText(this,"Nómina de "+profile.name+" guardada.",Toast.LENGTH_LONG).show();if(manage)drawEmployee(selectedId)else draw()}else Toast.makeText(this,"No se pudo guardar.",Toast.LENGTH_LONG).show()
