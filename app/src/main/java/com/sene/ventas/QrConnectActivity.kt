@@ -326,17 +326,31 @@ class QrConnectActivity : Activity() {
                 org.json.JSONObject().put("ok", false)
                     .put("message", "No se pudo conectar con SERVER-SENE. Revisa tu conexión e inténtalo de nuevo.")
             }
+            // Si el código ya se usó, el servidor confirma si la licencia
+            // está activa en este teléfono y para qué negocio: el traspaso
+            // no deja el folio guardado, así que sin esta revisión el
+            // escaneo fallaba aunque la licencia ya estuviera aquí.
+            val status = if (result.optString("error") == "CODIGO_YA_UTILIZADO") try {
+                ActivationApi.subscriptionStatus(this)
+            } catch (_: Exception) {
+                null
+            } else null
             runOnUiThread {
                 if (result.optBoolean("ok")) {
                     ActivationApi.saveActivationCredential(this, conn.folio, conn.code, result.optString("expires_at"))
                     ActivationApi.clearPending(this)
                     finishConnection(conn, result.optString("expires_at"), alreadyActive = false)
                 } else if (result.optString("error") == "CODIGO_YA_UTILIZADO" &&
-                    ActivationApi.savedActivationFolio(this).equals(conn.folio, ignoreCase = true)
+                    (ActivationApi.savedActivationFolio(this).equals(conn.folio, ignoreCase = true) ||
+                        (status?.optBoolean("active") == true &&
+                            status.optString("business_name").equals(conn.business, ignoreCase = true)))
                 ) {
-                    // El código ya se usó en este teléfono con este folio: la
-                    // licencia ya estaba activada aquí; solo falta conectar.
-                    finishConnection(conn, ActivationApi.savedLicenseExpiry(this), alreadyActive = true)
+                    // El código ya se usó y la licencia ya estaba activada
+                    // aquí (mismo folio guardado) o está activa en este
+                    // teléfono para este negocio; solo falta conectar y
+                    // pasar los datos a SeneAdmin.
+                    finishConnection(conn, ActivationApi.savedLicenseExpiry(this)
+                        .ifBlank { status?.optString("expires_at").orEmpty() }, alreadyActive = true)
                 } else {
                     drawMain()
                     AlertDialog.Builder(this).setTitle("No se pudo activar")
@@ -454,6 +468,9 @@ class QrConnectActivity : Activity() {
     // se conecta Muse en este teléfono, sin pedir un QR nuevo.
     private fun finishTransfer(conn: SeneQr.Connection, businessName: String, expiresAt: String) {
         connection = conn
+        // El folio queda guardado en este teléfono para que un escaneo
+        // posterior reconozca la licencia ya activada aquí.
+        ActivationApi.saveActivationCredential(this, conn.folio, conn.code, expiresAt)
         val keySaved = try {
             ReportCrypto.saveKey(this, conn.sharedKey)
         } catch (_: Exception) {
