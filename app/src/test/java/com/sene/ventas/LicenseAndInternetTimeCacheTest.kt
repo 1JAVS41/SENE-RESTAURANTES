@@ -1,5 +1,6 @@
 package com.sene.ventas
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -84,5 +85,82 @@ class LicenseAndInternetTimeCacheTest {
     fun internetTime_reinicioDelTelefono_vuelveAPedir() {
         val base = 1_700_000_000_000L
         assertNull(InternetTimeCache.cachedNowMillis(base, 9_000_000L, base, 5_000L, base + 60_000L))
+    }
+
+    // F-08: la hora verificada envejece con el reloj que no se puede atrasar.
+
+    @Test
+    fun trustedTime_baseReciente_envejeceConRelojQueNoSeAtrasa() {
+        val base = 1_700_000_000_000L
+        assertEquals(base + 60_000L, ActivationApi.trustedNowMillis(base, 10_000L, 70_000L))
+    }
+
+    @Test
+    fun trustedTime_masDe24Horas_noVale() {
+        val base = 1_700_000_000_000L
+        assertNull(ActivationApi.trustedNowMillis(base, 10_000L, 10_000L + 25 * hour))
+    }
+
+    @Test
+    fun trustedTime_reinicioDelTelefono_noVale() {
+        val base = 1_700_000_000_000L
+        assertNull(ActivationApi.trustedNowMillis(base, 9_000_000L, 5_000L))
+    }
+
+    @Test
+    fun trustedTime_sinBase_noVale() {
+        assertNull(ActivationApi.trustedNowMillis(0L, 10_000L, 70_000L))
+    }
+
+    // F-08: la puerta solo se abre con prueba de licencia vigente a la hora confiable.
+    // La función pura no recibe el reloj del teléfono: atrasarlo no cambia nada.
+
+    private fun licenseJson(active: Boolean, expired: Boolean, expiresAt: String) = JSONObject()
+        .put("ok", true).put("active", active).put("expired", expired).put("expires_at", expiresAt)
+
+    @Test
+    fun puerta_conInternetYLicenciaVigente_entra() {
+        val now = 1_700_000_000_000L
+        assertTrue(ActivationApi.gateAllowsLicense(now, licenseJson(true, false, "2026-12-16T00:00:00.000Z")))
+    }
+
+    @Test
+    fun puerta_conInternetYLicenciaVencida_noEntra() {
+        val now = 1_700_000_000_000L
+        assertFalse(ActivationApi.gateAllowsLicense(now, licenseJson(false, true, "2023-01-01T00:00:00.000Z")))
+    }
+
+    @Test
+    fun puerta_sinInternetConVerificacionGuardadaVigente_entra() {
+        // La hora confiable es la última verificada (sin internet en este momento).
+        val verifiedNow = 1_700_000_000_000L
+        assertTrue(ActivationApi.gateAllowsLicense(verifiedNow, licenseJson(true, false, "2026-12-16T00:00:00.000Z")))
+    }
+
+    @Test
+    fun puerta_sinInternetSinVerificacionGuardada_noEntra() {
+        val status = licenseJson(true, false, "2026-12-16T00:00:00.000Z")
+        assertFalse(ActivationApi.gateAllowsLicense(null, status))
+        assertFalse(ActivationApi.gateAllowsLicense(1_700_000_000_000L, null))
+    }
+
+    @Test
+    fun puerta_servidorDiceNoActiva_noEntraAunqueLaFechaNoHayaVencido() {
+        val now = 1_700_000_000_000L
+        assertFalse(ActivationApi.gateAllowsLicense(now, licenseJson(false, false, "2026-12-16T00:00:00.000Z")))
+    }
+
+    @Test
+    fun puerta_fechaYaPasadaSegunHoraConfiable_noEntraAunqueDigaActiva() {
+        val now = 1_700_000_000_000L
+        assertFalse(ActivationApi.gateAllowsLicense(now, licenseJson(true, false, "2023-01-01T00:00:00.000Z")))
+    }
+
+    @Test
+    fun puerta_relojAtrasadoConLicenciaVencida_noEntra() {
+        // Reloj atrasado 1 mes: la hora que manda es la de internet (o la última
+        // verificada), no el reloj. Con la licencia ya vencida a esa hora, no entra.
+        val trustedNow = 1_700_000_000_000L
+        assertFalse(ActivationApi.gateAllowsLicense(trustedNow, licenseJson(false, true, "2023-01-01T00:00:00.000Z")))
     }
 }

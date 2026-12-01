@@ -1858,16 +1858,13 @@ private const val SCAN_CODES="scan_codes"
 private fun enforceLicenseGate(activity:Activity,onAllowed:()->Unit){
  Thread{
   val status=try{ActivationApi.licenseStatus(activity)}catch(_:Exception){null}
-  val serverActive=status?.optBoolean("active")==true
-  val serverExpiry=status?.optString("expires_at").orEmpty()
-  val serverExpiryMillis=ActivationApi.parseLicenseExpiryMillis(serverExpiry)
-  val serverExpired=status?.optBoolean("expired")==true||(!serverActive&&serverExpiryMillis>0L&&serverExpiryMillis<=System.currentTimeMillis())
-  val cachedExpiry=ActivationApi.savedLicenseExpiry(activity)
-  val cachedExpiryMillis=ActivationApi.parseLicenseExpiryMillis(cachedExpiry)
-  val cachedExpired=cachedExpiryMillis>0L&&cachedExpiryMillis<=System.currentTimeMillis()
-  val expired=serverExpired||(!serverActive&&cachedExpired)
+  // F-08: la hora que manda es la de internet (o la última verificada guardada), nunca el reloj del teléfono.
+  val internetNow=InternetTimeCache.currentTimeMillis(activity){internetTimeMillis()}
+  if(internetNow!=null)ActivationApi.recordVerifiedTime(activity,internetNow)
+  val trustedNow=internetNow?:ActivationApi.trustedNowMillis(activity)
+  val expired=!ActivationApi.gateAllowsLicense(trustedNow,status)
   val business=status?.optString("business_name").orEmpty().ifBlank{ActivationApi.savedLicenseBusiness(activity)}
-  val expiry=serverExpiry.ifBlank{cachedExpiry}
+  val expiry=status?.optString("expires_at").orEmpty().ifBlank{ActivationApi.savedLicenseExpiry(activity)}
   activity.runOnUiThread{
    if(activity.isFinishing||activity.isDestroyed)return@runOnUiThread
    if(expired){

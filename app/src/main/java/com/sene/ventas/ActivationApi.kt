@@ -1,6 +1,7 @@
 package com.sene.ventas
 
 import android.content.Context
+import android.os.SystemClock
 import org.json.JSONObject
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -89,6 +90,10 @@ object ActivationApi {
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             val result = if (body.isBlank()) JSONObject() else JSONObject(body)
             result.put("_http_status", status)
+            // F-08: la respuesta trae la hora del servidor (cabecera Date): queda en el
+            // resultado para guardarla como última hora verificada.
+            val serverTime = connection.getHeaderFieldDate("Date", 0L)
+            if (serverTime > 0L) result.put("_server_time", serverTime)
             return result
         } finally {
             connection.disconnect()
@@ -97,6 +102,10 @@ object ActivationApi {
 
     fun subscriptionStatus(context: Context): JSONObject {
         val result = post("/subscription/status", JSONObject().put("installation_id", installationId(context)))
+        // F-08: la respuesta del servidor es una verificación con su hora: queda guardada
+        // para decidir sin internet, sin usar el reloj del teléfono.
+        val serverTime = result.optLong("_server_time", 0L)
+        if (serverTime > 0L) recordVerifiedTime(context, serverTime)
         val expiry = result.optString("expires_at")
         if (expiry.isNotBlank() || result.has("active")) {
             // Se guarda también cuándo se preguntó, para no volver a preguntar tan seguido.
@@ -141,13 +150,67 @@ object ActivationApi {
     fun savedLicenseCheckedAt(context: Context): Long =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("saved_license_checked_at", 0L)
 
+    // F-08: última hora verificada. La hora del servidor que quedó guardada, con el
+    // reloj que no se puede atrasar (elapsedRealtime). La puerta decide con esta hora
+    // cuando no hay internet; nunca con el reloj del teléfono para alargar nada.
+    // Solo vale 24 horas, lo mismo que la revisión de licencia.
+    private const val KEY_VERIFIED_TIME_MILLIS = "saved_verified_time_millis"
+    private const val KEY_VERIFIED_TIME_ELAPSED = "saved_verified_time_elapsed"
+
+    fun recordVerifiedTime(context: Context, serverMillis: Long) {
+        if (serverMillis <= 0L) return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_VERIFIED_TIME_MILLIS, serverMillis)
+            .putLong(KEY_VERIFIED_TIME_ELAPSED, SystemClock.elapsedRealtime())
+            .apply()
+    }
+
+    // Decisión pura (sin teléfono ni red): hora verificada envejecida con el reloj que
+    // no se puede atrasar, o null si nunca se verificó, el teléfono se reinició o
+    // pasaron más de 24 horas.
+    fun trustedNowMillis(
+        baseMillis: Long,
+        baseElapsedRealtime: Long,
+        nowElapsedRealtime: Long
+    ): Long? {
+        if (baseMillis <= 0L || baseElapsedRealtime <= 0L) return null
+        val elapsedDelta = nowElapsedRealtime - baseElapsedRealtime
+        if (elapsedDelta < 0L || elapsedDelta > LICENSE_CHECK_INTERVAL_MILLIS) return null
+        return baseMillis + elapsedDelta
+    }
+
+    // Última hora verificada guardada en el teléfono, o null si no hay ninguna vigente.
+    fun trustedNowMillis(context: Context): Long? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return trustedNowMillis(
+            prefs.getLong(KEY_VERIFIED_TIME_MILLIS, 0L),
+            prefs.getLong(KEY_VERIFIED_TIME_ELAPSED, 0L),
+            SystemClock.elapsedRealtime()
+        )
+    }
+
+    // F-08: decisión pura de la puerta (sin teléfono ni red). Solo se abre con prueba
+    // de licencia vigente a la hora confiable: sin hora confiable, sin respuesta, sin
+    // licencia activa, vencida según el servidor, o con la fecha ya pasada, no se abre.
+    fun gateAllowsLicense(trustedNow: Long?, status: JSONObject?): Boolean {
+        if (trustedNow == null) return false
+        if (status == null) return false
+        if (status.optBoolean("active") != true) return false
+        if (status.optBoolean("expired")) return false
+        val serverExpiryMillis = parseLicenseExpiryMillis(status.optString("expires_at").orEmpty())
+        if (serverExpiryMillis > 0L && serverExpiryMillis <= trustedNow) return false
+        return true
+    }
+
     // Estado de licencia armado solo con lo guardado en el teléfono, sin llamar al servidor.
     // Devuelve null si no hay ninguna fecha guardada. La fecha de vencimiento no cambia.
     fun cachedLicenseStatus(context: Context): JSONObject? {
         val expiry = savedLicenseExpiry(context)
         val expiryMillis = parseLicenseExpiryMillis(expiry)
         if (expiry.isBlank() || expiryMillis <= 0L) return null
-        val expired = expiryMillis <= System.currentTimeMillis()
+        // F-08: sin hora verificada no se puede saber si la fecha ya pasó: no hay estado guardado.
+        val now = trustedNowMillis(context) ?: return null
+        val expired = expiryMillis <= now
         return JSONObject()
             .put("ok", true)
             .put("active", !expired)
@@ -161,7 +224,9 @@ object ActivationApi {
     // responde y hay fecha guardada, se sigue con esa fecha, como hacía la app hasta ahora.
     // Solo lanza excepción si no hay fecha guardada y el servidor tampoco responde.
     fun licenseStatus(context: Context): JSONObject {
-        val now = System.currentTimeMillis()
+        // F-08: la decisión de volver a preguntar usa la hora verificada cuando hay;
+        // el reloj del teléfono solo se usa si nunca se verificó nada.
+        val now = trustedNowMillis(context) ?: System.currentTimeMillis()
         val expiryMillis = parseLicenseExpiryMillis(savedLicenseExpiry(context))
         if (!shouldRefreshLicenseStatus(expiryMillis, savedLicenseCheckedAt(context), now)) {
             cachedLicenseStatus(context)?.let { return it }
