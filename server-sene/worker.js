@@ -2,6 +2,7 @@
  * SERVER-SENE Worker API
  * Cloudflare Worker + D1 binding DB.
  * Secrets: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
+ * Secreto del aviso push FCM (ver sección FCM abajo): FCM_SERVICE_ACCOUNT_JSON.
  * Secretos del productor GUARDIÁN (canal del propietario, ver abajo):
  * GUARDIAN_DELIVERY_ENC_KEY, GUARDIAN_DELIVERY_HMAC_KEY.
  * Public settings: amount_cents in app_settings.
@@ -774,6 +775,9 @@ async function ensureSyncTables(db) {
   await db.prepare(
     "CREATE TABLE IF NOT EXISTS sync_state (installation_id TEXT PRIMARY KEY, last_pull_batch INTEGER, updated_at TEXT)"
   ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS push_tokens (installation_id TEXT PRIMARY KEY, fcm_token TEXT NOT NULL, updated_at TEXT)"
+  ).run();
 }
 
 // Negocio que puede sincronizar, o la respuesta de error que corresponde.
@@ -940,6 +944,13 @@ async function syncUpload(request, env) {
   const stored = results.reduce((n, r) => n + (r?.meta?.changes === 1 ? 1 : 0), 0);
   const received = parsed.events.length;
 
+  // Aviso push (best-effort): si se guardó al menos un evento nuevo, avisa
+  // a SeneAdmin al instante para que tome el paquete sin pedir nada.
+  // Nunca cambia ni rompe esta respuesta (ver notifySeneAdminSync).
+  if (stored > 0) {
+    await notifySeneAdminSync(env, installationId, parsed.header.BATCH);
+  }
+
   return json({ ok: true, batch: parsed.header.BATCH, received, stored, duplicates: received - stored });
 }
 
@@ -1047,6 +1058,184 @@ async function syncAck(request, env) {
   return json({ ok: true, batch, acked, still_pending: Number(pendingRow?.n) || 0 });
 }
 
+// ---------------------------------------------------------------------------
+// Aviso push FCM a SeneAdmin (2026-11-30).
+//
+// Cuando SENE VENTAS sube un paquete [SYNC], el servidor avisa AL INSTANTE
+// al teléfono de SeneAdmin con un mensaje FCM de datos, para que SeneAdmin
+// tome el paquete luego luego sin pedir nada. El chequeo cada 15 min queda
+// solo de respaldo.
+//
+// SeneAdmin registra su token FCM con POST /sync/register-push (un token por
+// installation_id, ligado a la licencia activa; si el token cambia, se
+// reemplaza). El secreto FCM_SERVICE_ACCOUNT_JSON es el JSON completo de la
+// cuenta de servicio de Firebase (project_id, client_email, private_key);
+// sin él, el aviso se salta con console.warn y el upload sigue normal.
+// El envío usa la API HTTP v1 de FCM con OAuth2: un JWT RS256 firmado con
+// la clave de la cuenta de servicio (crypto.subtle) se cambia por un
+// access_token, que se guarda en memoria y se reutiliza hasta que caduca.
+//
+// BEST-EFFORT (como notifyGuardianOwner): si no hay token, si el secreto
+// falta o si FCM rechaza el envío, esto NUNCA rompe ni cambia la respuesta
+// de /sync/upload: solo queda un console.warn y el paquete ya está guardado.
+// ---------------------------------------------------------------------------
+
+const FCM_PROJECT_ID = "sene-eb450";
+const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
+const FCM_TOKEN_URL = "https://oauth2.googleapis.com/token";
+
+// Access token de FCM en memoria (módulo): se reutiliza hasta que caduca.
+let fcmAccess = null; // { token, expiresAtMs }
+
+// POST /sync/register-push { installation_id, fcm_token }
+// Guarda (o reemplaza) el token FCM de esa instalación. Responde { ok: true }.
+async function syncRegisterPush(request, env) {
+  let body;
+
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
+  }
+
+  const installationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
+  const fcmToken = typeof body.fcm_token === "string" ? body.fcm_token.trim() : "";
+
+  if (!validText(installationId, 20, 100) || fcmToken.length === 0 || fcmToken.length > 4096) {
+    return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
+  }
+
+  const auth = await syncBusiness(env.DB, installationId);
+
+  if (auth.error) return auth.error;
+
+  await ensureSyncTables(env.DB);
+
+  await env.DB.prepare(
+    "INSERT INTO push_tokens (installation_id, fcm_token, updated_at) VALUES (?,?,?) ON CONFLICT(installation_id) DO UPDATE SET fcm_token=excluded.fcm_token, updated_at=excluded.updated_at"
+  ).bind(installationId, fcmToken, nowIso()).run();
+
+  return json({ ok: true });
+}
+
+// Convierte una clave privada PEM (PKCS8) a bytes.
+function pemToBytes(pem) {
+  const body = String(pem)
+    .replace(/-----BEGIN PRIVATE KEY-----/g, "")
+    .replace(/-----END PRIVATE KEY-----/g, "")
+    .replace(/\s+/g, "");
+  const raw = atob(body);
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+
+// JWT RS256 para OAuth2 (cuenta de servicio): header { alg RS256, typ JWT },
+// claims { iss: client_email, scope: firebase.messaging,
+// aud: oauth2.googleapis.com/token, iat, exp: iat + 3600 }.
+async function buildServiceAccountJwt(serviceAccount) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = b64urlEncode(new TextEncoder().encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const claims = b64urlEncode(new TextEncoder().encode(JSON.stringify({
+    iss: serviceAccount.client_email,
+    scope: FCM_SCOPE,
+    aud: FCM_TOKEN_URL,
+    iat: nowSec,
+    exp: nowSec + 3600
+  })));
+  const unsigned = header + "." + claims;
+  const key = await crypto.subtle.importKey(
+    "pkcs8", pemToBytes(serviceAccount.private_key),
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned)));
+  return unsigned + "." + b64urlEncode(signature);
+}
+
+// Access token de FCM (OAuth2). Devuelve null si el secreto no está
+// configurado o está incompleto (el aviso se salta, no es error).
+async function getFcmAccessToken(env) {
+  if (fcmAccess && fcmAccess.expiresAtMs > Date.now() + 60000) return fcmAccess.token;
+
+  let serviceAccount;
+
+  try {
+    serviceAccount = JSON.parse(env.FCM_SERVICE_ACCOUNT_JSON || "");
+  } catch {
+    console.warn("fcm: secreto FCM_SERVICE_ACCOUNT_JSON no configurado o inválido, aviso no enviado");
+    return null;
+  }
+
+  if (!serviceAccount || typeof serviceAccount.client_email !== "string" ||
+      typeof serviceAccount.private_key !== "string") {
+    console.warn("fcm: secreto FCM_SERVICE_ACCOUNT_JSON incompleto, aviso no enviado");
+    return null;
+  }
+
+  const jwt = await buildServiceAccountJwt(serviceAccount);
+  const response = await fetch(FCM_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=" + encodeURIComponent(jwt),
+    signal: AbortSignal.timeout(10000)
+  });
+
+  if (!response.ok) throw new Error("token HTTP " + response.status);
+
+  const data = await response.json();
+
+  if (!data.access_token) throw new Error("sin access_token");
+
+  fcmAccess = { token: data.access_token, expiresAtMs: Date.now() + (Number(data.expires_in) || 3600) * 1000 };
+  return fcmAccess.token;
+}
+
+// Mensaje FCM de datos: SeneAdmin lo recibe aunque la app esté en segundo
+// plano y dispara el sync al instante. Sin notificación visible.
+function buildFcmMessage(token, batch) {
+  return { message: { token, data: { type: "sync", batch }, android: { priority: "high" } } };
+}
+
+async function sendFcmSyncPush(env, token, batch) {
+  const accessToken = await getFcmAccessToken(env);
+
+  if (!accessToken) return false;
+
+  const response = await fetch("https://fcm.googleapis.com/v1/projects/" + FCM_PROJECT_ID + "/messages:send", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + accessToken },
+    body: JSON.stringify(buildFcmMessage(token, batch)),
+    signal: AbortSignal.timeout(10000)
+  });
+
+  if (!response.ok) {
+    let snippet = "";
+    try { snippet = (await response.text()).slice(0, 200); } catch {}
+    console.warn("fcm: envío rechazado HTTP " + response.status + " " + snippet);
+    return false;
+  }
+
+  return true;
+}
+
+// Best-effort: avisa a SeneAdmin de que llegó un paquete [SYNC] nuevo.
+// Si no hay token registrado o el envío falla, solo queda un console.warn.
+async function notifySeneAdminSync(env, installationId, batch) {
+  try {
+    const row = await env.DB.prepare(
+      "SELECT fcm_token FROM push_tokens WHERE installation_id=?"
+    ).bind(installationId).first();
+
+    if (!row?.fcm_token) {
+      console.warn("fcm: sin token registrado para la instalación, aviso no enviado");
+      return false;
+    }
+
+    return await sendFcmSyncPush(env, row.fcm_token, batch);
+  } catch (error) {
+    console.warn("fcm: no se pudo avisar a SeneAdmin: " + (error?.message || error));
+    return false;
+  }
+}
+
 // POST /sync/status { installation_id }
 // Para que VENTAS se entere de lo confirmado por SeneAdmin:
 // { ok, acked: [hasta 500 IDs más recientes], pending_count }.
@@ -1111,6 +1300,7 @@ export default {
       if (request.method === "POST" && url.pathname === "/account/device/transfer") return await transferAccountDevice(request, env);
       if (request.method === "POST" && url.pathname === "/subscription/status") return await subscriptionStatus(request, env);
       if (request.method === "POST" && url.pathname === "/sync/upload") return await syncUpload(request, env);
+      if (request.method === "POST" && url.pathname === "/sync/register-push") return await syncRegisterPush(request, env);
       if (request.method === "POST" && url.pathname === "/sync/pending") return await syncPending(request, env);
       if (request.method === "POST" && url.pathname === "/sync/ack") return await syncAck(request, env);
       if (request.method === "POST" && url.pathname === "/sync/status") return await syncStatus(request, env);
