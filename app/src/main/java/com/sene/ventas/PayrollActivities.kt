@@ -88,6 +88,7 @@ class PayrollRequestActivity:FragmentActivity(){
    if(value==null||value<=0){amount.error="Cantidad inválida";return@setOnClickListener}
    val cents=moneyCents(value);val cap=EmployeePayroll.capacity(this,workerId)
    if(cents>cap.availableCents){Toast.makeText(this,"Solo tienes "+EmployeePayroll.money(cap.availableCents)+" disponibles",Toast.LENGTH_LONG).show();return@setOnClickListener}
+   val cash=Store.cashBalance(this);if(value>cash){Toast.makeText(this,"La caja no alcanza para ese préstamo. Caja disponible: "+Store.money(cash),Toast.LENGTH_LONG).show();return@setOnClickListener}
    AlertDialog.Builder(this).setTitle("CONFIRMAR PRÉSTAMO").setMessage("Motivo: "+reason.text+"\nImporte: "+Store.money(value)+"\nDisponible después: "+EmployeePayroll.money(cap.availableCents-cents))
     .setPositiveButton("CONFIRMAR Y REGISTRAR"){_,_->
      val entry=EmployeePayroll.addRequest(this,EmployeePayroll.TYPE_LOAN,cents,reason.text.toString(),employeeId=workerId)
