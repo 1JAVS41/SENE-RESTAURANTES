@@ -82,6 +82,20 @@ class SeneSyncTest {
         )
     }
 
+    // Entrada con pago a proveedor (F-29): el IE lleva PAG solo cuando se
+    // pagó; es el mismo orden de campos que emite emitInventoryIn.
+    @Test
+    fun inventoryInWithProviderPaymentLineFormat() {
+        val line = SeneSyncCore.buildEvent(
+            "E1732958400000-001", "IE",
+            listOf("TS" to "1732958400000", "P" to "12", "Q" to "10", "EMP" to "emp-1", "PAG" to SeneSyncCore.money(500.0))
+        )
+        assertEquals(
+            "[EC] ID=E1732958400000-001|T=IE|TS=1732958400000|P=12|Q=10|EMP=emp-1|PAG=500.00",
+            line
+        )
+    }
+
     @Test
     fun sanitizeRemovesPipesAndNewlines() {
         assertEquals("roto por golpe", SeneSyncCore.sanitize("roto | por\ngolpe"))

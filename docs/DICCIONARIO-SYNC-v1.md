@@ -92,7 +92,7 @@ N=3
 | Código | Operación | Campos (después de `TS`) | Emisor en VENTAS |
 |---|---|---|---|
 | `V` | Venta | `D`, `P`, `TOT`, `EMP`, `TUR` | `sellTicket()` |
-| `IE` | Entrada de inventario | `P`, `Q`, `EMP` | Ingreso de proveedor, ajuste + |
+| `IE` | Entrada de inventario | `P`, `Q`, `EMP`, `PAG?` | Ingreso de proveedor, ajuste + |
 | `IS` | Salida de inventario | `P`, `Q`, `EMP` | Ajuste − |
 | `SI` * | Stock inicial | `P`, `NOM`, `PRC`, `CAT`, `STOCK` | Primer inventario |
 | `MC` * | Cambio de catálogo | `P`, `PRC`, `CAT` | Cambiar precio / categoría |
@@ -149,6 +149,13 @@ totales (negativo = resta). No es un tipo nuevo: el servidor solo ve `V`.
 ```
 
 Ingresaron `Q` unidades del producto `P`. SeneAdmin suma a la existencia.
+
+`PAG` (opcional): lo que se pagó al proveedor por este ingreso, en pesos
+con 2 decimales (`PAG=500.00`). Solo viaja cuando se pagó algo al recibir
+la mercancía; sin pago no viene el campo y SeneAdmin no inventa ningún
+pago. SeneAdmin lo anota en el historial de caja, así el pago ya no
+depende de que el cierre (CC) llegue bien. Un ajuste manual de existencia
+(sin proveedor) nunca lleva `PAG`.
 
 ### IS — Salida de inventario
 

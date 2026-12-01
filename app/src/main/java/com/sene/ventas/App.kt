@@ -1513,7 +1513,7 @@ class AgregarInventarioActivity:Activity(){
    if(!savedInSharedFolder){val active=Store.shift(this);saveTextBackupLocal(this,"SENE-INGRESO-PROVEEDOR",backup.toString(),active?.optString("employeeId").orEmpty(),active?.optString("worker").orEmpty())}
   }catch(e:Exception){msg("No se pudo crear el respaldo local: "+(e.message?:"error"));return}
   Store.saveProducts(this,p)
-  SeneSync.emitInventoryIn(this,code.text.toString().trim(),q,Store.shift(this)?.optString("employeeId").orEmpty())
+  SeneSync.emitInventoryIn(this,code.text.toString().trim(),q,Store.shift(this)?.optString("employeeId").orEmpty(),payment)
   val s=Store.shift(this)?:JSONObject()
   val now=System.currentTimeMillis()
   val time=stamp()

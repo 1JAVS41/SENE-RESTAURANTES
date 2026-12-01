@@ -280,11 +280,17 @@ object SeneSync {
             "EMP" to employeeId, "TUR" to shiftId))
     }
 
-    /** Entrada de inventario: P=código, Q=cantidad, EMP (quien lo registró). */
-    fun emitInventoryIn(c: Context, code: String, qty: Int, employeeId: String = ""): String? {
+    /**
+     * Entrada de inventario: P=código, Q=cantidad, EMP (quien lo registró).
+     * PAG (F-29): pago al proveedor en pesos, solo cuando se pagó algo al
+     * recibir la mercancía; sin pago no viaja PAG y SeneAdmin no inventa
+     * ninguno. No es un tipo nuevo: el servidor solo ve una IE.
+     */
+    fun emitInventoryIn(c: Context, code: String, qty: Int, employeeId: String = "", payment: Double = 0.0): String? {
         val now = System.currentTimeMillis()
-        return emit(c, SeneSyncCore.T_INVENTORY_IN, now, listOf(
-            "P" to code, "Q" to qty.toString(), "EMP" to employeeId))
+        return emit(c, SeneSyncCore.T_INVENTORY_IN, now, listOfNotNull(
+            "P" to code, "Q" to qty.toString(), "EMP" to employeeId,
+            if (payment > 0.0) "PAG" to SeneSyncCore.money(payment) else null))
     }
 
     /** Salida de inventario: P=código, Q=cantidad, EMP. */
