@@ -123,7 +123,8 @@ class PayrollEmployeeActivity:FragmentActivity(){
   root.addView(payText("TRABAJADOR: $name",16f,true))
   if(cfg==null){root.addView(payText("El patrón aún no configuró tu sueldo y días laborables."));payShow(root);return}
   val entries=EmployeePayroll.entriesForCurrentPeriod(this,employeeId);val abs=EmployeePayroll.absences(this,employeeId)
-  val dayRate=cfg.weeklySalaryCents/cfg.workDays;val absenceDeduction=(dayRate*abs).coerceAtMost(cfg.weeklySalaryCents)
+  // F-13: descuento por falta redondeado sobre el total, no con tarifa diaria recortada.
+  val absenceDeduction=((cfg.weeklySalaryCents*abs+cfg.workDays/2)/cfg.workDays).coerceAtMost(cfg.weeklySalaryCents)
   val earlyMinutes=EmployeePayroll.earlyExitMinutes(this,employeeId);val earlyDeduction=EmployeePayroll.earlyExitDeductionCents(this,employeeId).coerceAtMost((cfg.weeklySalaryCents-absenceDeduction).coerceAtLeast(0))
   val adjusted=(cfg.weeklySalaryCents-absenceDeduction-earlyDeduction).coerceAtLeast(0)
   val consumption=entries.filter{it.type==EmployeePayroll.TYPE_CONSUMPTION}.sumOf{it.amountCents}
@@ -272,7 +273,7 @@ class PayrollAdminActivity:FragmentActivity(){
   })
   val cfg=EmployeePayroll.config(this,selectedId)
   if(cfg!=null){
-   val abs=EmployeePayroll.absences(this,selectedId);val rate=cfg.weeklySalaryCents/cfg.workDays;val absenceDeduction=(rate*abs).coerceAtMost(cfg.weeklySalaryCents)
+   val abs=EmployeePayroll.absences(this,selectedId);val absenceDeduction=((cfg.weeklySalaryCents*abs+cfg.workDays/2)/cfg.workDays).coerceAtMost(cfg.weeklySalaryCents)
    val earlyMinutes=EmployeePayroll.earlyExitMinutes(this,selectedId);val earlyDeduction=EmployeePayroll.earlyExitDeductionCents(this,selectedId).coerceAtMost((cfg.weeklySalaryCents-absenceDeduction).coerceAtLeast(0));val adjusted=(cfg.weeklySalaryCents-absenceDeduction-earlyDeduction).coerceAtLeast(0)
    val rows=EmployeePayroll.entriesForCurrentPeriod(this,selectedId);val cons=rows.filter{it.type==EmployeePayroll.TYPE_CONSUMPTION}.sumOf{it.amountCents};val loans=rows.filter{it.type==EmployeePayroll.TYPE_LOAN}.sumOf{it.amountCents}
    val cap=EmployeePayroll.capacity(this,selectedId);val net=(adjusted-cons-loans).coerceAtLeast(0)

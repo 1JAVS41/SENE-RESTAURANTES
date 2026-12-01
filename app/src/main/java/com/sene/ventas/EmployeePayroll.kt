@@ -159,8 +159,11 @@ object EmployeePayroll {
     fun earlyExitDeductionCents(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):Long{
         val cfg=config(c,employeeId)?:return 0L
         val minutes=earlyExitMinutes(c,employeeId,ts)
-        val hourly=cfg.weeklySalaryCents.toDouble()/cfg.workDays.toDouble()/cfg.dailyHours.toDouble()
-        return kotlin.math.round(hourly*minutes/60.0).toLong().coerceAtLeast(0L)
+        // F-13: cuenta exacta en enteros y redondeo al centavo más cercano:
+        // la tarifa por hora en Double podía cruzar el medio centavo por
+        // abajo y descontar un centavo de menos.
+        val denom=cfg.workDays.toLong()*cfg.dailyHours.toLong()*60L
+        return ((cfg.weeklySalaryCents*minutes+denom/2)/denom).coerceAtLeast(0L)
     }
     fun entries(c:Context,employeeId:String?=null):List<Entry>{
         val raw=prefs(c).getString(ENTRIES,"[]")?: "[]"
@@ -178,8 +181,11 @@ object EmployeePayroll {
     }
     fun capacity(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):Capacity{
         val cfg=config(c,employeeId)?:return Capacity(0,0,0,0)
-        val absent=absences(c,employeeId,ts);val rate=cfg.weeklySalaryCents/cfg.workDays
-        val deduction=(rate*absent).coerceAtMost(cfg.weeklySalaryCents);val early=earlyExitDeductionCents(c,employeeId,ts).coerceAtMost((cfg.weeklySalaryCents-deduction).coerceAtLeast(0));val adjusted=(cfg.weeklySalaryCents-deduction-early).coerceAtLeast(0)
+        val absent=absences(c,employeeId,ts)
+        // F-13: el descuento por falta redondea al centavo más cercano sobre
+        // el total (sueldo*faltas/días); la tarifa diaria recortada perdía
+        // centavos en cada falta.
+        val deduction=((cfg.weeklySalaryCents*absent+cfg.workDays/2)/cfg.workDays).coerceAtMost(cfg.weeklySalaryCents);val early=earlyExitDeductionCents(c,employeeId,ts).coerceAtMost((cfg.weeklySalaryCents-deduction).coerceAtLeast(0));val adjusted=(cfg.weeklySalaryCents-deduction-early).coerceAtLeast(0)
         val limit=adjusted/2;val key=periodKey(ts,cfg.payDay)
         val committed=entries(c,employeeId).filter{it.periodKey==key&&!it.settled&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)}.sumOf{it.amountCents}
         return Capacity(adjusted,limit,committed,(limit-committed).coerceAtLeast(0))
