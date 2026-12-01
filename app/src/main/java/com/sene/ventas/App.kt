@@ -69,10 +69,13 @@ private fun parseAmount(raw:String):Double? {
  val value=raw.trim().replace("$","").replace(" ","").replace("\u00A0","")
  if(value.isEmpty())return null
  val comma=value.lastIndexOf(',');val dot=value.lastIndexOf('.')
+ // F-01: más de 2 decimales tras el separador se rechaza (nulo) en vez
+ // de convertir en silencio: "100,500" no puede volverse $100,500.00.
  val normalized=when{
-  comma>=0&&dot>=0&&comma>dot->value.replace(".","").replace(',','.')
-  comma>=0&&dot>=0->value.replace(",","")
-  comma>=0->{val decimals=value.length-comma-1;if(decimals in 1..2)value.replace(',','.') else value.replace(",","")}
+  comma>=0&&dot>=0&&comma>dot->{if(value.length-comma-1>2)return null;value.replace(".","").replace(',','.')}
+  comma>=0&&dot>=0->{if(value.length-dot-1>2)return null;value.replace(",","")}
+  comma>=0->{if(value.length-comma-1>2)return null;value.replace(',','.')}
+  dot>=0->{if(value.length-dot-1>2)return null;value}
   else->value
  }
  return normalized.toDoubleOrNull()
