@@ -994,7 +994,7 @@ class MainActivity:FragmentActivity(){
  }
  private fun requestEarlyProfileChange(){
   val shift=Store.shift(this)?:return
-  val reason=input("Especifica el motivo obligatorio",true)
+  val reason=input("Especifica el motivo obligatorio").apply{inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES}
   val dialog=AlertDialog.Builder(this).setTitle("CAMBIAR DE PERFIL")
    .setMessage("Al continuar se cerrará tu turno actual, se generará tu reporte y se guardará para enviarlo al servidor. Este cierre se reflejará en tu nómina.")
    .setView(reason).setPositiveButton("CONTINUAR",null).setNegativeButton("CANCELAR",null).create()
@@ -1013,7 +1013,7 @@ class MainActivity:FragmentActivity(){
  }
  private fun requestAdminForceClose(){
   val shift=Store.shift(this)?:run{msg("No hay un turno activo para cerrar.");return}
-  val reason=input("Motivo obligatorio del cierre administrativo",true)
+  val reason=input("Motivo obligatorio del cierre administrativo").apply{inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES}
   val dialog=AlertDialog.Builder(this).setTitle("FORZAR CIERRE DE TURNO")
    .setMessage("Trabajador activo: "+shift.optString("worker")+"\nEl cierre quedará identificado como realizado por el patrón y se reflejará en la nómina.")
    .setView(reason).setPositiveButton("CERRAR TURNO",null).setNegativeButton("CANCELAR",null).create()
