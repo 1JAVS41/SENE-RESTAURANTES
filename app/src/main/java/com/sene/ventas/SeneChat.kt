@@ -405,8 +405,9 @@ private class SeneConversation {
             .replace(Regex("[^a-z0-9.$% ]"), " ")
             .replace(Regex("\\s+"), " ").trim()
 
+    // F-23: siempre 2 decimales, punto decimal y separador de miles ($100.50, $1,000.50).
     private fun money(value: Double): String =
-        "$" + String.format(locale, "%.2f", value).removeSuffix("0").removeSuffix("0").removeSuffix(",")
+        "$" + String.format(Locale.US, "%,.2f", value)
 
     fun respond(raw: String): String? {
         val q = normalize(raw)
