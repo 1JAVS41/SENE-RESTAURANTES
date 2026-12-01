@@ -33,6 +33,33 @@ class SeneSyncTest {
         assertEquals("[EC] ID=E1-001|T=IE|TS=1000|P=12|Q=20", line)
     }
 
+    // Préstamo (PR) y consumo (CO): el formato exacto que viaja a SeneAdmin
+    // cuando se mandan luego luego (regla del dueño 2026-11-30). Mismos campos
+    // y orden que emiten SeneSync.emitLoan / emitConsumption.
+    @Test
+    fun loanEventLineFormat() {
+        val line = SeneSyncCore.buildEvent(
+            "E1732958400000-001", "PR",
+            listOf("TS" to "1732958400000", "D" to "abc-123", "EMP" to "emp-1", "IMP" to SeneSyncCore.moneyCents(50000L), "M" to "adelanto")
+        )
+        assertEquals(
+            "[EC] ID=E1732958400000-001|T=PR|TS=1732958400000|D=abc-123|EMP=emp-1|IMP=500.00|M=adelanto",
+            line
+        )
+    }
+
+    @Test
+    fun consumptionEventLineFormat() {
+        val line = SeneSyncCore.buildEvent(
+            "E1732958400000-002", "CO",
+            listOf("TS" to "1732958400000", "D" to "abc-124", "EMP" to "emp-1", "P" to "12", "Q" to "2", "IMP" to SeneSyncCore.moneyCents(7000L))
+        )
+        assertEquals(
+            "[EC] ID=E1732958400000-002|T=CO|TS=1732958400000|D=abc-124|EMP=emp-1|P=12|Q=2|IMP=70.00",
+            line
+        )
+    }
+
     @Test
     fun sanitizeRemovesPipesAndNewlines() {
         assertEquals("roto por golpe", SeneSyncCore.sanitize("roto | por\ngolpe"))

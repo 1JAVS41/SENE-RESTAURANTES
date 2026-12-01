@@ -687,6 +687,25 @@ async function transferAccountDevice(request, env) {
     return json({ ok: false, error: "NO_SE_PUDO_TRANSFERIR" }, 409);
   }
 
+  // Rebind para /sync (best-effort): el id viejo sigue apuntando al nuevo,
+  // así que SeneAdmin —que guarda el id del vínculo original— sigue
+  // recibiendo. También se mueven su token FCM y su cursor de lectura al
+  // id nuevo. Un fallo aquí nunca rompe el traspaso (que ya quedó guardado).
+  try {
+    await ensureSyncTables(db);
+    await db.prepare(
+      "INSERT OR REPLACE INTO installation_rebinds (old_installation_id, new_installation_id, updated_at) VALUES (?,?,?)"
+    ).bind(oldInstallationId, installationId, transferredAt).run();
+    await db.prepare(
+      "UPDATE push_tokens SET installation_id=? WHERE installation_id=?"
+    ).bind(installationId, oldInstallationId).run();
+    await db.prepare(
+      "UPDATE sync_state SET installation_id=? WHERE installation_id=?"
+    ).bind(installationId, oldInstallationId).run();
+  } catch (error) {
+    console.warn("sync-rebind: no se pudo guardar el rebind del traspaso: " + (error?.message || error));
+  }
+
   // Productor GUARDIÁN (best-effort): avisa al Muse del propietario del
   // traspaso. Sin código ni monto. Si falla, el traspaso ya quedó guardado
   // en D1 y la respuesta al cliente no cambia.
@@ -778,6 +797,9 @@ async function ensureSyncTables(db) {
   await db.prepare(
     "CREATE TABLE IF NOT EXISTS push_tokens (installation_id TEXT PRIMARY KEY, fcm_token TEXT NOT NULL, updated_at TEXT)"
   ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS installation_rebinds (old_installation_id TEXT PRIMARY KEY, new_installation_id TEXT NOT NULL, updated_at TEXT NOT NULL)"
+  ).run();
 }
 
 // Negocio que puede sincronizar, o la respuesta de error que corresponde.
@@ -801,6 +823,26 @@ async function syncBusiness(db, installationId) {
   }
 
   return { business };
+}
+
+// Rebind de instalación para /sync (igual que el rebind de GUARDIÁN):
+// tras un traspaso, el id viejo sigue apuntando al id actual, así que
+// SeneAdmin puede seguir pidiendo con el id que guardó al vincularse.
+// Sigue la cadena (máximo 10 saltos, con protección contra bucles);
+// sin rebind devuelve el mismo id.
+async function resolveSyncInstallationId(db, installationId) {
+  let current = installationId;
+  const seen = new Set();
+  for (let hop = 0; hop < 10; hop++) {
+    if (seen.has(current)) break;
+    seen.add(current);
+    const row = await db.prepare(
+      "SELECT new_installation_id FROM installation_rebinds WHERE old_installation_id=?"
+    ).bind(current).first();
+    if (!row?.new_installation_id) break;
+    current = row.new_installation_id;
+  }
+  return current;
 }
 
 // Interpreta un paquete [SYNC]. Devuelve { header, events } o
@@ -968,7 +1010,11 @@ async function syncPending(request, env) {
     return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
   }
 
-  const installationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
+  let installationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
+  await ensureSyncTables(env.DB);
+  // Rebind: SeneAdmin puede pedir con el id viejo del vínculo original;
+  // a partir de aquí todo usa el id actual (al que apunta el rebind).
+  installationId = await resolveSyncInstallationId(env.DB, installationId);
   const auth = await syncBusiness(env.DB, installationId);
 
   if (auth.error) return auth.error;
@@ -977,8 +1023,6 @@ async function syncPending(request, env) {
 
   if (!Number.isSafeInteger(limit) || limit < 1) limit = 100;
   if (limit > 500) limit = 500;
-
-  await ensureSyncTables(env.DB);
 
   const rows = await env.DB.prepare(
     "SELECT event_id, ec FROM sync_events WHERE installation_id=? AND status='pending' ORDER BY created_at ASC, event_id ASC LIMIT ?"
@@ -1023,7 +1067,10 @@ async function syncAck(request, env) {
     return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
   }
 
-  const installationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
+  let installationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
+  await ensureSyncTables(env.DB);
+  // Rebind: SeneAdmin puede confirmar con el id viejo del vínculo original.
+  installationId = await resolveSyncInstallationId(env.DB, installationId);
   const auth = await syncBusiness(env.DB, installationId);
 
   if (auth.error) return auth.error;
@@ -1035,8 +1082,6 @@ async function syncAck(request, env) {
   }
 
   const okIds = body.ok.filter(id => typeof id === "string" && id.length > 0);
-
-  await ensureSyncTables(env.DB);
 
   const ackedAt = nowIso();
   const acked = [];
@@ -1098,18 +1143,20 @@ async function syncRegisterPush(request, env) {
     return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
   }
 
-  const installationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
+  let installationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
   const fcmToken = typeof body.fcm_token === "string" ? body.fcm_token.trim() : "";
 
   if (!validText(installationId, 20, 100) || fcmToken.length === 0 || fcmToken.length > 4096) {
     return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
   }
 
+  await ensureSyncTables(env.DB);
+  // Rebind: SeneAdmin puede registrar su token con el id viejo del vínculo
+  // original; el token se guarda bajo el id actual.
+  installationId = await resolveSyncInstallationId(env.DB, installationId);
   const auth = await syncBusiness(env.DB, installationId);
 
   if (auth.error) return auth.error;
-
-  await ensureSyncTables(env.DB);
 
   await env.DB.prepare(
     "INSERT INTO push_tokens (installation_id, fcm_token, updated_at) VALUES (?,?,?) ON CONFLICT(installation_id) DO UPDATE SET fcm_token=excluded.fcm_token, updated_at=excluded.updated_at"
