@@ -36,11 +36,12 @@ import javax.crypto.spec.SecretKeySpec
  * Las funciones de cifrado y validación no usan APIs de Android, para que
  * las pruebas unitarias las cubran en la JVM.
  *
- * validateForTransfer: para traspaso a un teléfono nuevo (desde
- * "YA SOY CLIENTE SENE"). No exige el installationId propio — el QR es
- * del teléfono viejo, así que la capa interna se descifra con la llave
- * derivada del installationId DEL QR — y no valida vigencia: por orden
- * del usuario el QR no caduca.
+ * Un solo QR sirve para todo (orden del dueño, 2026-11-30): reinstalar,
+ * iniciar sesión y Muse. La app ya no rechaza el QR porque su
+ * installationId no sea el de este teléfono: la capa interna se descifra
+ * con la llave derivada del installationId DEL QR, y el que decide si
+ * todo es correcto es el servidor (activar, traspasar o confirmar que ya
+ * está vinculado). El QR no caduca.
  */
 object SeneQr {
     const val PREFIX = "SENE1."
@@ -194,34 +195,15 @@ object SeneQr {
     }
 
     /**
-     * Valida un texto de QR completo contra este teléfono y devuelve la conexión.
-     * Verifica prefijo y que el installationId del QR sea el de este teléfono;
-     * luego descifra la capa interna. El QR no caduca: no hay vigencia que validar.
+     * Lee un texto de QR completo y devuelve la conexión.
+     * Un solo QR sirve para todo: la app NO rechaza el QR porque su
+     * installationId no sea el de este teléfono. Solo se comprueba que el
+     * QR sea de SENE y que la capa interna descifre bien con la llave
+     * derivada del installationId DEL QR. El que decide si todo es
+     * correcto es el servidor (activar, traspasar o confirmar que ya está
+     * vinculado). El QR no caduca: no hay vigencia que validar.
      */
-    fun validate(text: String, myInstallationId: String): Connection {
-        val outer = parseOuter(text)
-        if (outer.installationId != myInstallationId) {
-            throw QrException("Este QR no es para este teléfono.")
-        }
-        val inner = parseInner(decryptInnerToString(outer.enc, myInstallationId))
-        return Connection(
-            outer.business, outer.installationId,
-            outer.museReadToken, inner.folio, inner.code, inner.ingestToken, inner.sharedKey
-        )
-    }
-
-    /**
-     * Valida un QR para traspaso a un teléfono NUEVO (desde "YA SOY CLIENTE SENE").
-     * A diferencia de validate(), NO exige que el installationId del QR sea el
-     * de este teléfono: el QR se hizo para el teléfono viejo. La capa interna
-     * se descifra con la llave derivada del installationId DEL QR (que viene
-     * en texto plano). Como en validate(), no hay vigencia que validar: por
-     * orden del usuario el QR no caduca.
-     * Solo verifica prefijo, versión y tipo, y que la capa interna descifre
-     * bien con la llave del QR. El folio y el código los verifica el servidor
-     * en /account/device/transfer.
-     */
-    fun validateForTransfer(text: String): Connection {
+    fun validate(text: String): Connection {
         val outer = parseOuter(text)
         val inner = parseInner(decryptInnerToString(outer.enc, outer.installationId))
         return Connection(
@@ -229,6 +211,15 @@ object SeneQr {
             outer.museReadToken, inner.folio, inner.code, inner.ingestToken, inner.sharedKey
         )
     }
+
+    /**
+     * Lee un QR para traspaso a un teléfono NUEVO (desde "YA SOY CLIENTE SENE")
+     * o para recuperar la clave. Es lo mismo que validate(): el QR se hizo
+     * para el teléfono viejo, así que la capa interna se descifra con la llave
+     * derivada del installationId DEL QR (que viene en texto plano). El folio
+     * y el código los verifica el servidor en /account/device/transfer.
+     */
+    fun validateForTransfer(text: String): Connection = validate(text)
 
     /**
      * Lee un QR de una imagen (galería o compartido por WhatsApp).

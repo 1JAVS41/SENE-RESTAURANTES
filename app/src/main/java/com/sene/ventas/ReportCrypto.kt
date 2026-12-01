@@ -144,14 +144,17 @@ object ReportCrypto {
 }
 
 /** La clave de cifrado llega con el QR, nunca se escribe a mano.
- * Si falta la clave, se manda al usuario a escanear el QR. */
+ * Si falta la clave, se manda al usuario a escanear el QR en modo
+ * recuperar clave: el QR viejo se lee sin exigir su installationId y la
+ * clave se guarda solo si el servidor confirma la licencia en este
+ * teléfono. */
 object ReportKeySetup {
     fun ensureConfigured(activity: Activity, onComplete: () -> Unit) {
         if (activity.isFinishing || activity.isDestroyed) return
         if (ReportCrypto.hasKey(activity)) { onComplete(); return }
         AlertDialog.Builder(activity).setTitle("FALTA TU CLAVE DE CIFRADO")
             .setMessage("Para preparar reportes necesitas tu clave. Escanea el QR que te mandó el dueño: con ese QR se guarda tu clave, sin escribir nada.")
-            .setPositiveButton("ESCANEAR QR") { _, _ -> activity.startActivity(Intent(activity, QrConnectActivity::class.java)) }
+            .setPositiveButton("ESCANEAR QR") { _, _ -> activity.startActivity(Intent(activity, QrConnectActivity::class.java).putExtra(QrConnectActivity.EXTRA_MODE, QrConnectActivity.MODE_RECOVER_KEY)) }
             .setNegativeButton("CANCELAR", null).show()
     }
 }

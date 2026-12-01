@@ -40,7 +40,7 @@ class SeneQrTest {
 
     @Test
     fun qrDelPrototipo_seValidaYDescifra() {
-        val conn = SeneQr.validate(qrText, installationId)
+        val conn = SeneQr.validate(qrText)
         assertEquals("TIENDA EJEMPLO", conn.business)
         assertEquals("SENE-20261129-EJEMPLO", conn.folio)
         assertEquals("AB23CD45EF", conn.code)
@@ -58,17 +58,22 @@ class SeneQrTest {
     @Test
     fun qrSinCampoExp_seValida() {
         // El QR no caduca: un QR sin campo exp en la capa externa se acepta.
-        val conn = SeneQr.validate(qrSinExp(), installationId)
+        val conn = SeneQr.validate(qrSinExp())
         assertEquals("TIENDA EJEMPLO", conn.business)
         assertEquals("SENE-20261129-EJEMPLO", conn.folio)
         assertEquals("AB23CD45EF", conn.code)
     }
 
+    // Un solo QR sirve para todo (orden del dueño, 2026-11-30): la app ya
+    // no rechaza el QR porque su installationId no sea el de este teléfono.
+    // El QR se lee igual; el que decide si todo es correcto es el servidor.
     @Test
-    fun qrDeOtroTelefono_seRechaza() {
-        assertThrows(SeneQr.QrException::class.java) {
-            SeneQr.validate(qrText, otherInstallationId)
-        }
+    fun qrDeOtroTelefono_seLeeElServidorDecide() {
+        val conn = SeneQr.validate(qrText)
+        assertEquals("TIENDA EJEMPLO", conn.business)
+        assertEquals("SENE-20261129-EJEMPLO", conn.folio)
+        assertEquals("AB23CD45EF", conn.code)
+        assertEquals(installationId, conn.installationId)
     }
 
     // Modo traspaso (teléfono nuevo): el QR es del teléfono viejo, así que
@@ -111,7 +116,7 @@ class SeneQrTest {
     @Test
     fun qrSinPrefijo_seRechaza() {
         assertThrows(SeneQr.QrException::class.java) {
-            SeneQr.validate("Hola, esto no es un QR de SENE.", installationId)
+            SeneQr.validate("Hola, esto no es un QR de SENE.")
         }
     }
 
@@ -124,7 +129,7 @@ class SeneQrTest {
         outer.put("enc", tamperedEnc)
         val tamperedQr = SeneQr.PREFIX + SeneQr.b64urlEncode(outer.toString().toByteArray(Charsets.UTF_8))
         assertThrows(SeneQr.QrException::class.java) {
-            SeneQr.validate(tamperedQr, installationId)
+            SeneQr.validate(tamperedQr)
         }
     }
 
