@@ -84,4 +84,22 @@ class CentsTest {
         assertEquals(100.50, parseAmount("100.50")!!, 0.0)
         assertEquals(1000.50, parseAmount("1,000.50")!!, 0.0)
     }
+
+    // F-34: Store.money forma el texto desde centavos enteros, sin Double.
+    // El formato visible es el mismo de siempre: $ con 2 decimales, sin
+    // separador de miles ("$1000.50"), y el negativo como "$-5.00".
+    @Test
+    fun moneyFormatsFromIntegerCents() {
+        assertEquals("$19.99", Store.moneyCents(1999L))
+        assertEquals("$100.50", Store.moneyCents(10050L))
+        assertEquals("$0.50", Store.moneyCents(50L))
+        assertEquals("$1000.50", Store.moneyCents(100050L))
+        assertEquals("$0.00", Store.moneyCents(0L))
+        assertEquals("$-5.00", Store.moneyCents(-500L))
+        assertEquals("$0.29", Store.moneyCents(29L))
+        assertEquals("$4.35", Store.moneyCents(435L))
+        assertEquals("$19.99", Store.money(19.99))
+        assertEquals("$100.50", Store.money(100.50))
+        assertEquals("$0.29", Store.money(0.29))
+    }
 }

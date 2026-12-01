@@ -65,5 +65,11 @@ object Store {
  // F-21: esta es LA fórmula de la caja esperada; el consejero y las
  // pantallas la usan, nadie la vuelve a calcular a mano.
  fun cashBalance(c:Context):Double{val s=shift(c)?:return 0.0;val start=s.optLong("startTs",0L);val all=sales(c);var soldCents=0L;for(i in 0 until all.length()){val x=all.optJSONObject(i)?:continue;if(x.optLong("ts",0L)>=start)soldCents+=moneyToCents(x.optDouble("subtotal",0.0))};return (moneyToCents(s.optDouble("cash",0.0))+soldCents-providerExpensesCents(c,start)-loanDisbursementsCents(c,start))/100.0}
- fun money(v:Double)="$"+String.format(java.util.Locale.US,"%.2f",v)
+ // F-34: el texto del precio se forma desde centavos enteros (parte entera
+ // y resto con / y %), sin pasar por Double: 19.99 ya no depende de que
+ // 1999/100.0 sea exacto en binario. El formato visible no cambia: $ con
+ // 2 decimales, SIN separador de miles ("$1000.50"), como en toda la app.
+ // El negativo sale igual que antes: "$-5.00", no "-$5.00".
+ fun moneyCents(cents:Long):String{val neg=cents<0;val a=if(neg)-cents else cents;return "$"+(if(neg)"-" else "")+(a/100)+"."+String.format(java.util.Locale.US,"%02d",a%100)}
+ fun money(v:Double)=moneyCents(moneyToCents(v))
 }
