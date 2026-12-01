@@ -194,6 +194,11 @@ object EmployeePayroll {
         // Evento compacto [EC] para SeneAdmin (protocolo SYNC v1).
         if(type==TYPE_LOAN)SeneSync.emitLoan(c,entry.id,employeeId,amountCents,reason)
         else SeneSync.emitConsumption(c,entry.id,employeeId,productCode,productQty,amountCents)
+        // Envío inmediato (regla del dueño 2026-11-30): los préstamos y
+        // consumos se mandan luego luego, igual que al abrir/cerrar el turno.
+        // Best-effort en segundo plano; si no hay nada pendiente no se manda
+        // nada y un fallo jamás impide guardar la solicitud.
+        try{val sendId=ActivationApi.installationId(c);val sendPackage=SeneSync.buildAndSavePackage(c,sendId);if(sendPackage!=null)SyncTransport.sendPackageBestEffort(c,sendPackage,sendId)}catch(_:Exception){}
         return entry
     }
     fun markSettled(c:Context,period:String,employeeId:String):Boolean{
