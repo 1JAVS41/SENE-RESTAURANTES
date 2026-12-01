@@ -1354,7 +1354,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    .append("\nVENTAS NETAS: ").append(Store.money(total))
    .append("\nPAGOS A PROVEEDORES: ").append(Store.money(expenses))
    .append("\nEFECTIVO ESTIMADO: ").append(Store.money(expectedCash))
-  if(shift.has("countedCash")){val countedCash=shift.optDouble("countedCash");out.append("\nEFECTIVO CONTADO: ").append(Store.money(countedCash)).append("\nDIFERENCIA: ").append(Store.money(countedCash-expectedCash))}
+  if(shift.has("countedCash")){val countedCash=shift.optDouble("countedCash");out.append("\nEFECTIVO CONTADO: ").append(Store.money(countedCash)).append("\nDIFERENCIA: ").append(Store.money(countedCash-expectedCash))} else out
    .append("\n\nETIQUETA: EXISTENCIAS ACTUALES")
   val products=Store.products(this)
   for(i in 0 until products.length()){
