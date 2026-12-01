@@ -128,6 +128,10 @@ object EmployeePayroll {
         // el abierto es el último. Sin turno abierto, se cierra el primero
         // que haya ese día (o se agrega el registro si no hay ninguno).
         val i=all.indexOfLast{it.employeeId==employeeId&&it.date==key&&it.startedAt>0L&&it.closedAt==0L}.takeIf{it>=0}?:all.indexOfFirst{it.employeeId==employeeId&&it.date==key}
+        // Si el turno de ese día ya está cerrado, no se vuelve a cerrar ni
+        // se emite otra salida: es el mismo cierre (por ejemplo, si se
+        // reintentó guardar el reporte después de un error).
+        if(i>=0&&all[i].closedAt>0L)return true
         if(i>=0)all[i]=all[i].copy(closedAt=ts,closureReason=reason,closureSource=source,completedWorkday=completedWorkday) else all.add(Attendance(employeeId,key,0L,ts,reason,source,completedWorkday))
         val ok=saveAttendance(c,all)
         if(ok)SeneSync.emitAttendanceOut(c,employeeId,Store.shift(c)?.optString("shiftId").orEmpty(),ts,reason)

@@ -1442,6 +1442,11 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    // Solo al cerrar (final); los reportes intermedios no cierran la caja.
    val counted=if(s.has("countedCash"))s.optDouble("countedCash") else null
    if(final)SeneSync.emitCashClose(this,s.optString("shiftId"),Store.cashBalance(this),s.optLong("closingTs",System.currentTimeMillis()),counted)
+   // Salida de asistencia [EC] AS: se registra ANTES de construir el paquete
+   // para que viaje en el paquete que se manda al cerrar el turno (antes se
+   // registraba después, en finishReportLocally, y quedaba esperando hasta
+   // el turno siguiente). Solo al cerrar (final).
+   if(final)s.optString("employeeId").takeIf{it.isNotBlank()}?.let{id->EmployeePayroll.recordShiftEnd(this,id,s.optLong("closingTs",System.currentTimeMillis()),s.optString("closingReason"),s.optString("closingBy"),s.optBoolean("completedWorkday",false))}
    val syncInstallationId=ActivationApi.installationId(this)
    val syncPackage=SeneSync.buildAndSavePackage(this,syncInstallationId)
    if(syncPackage!=null)SyncTransport.sendPackageBestEffort(this,syncPackage,syncInstallationId)
@@ -1451,7 +1456,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
  private fun finishReportLocally(final:Boolean){
   val shift=Store.shift(this)
   if(final){
-   shift?.let{active->active.optString("employeeId").takeIf{id->id.isNotBlank()}?.let{id->EmployeePayroll.recordShiftEnd(this,id,active.optLong("closingTs",System.currentTimeMillis()),active.optString("closingReason"),active.optString("closingBy"),active.optBoolean("completedWorkday",false))}}
+   // La salida de asistencia (AS) ya se registró en completeReport, antes de construir el paquete.
    Store.saveShift(this,null);ticket.clear();startActivity(Intent(this,InicioTurnoActivity::class.java));finish()
   } else if(shift!=null){
    shift.put("lastReport",System.currentTimeMillis()).put("reportCount",shift.optInt("reportCount",0)+1);Store.saveShift(this,shift);reportDialog?.dismiss();sell.isEnabled=true;sell.alpha=1f;updateReportCountdown();msg("Reporte guardado en el teléfono. Pendiente de envío al servidor.")
