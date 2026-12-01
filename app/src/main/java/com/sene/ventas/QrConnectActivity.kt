@@ -448,10 +448,12 @@ class QrConnectActivity : Activity() {
     }
 
     // El traspaso ya lo confirmó el servidor: se guardan las llaves del QR,
-    // que son las llaves del negocio (SeneAdmin ya tiene la compartida
-    // desde la activación original). El QR es el mismo para todo: con él
+    // que son las llaves del negocio. En el teléfono nuevo SeneAdmin no
+    // tiene nada guardado, así que también se le pasan los datos solos,
+    // igual que en la activación. El QR es el mismo para todo: con él
     // se conecta Muse en este teléfono, sin pedir un QR nuevo.
     private fun finishTransfer(conn: SeneQr.Connection, businessName: String, expiresAt: String) {
+        connection = conn
         val keySaved = try {
             ReportCrypto.saveKey(this, conn.sharedKey)
         } catch (_: Exception) {
@@ -485,7 +487,9 @@ class QrConnectActivity : Activity() {
             }
             content.addView(body("Licencia activa hasta $dateText"))
         }
+        content.addView(body("Pasando tus datos a SeneAdmin…"))
         content.addView(action("VOLVER", false) { finish() })
+        passToSeneAdmin()
     }
 
     private fun transferErrorMessage(result: org.json.JSONObject): String {
