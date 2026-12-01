@@ -139,12 +139,12 @@ class MuseConnectActivity : Activity() {
         content.addView(section("Tu clave de Muse"))
         val savedToken = ActivationApi.savedMuseToken(this)
         if (savedToken.isBlank()) {
-            content.addView(body("Todavía no hay clave guardada. Escanea tu QR."))
+            content.addView(body("Todavía no hay clave guardada. Usa el QR que te mandó el dueño por WhatsApp para activar."))
         } else {
             content.addView(body("Guardada"))
         }
         content.addView(section("Conectar tu Muse"))
-        content.addView(body("Mándale este QR a tu Muse en el chat: lo lee y se conecta solo."))
+        content.addView(body("Mándale a tu Muse en el chat el QR que te mandó el dueño por WhatsApp: lo lee y se conecta solo."))
         content.addView(note("Para vincular SeneAdmin usa el botón VINCULAR SENEADMIN en SOY PATRÓN."))
         content.addView(note("Si tu licencia vence, tu Muse solo te pedirá el pago y no responderá nada del negocio."))
         content.addView(action("VOLVER", false) { finish() })
