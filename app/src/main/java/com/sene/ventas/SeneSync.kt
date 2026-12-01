@@ -267,6 +267,19 @@ object SeneSync {
             "EMP" to employeeId, "TUR" to shiftId))
     }
 
+    /** Corrección de venta (F-06): devolución o cambio de producto. Es un
+     * evento V con el mismo D del ticket original, cantidades negativas en
+     * P y total negativo o cero: devuelve unidades al inventario y corrige
+     * el total vendido en SeneAdmin. Devolución: [(código, -1)], total =
+     * -precio. Cambio: [(viejo, -1), (nuevo, +1)], total = precioNuevo -
+     * precioViejo. No es un tipo nuevo: el servidor solo ve una V. */
+    fun emitSaleCorrection(c: Context, ticketId: String, items: List<Pair<String, Int>>, total: Double, employeeId: String, shiftId: String, ts: Long): String? {
+        val p = items.filter { it.second != 0 }.joinToString(",") { it.first + ":" + it.second }
+        return emit(c, SeneSyncCore.T_SALE, ts, listOf(
+            "D" to ticketId, "P" to p, "TOT" to SeneSyncCore.money(total),
+            "EMP" to employeeId, "TUR" to shiftId))
+    }
+
     /** Entrada de inventario: P=código, Q=cantidad, EMP (quien lo registró). */
     fun emitInventoryIn(c: Context, code: String, qty: Int, employeeId: String = ""): String? {
         val now = System.currentTimeMillis()

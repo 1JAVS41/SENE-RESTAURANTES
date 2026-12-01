@@ -24,6 +24,28 @@ class SeneSyncTest {
         )
     }
 
+    // Corrección de venta (F-06): mismo tipo V, cantidades negativas en P
+    // y TOT negativo o cero. Mismo formato que emite emitSaleCorrection.
+    @Test
+    fun correctionSaleLineFormat() {
+        val ret = SeneSyncCore.buildEvent(
+            "E1732958400000-001", "V",
+            listOf("TS" to "1732958400000", "D" to "SENE-TICKET:abc", "P" to "12:-1", "TOT" to SeneSyncCore.money(-100.0))
+        )
+        assertEquals(
+            "[EC] ID=E1732958400000-001|T=V|TS=1732958400000|D=SENE-TICKET:abc|P=12:-1|TOT=-100.00",
+            ret
+        )
+        val exch = SeneSyncCore.buildEvent(
+            "E1732958400000-002", "V",
+            listOf("TS" to "1732958400000", "D" to "SENE-TICKET:abc", "P" to "12:-1,18:1", "TOT" to SeneSyncCore.money(25.0))
+        )
+        assertEquals(
+            "[EC] ID=E1732958400000-002|T=V|TS=1732958400000|D=SENE-TICKET:abc|P=12:-1,18:1|TOT=25.00",
+            exch
+        )
+    }
+
     @Test
     fun blankFieldsAreOmitted() {
         val line = SeneSyncCore.buildEvent(

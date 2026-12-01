@@ -132,6 +132,16 @@ trabajadores, nómina ni asistencias.
   la existencia de cada producto según `P`. No se emite además un `IS`
   por la venta (sería doble).
 
+Corrección de venta (devolución o cambio, F-06): mismo tipo `V`, mismo
+`D` del ticket original, con cantidades negativas en `P` y `TOT`
+negativo o cero. Devolución: `P=12:-1|TOT=-100.00` (devuelve 1 unidad
+del 12 y resta $100.00 del total vendido). Cambio:
+`P=12:-1,18:1|TOT=25.00` (devuelve el 12, vende el 18, la diferencia
+es +$25.00; si el nuevo es más barato, `TOT` es negativo; si valen lo
+mismo, `TOT=0.00`). SeneAdmin lo aplica como una venta más: ajusta la
+existencia según `P` (negativo = la unidad vuelve) y suma `TOT` a sus
+totales (negativo = resta). No es un tipo nuevo: el servidor solo ve `V`.
+
 ### IE — Entrada de inventario
 
 ```
@@ -178,6 +188,9 @@ actuales. El nombre no cambia en VENTAS, por eso no viaja aquí.
 - `M`: motivo en texto corto (sin `|` ni saltos de línea).
 - `D`: ticket donde se detectó el daño (relación con la venta).
 - SeneAdmin baja la existencia y lo anota en el historial de dañados.
+- Cuando el daño se detecta al devolver un producto, VENTAS emite además
+  la corrección `V` (que devuelve la unidad) y este `PD` la baja a
+  dañados: el neto en existencia es cero y la unidad queda registrada.
 
 ### CA — Apertura de caja
 

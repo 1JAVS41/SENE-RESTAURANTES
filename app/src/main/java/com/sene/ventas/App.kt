@@ -915,7 +915,6 @@ class MainActivity:FragmentActivity(){
   if(newCode==correctionOriginalCode){msg("Seleccionaste el mismo producto. No hay cambios que registrar.");correctionStage=0;return}
   if(newCode!=null || !damaged)oldProduct!!.put("stock",oldProduct!!.optInt("stock")+1)
   if(newCode==null && damaged){val prefs=getSharedPreferences("sene_ventas_local",0);val damagedList=try{JSONArray(prefs.getString("damaged_products","[]")?:"[]")}catch(_:Exception){JSONArray()};damagedList.put(JSONObject().put("code",correctionOriginalCode).put("name",sold.optString("name")).put("qty",1).put("price",oldPrice).put("time",stamp()).put("reason",reason).put("ticketId",correctionTicketId).put("worker",(Store.shift(this)?:JSONObject()).optString("worker")));prefs.edit().putString("damaged_products",damagedList.toString()).apply()}
-  if(newCode==null&&damaged)SeneSync.emitDamaged(this,correctionOriginalCode,1,reason,correctionTicketId,Store.shift(this)?.optString("employeeId").orEmpty())
   val now=System.currentTimeMillis();val time=stamp();val worker=(Store.shift(this)?:JSONObject()).optString("worker")
   val movements=ArrayList<JSONObject>()
   if(newProduct==null){
@@ -927,6 +926,14 @@ class MainActivity:FragmentActivity(){
   }
   Store.saveProducts(this,products);Store.addSales(this,movements)
   val difference=if(newProduct==null)-oldPrice else newProduct!!.optDouble("price")-oldPrice
+  // F-06: la corrección viaja como V con cantidades negativas (mismo ticket
+  // D): devuelve unidades al inventario y corrige el total en SeneAdmin.
+  // Se emite ANTES que el PD del dañado para que el stock no se atasque en 0
+  // (la V devuelve la unidad y el PD la baja a dañados; el neto es cero).
+  val shift=Store.shift(this)?:JSONObject()
+  val correctionItems=if(newProduct==null)listOf(correctionOriginalCode to -1)else listOf(correctionOriginalCode to -1,newCode!! to 1)
+  SeneSync.emitSaleCorrection(this,correctionTicketId,correctionItems,difference,shift.optString("employeeId"),shift.optString("shiftId"),now)
+  if(newCode==null&&damaged)SeneSync.emitDamaged(this,correctionOriginalCode,1,reason,correctionTicketId,shift.optString("employeeId"))
   correctionStage=0
   val message=if(newProduct==null&&damaged)"Producto registrado en PRODUCTOS DAÑADOS. No regresó al inventario disponible. Devolver al cliente: "+Store.money(oldPrice) else if(newProduct==null)"Producto devuelto al inventario. Devolver al cliente: "+Store.money(oldPrice) else if(difference>0)"Cobrar al cliente: "+Store.money(difference) else if(difference<0)"Devolver al cliente: "+Store.money(-difference) else "No hay diferencia de precio."
   AlertDialog.Builder(this).setTitle("CORRECCIÓN REGISTRADA").setMessage(message+"\n\nInventario, caja y reporte actualizados.").setPositiveButton("ACEPTAR",null).show()
