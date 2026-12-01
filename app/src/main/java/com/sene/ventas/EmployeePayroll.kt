@@ -219,7 +219,10 @@ object EmployeePayroll {
         val cfg=config(c,employeeId)?:return emptyList();val key=periodKey(ts,cfg.payDay)
         return entries(c,employeeId).filter{it.periodKey==key&&!it.settled}
     }
-    fun money(cents:Long)="$"+String.format(Locale.US,"%.2f",cents.coerceAtLeast(0)/100.0)
+    // F-34 (resto): el texto se forma desde centavos enteros, sin Double.
+    // El recorte a 0 se conserva: todos los llamados pasan montos de nómina
+    // que por construcción son >= 0 (sueldo, descuentos con tope, neto).
+    fun money(cents:Long):String{val c=cents.coerceAtLeast(0);return "$"+(c/100)+"."+String.format(Locale.US,"%02d",c%100)}
     const val TYPE_LOAN="LOAN"
     const val TYPE_CONSUMPTION="CONSUMPTION"
 }
