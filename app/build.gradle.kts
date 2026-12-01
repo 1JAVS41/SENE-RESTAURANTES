@@ -22,5 +22,6 @@ dependencies {
     testImplementation("org.json:json:20240303")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.work:work-runtime-ktx:2.9.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

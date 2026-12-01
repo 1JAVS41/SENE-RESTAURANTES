@@ -1,7 +1,14 @@
 package com.sene.ventas
 
 import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 /**
  * Transporte [SYNC] (diccionario v1, docs/DICCIONARIO-SYNC-v1.md).
@@ -17,15 +24,38 @@ import org.json.JSONObject
  * confirmados dejan de reenviarse; sin duplicados (idempotente por ID).
  *
  * Best-effort: todo corre en un hilo de fondo y cualquier fallo (sin
- * internet, servidor caído, licencia no vigente) se traga en silencio.
- * Nunca bloquea la pantalla ni rompe la app: los eventos quedan pendientes
- * y el siguiente paquete los vuelve a incluir con un BATCH nuevo.
+ * internet, servidor caído, licencia no vigente) nunca bloquea la pantalla
+ * ni rompe la app: los eventos quedan pendientes y el siguiente paquete
+ * los vuelve a incluir con un BATCH nuevo.
+ *
+ * F-10: si el envío falla (sin internet o el servidor no responde), el
+ * MISMO paquete queda guardado y se reintenta solo en segundo plano con
+ * WorkManager (SyncRetryWorker), con espera creciente entre intentos,
+ * hasta que salga. El reintento manda el mismo texto, no crea otro
+ * paquete; el servidor ignora los eventos ya confirmados (INSERT OR
+ * IGNORE por event_id), así que reenviar no duplica nada. Los errores
+ * que no se arreglan reintentando (licencia no vigente, negocio no
+ * encontrado, paquete inválido) no se reintentan: el paquete queda
+ * pendiente y el próximo envío lo vuelve a intentar.
  * No hay botones nuevos ni cambios de pantalla.
  */
 object SyncTransport {
 
     /** Respuesta de /sync/status interpretada. */
     data class StatusResult(val acked: List<String>, val pendingCount: Int)
+
+    /** Resultado de un intento de envío (F-10). */
+    enum class SendOutcome { SENT, RETRY, GIVE_UP }
+
+    /** Nombre único del trabajo de reintento en segundo plano (F-10). */
+    const val RETRY_WORK_NAME = "sene-sync-retry"
+
+    /** Espera inicial entre reintentos; WorkManager la va aumentando sola (F-10). */
+    const val RETRY_BACKOFF_SECONDS = 30L
+
+    private const val RETRY_PREFS = "sene_sync_retry"
+    private const val KEY_RETRY_PACKAGE = "package"
+    private const val KEY_RETRY_INSTALLATION_ID = "installation_id"
 
     /** Interpreta el JSON de /sync/status. Sin teléfono ni red: pura. */
     fun parseStatusResponse(body: JSONObject): StatusResult {
@@ -47,33 +77,132 @@ object SyncTransport {
         return ""
     }
 
+    /** Extrae los IDs de los eventos [EC] de un paquete [SYNC]. Pura. */
+    fun extractEventIds(packageText: String): List<String> {
+        val ids = mutableListOf<String>()
+        for (raw in packageText.lines()) {
+            val line = raw.trim()
+            if (line.startsWith("[EC]")) {
+                val id = SeneSyncCore.eventIdOf(line)
+                if (id.isNotBlank()) ids.add(id)
+            }
+        }
+        return ids
+    }
+
+    /** Decisión pura: ¿vale la pena reintentar este paquete? Sí si alguno de sus eventos sigue pendiente. */
+    fun hasPendingEvents(packageIds: List<String>, pendingIds: List<String>): Boolean {
+        if (packageIds.isEmpty()) return false
+        val pending = pendingIds.toSet()
+        return packageIds.any { it in pending }
+    }
+
+    /**
+     * Decisión pura: ¿qué se hace con el resultado de un intento de envío?
+     * Sin internet (excepción) o con el servidor sin responder: reintentar.
+     * Licencia no vigente, negocio no encontrado o paquete inválido: no
+     * reintentar lo mismo, que no se arregla solo. Subida bien y estado
+     * preguntado: enviado (aunque SeneAdmin aún no haya confirmado nada,
+     * el paquete ya está en el servidor).
+     */
+    fun outcomeOf(uploadOk: Boolean, uploadError: String, statusOk: Boolean, threw: Boolean): SendOutcome {
+        if (threw) return SendOutcome.RETRY
+        if (!uploadOk) {
+            if (uploadError == "LICENCIA_NO_VIGENTE" || uploadError == "NEGOCIO_NO_ENCONTRADO" ||
+                uploadError == "PAQUETE_INVALIDO") return SendOutcome.GIVE_UP
+            return SendOutcome.RETRY
+        }
+        if (!statusOk) return SendOutcome.RETRY
+        return SendOutcome.SENT
+    }
+
     /** Construye el texto ACK (diccionario §8) a partir de los IDs confirmados. Pura. */
     fun buildAckText(batch: String, okIds: List<String>, errorIds: List<String> = emptyList()): String {
         return "ACK\nBATCH=" + batch + "\nOK=" + okIds.joinToString(",") + "\nERROR=" + errorIds.joinToString(",")
     }
 
     /**
+     * Envía el paquete una vez, en el hilo que llama (síncrono): sube a
+     * /sync/upload y pregunta /sync/status para aplicar el ACK.
+     * Nunca lanza excepciones: si algo falla, devuelve el resultado.
+     */
+    fun sendPackageOutcome(context: Context, packageText: String, installationId: String): SendOutcome {
+        return try {
+            val upload = ActivationApi.post("/sync/upload", JSONObject()
+                .put("installation_id", installationId)
+                .put("package", packageText))
+            if (upload.optBoolean("ok") != true) {
+                return outcomeOf(false, upload.optString("error"), false, false)
+            }
+            val status = ActivationApi.post("/sync/status", JSONObject()
+                .put("installation_id", installationId))
+            if (status.optBoolean("ok") != true) {
+                return outcomeOf(true, "", false, false)
+            }
+            val result = parseStatusResponse(status)
+            if (result.acked.isNotEmpty()) {
+                val batch = extractBatch(packageText)
+                SeneSync.applyAck(context.applicationContext, buildAckText(batch, result.acked))
+            }
+            SendOutcome.SENT
+        } catch (_: Exception) {
+            outcomeOf(false, "", false, true)
+        }
+    }
+
+    /** Guarda el paquete que falló para reintentarlo en segundo plano (F-10). */
+    fun saveRetryPackage(context: Context, packageText: String, installationId: String) {
+        context.getSharedPreferences(RETRY_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_RETRY_PACKAGE, packageText)
+            .putString(KEY_RETRY_INSTALLATION_ID, installationId)
+            .apply()
+    }
+
+    /** El paquete guardado para reintentar (texto + installationId), o null si no hay. */
+    fun retryPackage(context: Context): Pair<String, String>? {
+        val p = context.getSharedPreferences(RETRY_PREFS, Context.MODE_PRIVATE)
+        val pkg = p.getString(KEY_RETRY_PACKAGE, null)
+        val id = p.getString(KEY_RETRY_INSTALLATION_ID, null)
+        if (pkg.isNullOrBlank() || id.isNullOrBlank()) return null
+        return pkg to id
+    }
+
+    /** Borra el paquete guardado, solo si sigue siendo el mismo texto (F-10). */
+    fun clearRetryPackage(context: Context, packageText: String) {
+        val p = context.getSharedPreferences(RETRY_PREFS, Context.MODE_PRIVATE)
+        if (p.getString(KEY_RETRY_PACKAGE, null) == packageText) {
+            p.edit().remove(KEY_RETRY_PACKAGE).remove(KEY_RETRY_INSTALLATION_ID).apply()
+        }
+    }
+
+    /**
+     * Programa el reintento en segundo plano (F-10): guarda el MISMO
+     * paquete y pide a WorkManager que lo mande cuando haya internet,
+     * con espera creciente entre intentos. Si ya había un reintento
+     * esperando, se queda ese (leerá el paquete nuevo guardado).
+     */
+    fun scheduleRetry(context: Context, packageText: String, installationId: String) {
+        val appContext = context.applicationContext
+        saveRetryPackage(appContext, packageText, installationId)
+        val request = OneTimeWorkRequestBuilder<SyncRetryWorker>()
+            .setConstraints(Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, RETRY_BACKOFF_SECONDS, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(appContext)
+            .enqueueUniqueWork(RETRY_WORK_NAME, ExistingWorkPolicy.KEEP, request)
+    }
+
+    /**
      * Envía el paquete a /sync/upload y después pregunta /sync/status para
      * aplicar el ACK. Best-effort, en hilo de fondo: nunca lanza excepciones.
+     * F-10: si el envío falla, se programa el reintento solo en segundo plano.
      */
     fun sendPackageBestEffort(context: Context, packageText: String, installationId: String) {
         val appContext = context.applicationContext
         Thread {
-            try {
-                val upload = ActivationApi.post("/sync/upload", JSONObject()
-                    .put("installation_id", installationId)
-                    .put("package", packageText))
-                if (upload.optBoolean("ok") != true) return@Thread
-                val status = ActivationApi.post("/sync/status", JSONObject()
-                    .put("installation_id", installationId))
-                if (status.optBoolean("ok") != true) return@Thread
-                val result = parseStatusResponse(status)
-                if (result.acked.isEmpty()) return@Thread
-                val batch = extractBatch(packageText)
-                SeneSync.applyAck(appContext, buildAckText(batch, result.acked))
-            } catch (_: Exception) {
-                // Best-effort: sin internet o con el servidor caído no pasa
-                // nada; los eventos siguen pendientes para el próximo ciclo.
+            if (sendPackageOutcome(appContext, packageText, installationId) == SendOutcome.RETRY) {
+                scheduleRetry(appContext, packageText, installationId)
             }
         }.start()
     }
