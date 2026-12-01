@@ -22,6 +22,7 @@ import kotlin.math.sin
 
 internal fun Activity.installSeneAdvisor() {
     val prefs = getSharedPreferences("sene_consejero", Context.MODE_PRIVATE)
+    if (prefs.getBoolean("oculto", false)) return
     val content = findViewById<FrameLayout>(android.R.id.content) ?: return
     if (content.findViewWithTag<View>("sene_consejero_bubble") != null) return
 
@@ -203,6 +204,29 @@ private fun showSeneAdvice(activity: Activity) {
         }
     }
     root.addView(chatButton, LinearLayout.LayoutParams(-1, d(52)).apply { topMargin = d(8) })
+
+    val hideButton = android.widget.Button(activity).apply {
+        text = "OCULTAR CONSEJERO"
+        textSize = 15f
+        isAllCaps = false
+        typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+        setTextColor(Color.WHITE)
+        background = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(0xFF64748B.toInt(), 0xFF64748B.toInt())
+        ).apply { cornerRadius = d(14).toFloat() }
+        elevation = d(4).toFloat()
+        setPadding(d(16), d(12), d(16), d(12))
+        setOnClickListener {
+            activity.getSharedPreferences("sene_consejero", Context.MODE_PRIVATE).edit().putBoolean("oculto", true).apply()
+            activity.findViewById<FrameLayout>(android.R.id.content)?.findViewWithTag<View>("sene_consejero_bubble")?.let { bubble ->
+                (bubble.parent as? android.view.ViewGroup)?.removeView(bubble)
+            }
+            dialog.dismiss()
+            android.widget.Toast.makeText(activity, "Consejero oculto. El patrón puede volver a activarlo en SOY PATRÓN.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+    root.addView(hideButton, LinearLayout.LayoutParams(-1, d(52)).apply { topMargin = d(8) })
 
     dialog = AlertDialog.Builder(activity)
         .setView(root)

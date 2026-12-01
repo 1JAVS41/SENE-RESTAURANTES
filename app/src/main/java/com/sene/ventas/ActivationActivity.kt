@@ -184,7 +184,7 @@ class ActivationActivity : Activity() {
         }
         val remaining = expiry - System.currentTimeMillis()
         if (remaining <= 0L) {
-            countdownLabel.text = "SOLICITUD VENCIDA. Puedes generar una nueva solicitud."
+            countdownLabel.text = "Ya puedes pedir una solicitud nueva. Si pides una nueva, el QR anterior deja de funcionar."
             updateRequestFormLock()
             return
         }
@@ -192,14 +192,14 @@ class ActivationActivity : Activity() {
         val hours = totalSeconds / 3600L
         val minutes = (totalSeconds % 3600L) / 60L
         val seconds = totalSeconds % 60L
-        countdownLabel.text = String.format(Locale.US, "TIEMPO RESTANTE: %02d:%02d:%02d", hours, minutes, seconds)
+        countdownLabel.text = String.format(Locale.US, "PARA PEDIR UNA SOLICITUD NUEVA FALTAN: %02d:%02d:%02d", hours, minutes, seconds)
     }
 
     private fun sendRequest() {
         updateRequestFormLock()
         if (submit.isEnabled.not()) {
             AlertDialog.Builder(this).setTitle("SOLICITUD EN CURSO")
-                .setMessage("Ya tienes una solicitud activa. No puedes registrar otra ni cambiar los datos hasta que termine el contador de 48 horas. Usa YA REALICÉ EL PAGO para ingresar el código cuando lo recibas.")
+                .setMessage("Ya tienes una solicitud activa. Para pedir otra tienes que esperar a que termine el contador de 48 horas. Usa YA REALICÉ EL PAGO para ver los datos de pago y enviar tu comprobante.")
                 .setPositiveButton("ENTENDIDO", null).show()
             return
         }
@@ -231,7 +231,7 @@ class ActivationActivity : Activity() {
                     val amountText = String.format(java.util.Locale.US, "%.2f", amount / 100.0)
                     AlertDialog.Builder(this)
                         .setTitle("SOLICITUD REGISTRADA")
-                        .setMessage("Folio: $folio\nImporte: " + "$" + amountText + " MXN\n\nTienes 48 horas para realizar el pago y enviar el comprobante. La administración SENE te hará llegar tus datos de acceso por WhatsApp una vez que envíes el comprobante de pago.")
+                        .setMessage("Folio: $folio\nImporte: " + "$" + amountText + " MXN\n\nEnvía tu comprobante de pago. La administración SENE te hará llegar tus datos de acceso por WhatsApp una vez que envíes el comprobante de pago.")
                         .setPositiveButton("CONTINUAR AL PAGO") { _, _ -> openPayment() }
                         .setNegativeButton("MÁS TARDE", null)
                         .show()
@@ -251,7 +251,7 @@ class ActivationActivity : Activity() {
                     countdownHandler.removeCallbacks(countdownTick)
                     countdownHandler.post(countdownTick)
                     AlertDialog.Builder(this).setTitle("YA EXISTE UNA SOLICITUD")
-                        .setMessage("Folio: $folio\nTu solicitud sigue dentro de las 48 horas. No necesitas crear otra.")
+                        .setMessage("Folio: $folio\nYa tienes una solicitud activa. No necesitas crear otra. Si pides una nueva, el QR anterior deja de funcionar.")
                         .setPositiveButton("VER DATOS DE PAGO") { _, _ -> openPayment() }
                         .setNegativeButton("MÁS TARDE", null).show()
                 } else {

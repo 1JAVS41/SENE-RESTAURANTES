@@ -110,15 +110,24 @@ object EmployeePayroll {
     }
     @Synchronized fun recordShiftStart(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):Boolean{
         if(employeeId.isBlank())return false
-        val key=dateKey(ts);val all=attendance(c).toMutableList();val i=all.indexOfFirst{it.employeeId==employeeId&&it.date==key}
-        if(i>=0)all[i]=all[i].copy(startedAt=ts,closedAt=0L,closureReason="",closureSource="") else all.add(Attendance(employeeId,key,ts,0L))
+        val key=dateKey(ts);val all=attendance(c).toMutableList()
+        // Si ya hay un turno abierto ese día, no se crea otro ni se manda
+        // otro marcaje de entrada: es el mismo turno (por ejemplo, si se
+        // tocó dos veces INICIAR TURNO). El segundo turno del día solo se
+        // guarda cuando el anterior ya se cerró.
+        if(all.any{it.employeeId==employeeId&&it.date==key&&it.startedAt>0L&&it.closedAt==0L})return true
+        all.add(Attendance(employeeId,key,ts,0L))
         val ok=saveAttendance(c,all)
         if(ok)SeneSync.emitAttendanceIn(c,employeeId,Store.shift(c)?.optString("shiftId").orEmpty(),ts)
         return ok
     }
     @Synchronized fun recordShiftEnd(c:Context,employeeId:String,ts:Long=System.currentTimeMillis(),reason:String="",source:String="",completedWorkday:Boolean=false):Boolean{
         if(employeeId.isBlank())return false
-        val key=dateKey(ts);val all=attendance(c).toMutableList();val i=all.indexOfFirst{it.employeeId==employeeId&&it.date==key}
+        val key=dateKey(ts);val all=attendance(c).toMutableList()
+        // Se cierra el turno abierto de ese día; si hay varios renglones,
+        // el abierto es el último. Sin turno abierto, se cierra el primero
+        // que haya ese día (o se agrega el registro si no hay ninguno).
+        val i=all.indexOfLast{it.employeeId==employeeId&&it.date==key&&it.startedAt>0L&&it.closedAt==0L}.takeIf{it>=0}?:all.indexOfFirst{it.employeeId==employeeId&&it.date==key}
         if(i>=0)all[i]=all[i].copy(closedAt=ts,closureReason=reason,closureSource=source,completedWorkday=completedWorkday) else all.add(Attendance(employeeId,key,0L,ts,reason,source,completedWorkday))
         val ok=saveAttendance(c,all)
         if(ok)SeneSync.emitAttendanceOut(c,employeeId,Store.shift(c)?.optString("shiftId").orEmpty(),ts,reason)

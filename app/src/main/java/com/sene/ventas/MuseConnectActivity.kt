@@ -141,12 +141,7 @@ class MuseConnectActivity : Activity() {
         if (savedToken.isBlank()) {
             content.addView(body("Todavía no hay clave guardada. Escanea tu QR."))
         } else {
-            val masked = if (savedToken.length >= 8) {
-                savedToken.take(4) + "…" + savedToken.takeLast(4)
-            } else {
-                "••••"
-            }
-            content.addView(body(masked, true))
+            content.addView(body("Guardada"))
         }
         content.addView(section("Conectar tu Muse"))
         content.addView(body("Mándale este QR a tu Muse en el chat: lo lee y se conecta solo."))
