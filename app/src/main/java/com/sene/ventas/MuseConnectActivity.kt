@@ -145,10 +145,7 @@ class MuseConnectActivity : Activity() {
         }
         content.addView(section("Conectar tu Muse"))
         content.addView(body("Mándale este QR a tu Muse en el chat: lo lee y se conecta solo."))
-        content.addView(action("ESCANEAR CÓDIGO QR", false) {
-            startActivity(Intent(this, QrConnectActivity::class.java))
-        })
-        content.addView(note("Si te llegó un QR por WhatsApp, escanea ese QR y la licencia, la clave y la vinculación con SeneAdmin se activan solas."))
+        content.addView(note("Para vincular SeneAdmin usa el botón VINCULAR SENEADMIN en SOY PATRÓN."))
         content.addView(note("Si tu licencia vence, tu Muse solo te pedirá el pago y no responderá nada del negocio."))
         content.addView(action("VOLVER", false) { finish() })
     }

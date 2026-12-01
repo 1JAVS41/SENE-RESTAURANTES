@@ -110,11 +110,13 @@ class QrConnectActivity : Activity() {
     private var connection: SeneQr.Connection? = null
     private var isTransfer = false
     private var isRecoverKey = false
+    private var isLinkSeneAdmin = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         isTransfer = intent?.getStringExtra(EXTRA_MODE) == MODE_TRANSFER
         isRecoverKey = intent?.getStringExtra(EXTRA_MODE) == MODE_RECOVER_KEY
+        isLinkSeneAdmin = intent?.getStringExtra(EXTRA_MODE) == MODE_LINK_SENEADMIN
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(26))
@@ -122,6 +124,7 @@ class QrConnectActivity : Activity() {
         }
         content.addView(TextView(this).apply {
             text = when {
+                isLinkSeneAdmin -> "VINCULAR SENEADMIN"
                 isRecoverKey -> "RECUPERAR TU CLAVE"
                 isTransfer -> "INICIAR SESIÓN CON QR"
                 else -> "CONECTAR CON QR"
@@ -145,7 +148,10 @@ class QrConnectActivity : Activity() {
 
     private fun drawMain() {
         while (content.childCount > 1) content.removeViewAt(1)
-        if (isRecoverKey) {
+        if (isLinkSeneAdmin) {
+            content.addView(body("Escanea el código QR que te mandó el dueño por WhatsApp. Con ese QR se vincula SeneAdmin a este teléfono, sin escribir nada a mano."))
+            content.addView(note("Tu licencia no cambia. SeneAdmin quedará vinculado a tu negocio y empezará a recibir los datos."))
+        } else if (isRecoverKey) {
             content.addView(body("Escanea el código QR que te mandó el dueño por WhatsApp. Con ese QR se guardan tus claves, sin escribir nada a mano. Tu licencia no cambia."))
             content.addView(note("Si el QR es de otro negocio, las claves no se guardarán."))
         } else if (isTransfer) {
@@ -158,7 +164,10 @@ class QrConnectActivity : Activity() {
         content.addView(action("ESCANEAR CON LA CÁMARA") { startCameraScan() })
         content.addView(action("ELEGIR IMAGEN DE LA GALERÍA", false) { pickFromGallery() })
         content.addView(note("Si el QR te llegó por WhatsApp a este mismo teléfono, elige la imagen de la galería o compártela directamente a SENE VENTAS."))
-        if (isRecoverKey) {
+        if (isLinkSeneAdmin) {
+            content.addView(section("2. Vincula SeneAdmin"))
+            content.addView(body("Al leer el QR verás de qué negocio es y podrás pasarle los datos a SeneAdmin."))
+        } else if (isRecoverKey) {
             content.addView(section("2. Guarda tu clave"))
             content.addView(body("Al leer el QR verás de qué negocio es y podrás guardar tus claves."))
         } else if (isTransfer) {
@@ -255,7 +264,7 @@ class QrConnectActivity : Activity() {
                 // su installationId. En traspaso y al recuperar la clave el
                 // QR es del teléfono viejo; en activación el servidor decide.
                 // El QR no caduca: validate ya no recibe fecha.
-                val conn = if (isTransfer || isRecoverKey) SeneQr.validateForTransfer(text)
+                val conn = if (isTransfer || isRecoverKey || isLinkSeneAdmin) SeneQr.validateForTransfer(text)
                 else SeneQr.validate(text)
                 Result.success(conn)
             } catch (e: SeneQr.QrException) {
@@ -278,7 +287,17 @@ class QrConnectActivity : Activity() {
     }
 
     private fun confirmAndActivate(conn: SeneQr.Connection) {
-        if (isRecoverKey) {
+        if (isLinkSeneAdmin) {
+            AlertDialog.Builder(this)
+                .setTitle("QR DE ${conn.business}")
+                .setMessage(
+                    "Este QR es de tu negocio \"${conn.business}\".\n\n" +
+                    "Al continuar se le pasarán los datos a SeneAdmin en este teléfono: quedará vinculado a tu negocio y empezará a recibir los turnos, préstamos y consumos. Tu licencia no cambia."
+                )
+                .setPositiveButton("VINCULAR SENEADMIN") { _, _ -> activate(conn) }
+                .setNegativeButton("CANCELAR", null)
+                .show()
+        } else if (isRecoverKey) {
             AlertDialog.Builder(this)
                 .setTitle("QR DE ${conn.business}")
                 .setMessage(
@@ -310,6 +329,10 @@ class QrConnectActivity : Activity() {
     }
 
     private fun activate(conn: SeneQr.Connection) {
+        if (isLinkSeneAdmin) {
+            linkSeneAdmin(conn)
+            return
+        }
         if (isRecoverKey) {
             recoverKey(conn)
             return
@@ -357,6 +380,50 @@ class QrConnectActivity : Activity() {
                         .setMessage(redeemErrorMessage(result))
                         .setPositiveButton("ENTENDIDO", null).show()
                 }
+            }
+        }.start()
+    }
+
+    // Vincular SeneAdmin en este teléfono: la licencia ya está aquí, solo
+    // faltan los datos en SeneAdmin. El servidor confirma que la licencia
+    // está activa aquí y que el QR es de este negocio; luego se le pasan
+    // los datos a SeneAdmin solos, sin escribir nada a mano.
+    private fun linkSeneAdmin(conn: SeneQr.Connection) {
+        showWorking("Revisando tu licencia…")
+        Thread {
+            val status = try {
+                ActivationApi.subscriptionStatus(this)
+            } catch (_: Exception) {
+                null
+            }
+            runOnUiThread {
+                if (status == null) {
+                    drawMain()
+                    AlertDialog.Builder(this).setTitle("No se pudo revisar")
+                        .setMessage("No se pudo conectar con SERVER-SENE. Revisa tu conexión e inténtalo de nuevo.")
+                        .setPositiveButton("ENTENDIDO", null).show()
+                    return@runOnUiThread
+                }
+                val serverBusiness = status.optString("business_name")
+                if (status.optBoolean("active") != true) {
+                    drawMain()
+                    AlertDialog.Builder(this).setTitle("Tu licencia no está activa en este teléfono")
+                        .setMessage("Si cambiaste de teléfono, usa YA SOY CLIENTE SENE para transferir tu licencia a este teléfono.")
+                        .setPositiveButton("ENTENDIDO", null).show()
+                    return@runOnUiThread
+                }
+                if (serverBusiness.isNotBlank() && !serverBusiness.equals(conn.business, ignoreCase = true)) {
+                    drawMain()
+                    AlertDialog.Builder(this).setTitle("Este QR es de otro negocio")
+                        .setMessage("Este QR es de \"${conn.business}\" y este teléfono está vinculado a \"$serverBusiness\". Escanea el QR de tu negocio.")
+                        .setPositiveButton("ENTENDIDO", null).show()
+                    return@runOnUiThread
+                }
+                connection = conn
+                while (content.childCount > 1) content.removeViewAt(1)
+                content.addView(body("Pasando tus datos a SeneAdmin…"))
+                content.addView(action("VOLVER", false) { finish() })
+                passToSeneAdmin()
             }
         }.start()
     }
@@ -591,6 +658,7 @@ class QrConnectActivity : Activity() {
         const val EXTRA_MODE = "mode"
         const val MODE_TRANSFER = "transfer"
         const val MODE_RECOVER_KEY = "recover_key"
+        const val MODE_LINK_SENEADMIN = "link_seneadmin"
         private const val CAMERA_QR_REQUEST = 7419
         private const val GALLERY_QR_REQUEST = 7420
         private const val SENEADMIN_REQUEST = 7421
