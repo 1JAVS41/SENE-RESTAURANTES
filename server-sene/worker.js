@@ -1120,9 +1120,11 @@ async function syncAck(request, env) {
   }
 
   const okIds = body.ok.filter(id => typeof id === "string" && id.length > 0);
+  const errorIds = body.error.filter(id => typeof id === "string" && id.length > 0);
 
   const ackedAt = nowIso();
   const acked = [];
+  const errored = [];
 
   if (okIds.length > 0) {
     const results = await env.DB.batch(okIds.map(id => env.DB.prepare(
@@ -1134,6 +1136,19 @@ async function syncAck(request, env) {
     });
   }
 
+  // Los eventos que el receptor no pudo aplicar se marcan como error para
+  // que no se vuelvan a entregar en cada bajada (antes se ignoraban y el
+  // evento quedaba pendiente para siempre).
+  if (errorIds.length > 0) {
+    const results = await env.DB.batch(errorIds.map(id => env.DB.prepare(
+      "UPDATE sync_events SET status='error', acked_at=? WHERE installation_id=? AND event_id=? AND status='pending'"
+    ).bind(ackedAt, installationId, id)));
+
+    results.forEach((r, i) => {
+      if (r?.meta?.changes === 1) errored.push(errorIds[i]);
+    });
+  }
+
   // Si quien confirma indica su dirección (VENTAS lo hace con
   // direction:"SENEADMIN"), el conteo solo cubre esa dirección.
   const ackDir = typeof body.direction === "string" && body.direction === "SENEADMIN" ? "SENEADMIN" : null;
@@ -1142,7 +1157,7 @@ async function syncAck(request, env) {
     (ackDir === "SENEADMIN" ? " AND direction='SENEADMIN'" : "")
   ).bind(installationId).first();
 
-  return json({ ok: true, batch, acked, still_pending: Number(pendingRow?.n) || 0 });
+  return json({ ok: true, batch, acked, errored, still_pending: Number(pendingRow?.n) || 0 });
 }
 
 // ---------------------------------------------------------------------------
