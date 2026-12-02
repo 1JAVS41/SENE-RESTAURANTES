@@ -30,7 +30,8 @@ import java.util.Calendar
  * ejemplo: sábado 28/11/2026 a sábado 05/12/2026. Un día completo
  * vale 250000/6 = $416.67 (41667 centavos). Perfil creado el
  * martes 01/12/2026 (la hora exacta no cambia los casos: las
- * faltas se cuentan desde el día después de la creación).
+ * faltas se cuentan desde lo más tarde entre la creación y el
+ * primer inicio de turno, decisión del dueño 2026-12-02).
  *
  * Pruebas SIN correr aquí (sin SDK/Java en el entorno): se corren con
  * el flujo manual antes de la APK final.
@@ -91,19 +92,17 @@ class NetPayrollTest {
         // préstamos ni consumos.
         // Devengado: solo el lunes trabajado = $416.67 (los días sin
         // registro valen $0, no se cuentan como días completos).
-        // Faltas (desde el día después de la creación, hasta ayer):
-        // mié 02/12 y jue 03/12 = 2 x $416.67 = $833.34. Tope: 50%
-        // de $416.67 = $208.33. Neto: $416.67 - $208.33 = $208.34.
-        // SeneAdmin da lo mismo (mismo devengado, mismo tope).
-        // Si el mar 01/12 (día de creación) contara como falta, el
-        // neto no cambia: el tope ya limita (decisión pendiente del
-        // dueño, no se toca aquí).
+        // Faltas (desde lo más tarde entre la creación, mar 01/12, y
+        // el primer turno, lun 30/11, hasta ayer): mar 01, mié 02 y
+        // jue 03 = 3 x $416.67 = $1,250.01. Tope: 50% de $416.67 =
+        // $208.33. Neto: $416.67 - $208.33 = $208.34. SeneAdmin da lo
+        // mismo (mismo devengado, mismo tope, mismas 3 faltas).
         val created = at(2026, Calendar.DECEMBER, 1, 10, 0)
         val attendance = listOf(fullDay("2026-11-30", 2026, Calendar.NOVEMBER, 30))
         val result = net(attendance, createdAt = created)
         assertEquals(41667L, result.grossCents)
-        assertEquals(2, result.absenceCount)
-        assertEquals(83334L, EmployeePayroll.absenceDeductionCents(weeklySalaryCents, workDays, 2))
+        assertEquals(3, result.absenceCount)
+        assertEquals(125001L, EmployeePayroll.absenceDeductionCents(weeklySalaryCents, workDays, 3))
         assertEquals(20833L, result.absenceCents)
         assertEquals(0L, result.earlyExitCents)
         assertEquals(20834L, result.netCents)
@@ -399,12 +398,16 @@ class NetPayrollTest {
     fun soloLunesSabado_prestamo500NoCabe_neto20834SinArrastre() {
         // Mismo fixture, pero solo el lunes 30/11 completo; nómina
         // el sábado 05/12 a las 18:00, después del cierre.
-        // Devengado $416.67. Faltas según la regla de VENTAS
-        // (desde el día después de la creación, 02/12, hasta ayer):
-        // mié 02, jue 03 y vie 04 = 3 faltas x $416.67 = $1,250.01.
+        // Devengado $416.67. Faltas según la regla nueva (desde lo
+        // más tarde entre la creación, mar 01/12, y el primer turno,
+        // lun 30/11, hasta ayer): mar 01, mié 02, jue 03 y vie 04 =
+        // 4 faltas x $416.67 = $1,666.68. Antes eran 3 (se empezaba
+        // al día siguiente de la creación); SeneAdmin ya contaba
+        // desde el día de creación, y ahora las dos dicen 4.
         // El sábado 05/12 es hoy y no se cuenta como falta (igual
-        // que antes, regla sin tocar); si se contara serían 4 faltas
-        // y $1,666.68, pero el neto no cambia: el tope ya limita.
+        // que antes, regla sin tocar); si se evaluara el domingo
+        // 06/12, el sábado sí contaría y serían 5 faltas, pero el
+        // neto no cambia: el tope ya limita.
         // Tope 50% de $416.67 = $208.33: las faltas se comen todo
         // el tope y el préstamo se descuenta $0. Neto $416.67 -
         // $208.33 = $208.34. Los $500.00 del préstamo NO pasan a la
@@ -416,7 +419,7 @@ class NetPayrollTest {
         val entries = listOf(entry(EmployeePayroll.TYPE_LOAN, 50000L, at(2026, Calendar.DECEMBER, 1, 18, 53)))
         val result = net(attendance, entries, createdAt = created, now = now)
         assertEquals(41667L, result.grossCents)
-        assertEquals(3, result.absenceCount)
+        assertEquals(4, result.absenceCount)
         assertEquals(20833L, result.absenceCents)
         assertEquals(50000L, result.loanRawCents)
         assertEquals(0L, result.loanCents)

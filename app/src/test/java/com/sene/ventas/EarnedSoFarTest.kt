@@ -230,12 +230,13 @@ class EarnedSoFarTest {
         EmployeePayroll.countAbsences(periodStart, createdAt, today, workDaysMonToSat, attended)
 
     @Test
-    fun creationDayDoesNotCountAsAbsence() {
+    fun creationDayCountsAsAbsenceWhenNoRecord() {
         // Perfil creado el sábado 28/11 a las 10:00, sin registro ese
-        // día; hoy es lunes 30/11. El sábado de la creación no es
-        // falta (se cuenta desde el día después) y el domingo es
-        // descanso: 0 faltas.
-        assertEquals(0, absences(at(2026, Calendar.NOVEMBER, 28, 10, 0), at(2026, Calendar.NOVEMBER, 30, 10, 0), emptySet()))
+        // día; hoy es lunes 30/11. El sábado de la creación SÍ es
+        // falta si no tiene registro (decisión del dueño 2026-12-02,
+        // igual que SeneAdmin; antes no contaba) y el domingo es
+        // descanso: 1 falta.
+        assertEquals(1, absences(at(2026, Calendar.NOVEMBER, 28, 10, 0), at(2026, Calendar.NOVEMBER, 30, 10, 0), emptySet()))
     }
 
     @Test

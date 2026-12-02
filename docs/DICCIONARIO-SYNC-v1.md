@@ -315,6 +315,9 @@ SeneAdmin lo descuenta de su nómina y baja la existencia.
   (creado antes de este cambio), VENTAS usa la evidencia más antigua
   del trabajador (su primer registro de asistencia o su configuración);
   sin evidencia no se cuentan faltas de días anteriores: son días sin
+  registro, no faltas. La falta se cuenta desde lo más tarde entre la
+  creación y el primer inicio de turno (decisión del dueño 2026-12-02,
+  igual que SeneAdmin); los días anteriores a ese inicio son días sin
   registro, no faltas.
 - `PUE`: puesto (opcional). Se omite si está vacío.
 - `HE` / `HX` / `TOL`: horario del trabajador, solo lo manda SeneAdmin

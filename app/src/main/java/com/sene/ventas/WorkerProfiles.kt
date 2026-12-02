@@ -48,8 +48,8 @@ object WorkerProfiles {
         if(existing.any{it.name.equals(clean,true)})return null
         val salt=ByteArray(16).also{SecureRandom().nextBytes(it)}.joinToString(""){"%02x".format(it)}
         val profile=Profile(UUID.randomUUID().toString(),clean,phone.filter{it.isDigit()},salt,digest(salt,pin),role.trim(),
-            // Fecha de creación del perfil: las faltas se cuentan solo
-            // desde el día después de este día (ver EmployeePayroll).
+            // Fecha de creación del perfil: es la referencia del primer
+            // inicio de turno para las faltas (ver EmployeePayroll).
             System.currentTimeMillis())
         return if(save(c,existing+profile)){try{WorkerArchive.ensureProfileFolders(c,profile.id,profile.name)}catch(_:Exception){};profile}else null
     }

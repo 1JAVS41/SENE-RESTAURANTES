@@ -160,21 +160,42 @@ object EmployeePayroll {
         return resolveCreatedAt(cfg.createdAt,profile?.createdAt?:0L,oldestAttendance)
     }
     /**
+     * Primer día que puede ser falta (decisión del dueño 2026-12-02):
+     * lo más tarde entre la fecha de creación del perfil y su primer
+     * inicio de turno. La creación es la referencia del primer turno:
+     * si el primer turno es después de la creación, los días entre la
+     * creación y ese primer turno son "no tenía registro", no faltas;
+     * si el primer turno es antes de la creación (o no hay registro
+     * de turno), manda la creación. Sin ninguna de las dos fechas no
+     * se inventa ninguna (0): esos días son "sin registro", no faltas.
+     * Es la misma regla que SeneAdmin (faltaStartDate).
+     */
+    fun absenceStartMillis(createdAtMillis:Long,firstShiftMillis:Long):Long{
+        val created=if(createdAtMillis>0L)dayStartMillis(createdAtMillis) else 0L
+        val first=if(firstShiftMillis>0L)dayStartMillis(firstShiftMillis) else 0L
+        return maxOf(created,first)
+    }
+    private fun dayStartMillis(ts:Long):Long=Calendar.getInstance().apply{timeInMillis=ts;set(Calendar.HOUR_OF_DAY,0);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0)}.timeInMillis
+    /**
      * Cuenta de faltas en días puros, sin teléfono: días laborales del
-     * periodo, desde el día DESPUÉS de la creación del perfil hasta
-     * ayer, sin registro de entrada. El día de la creación nunca es
-     * falta (el trabajador se registró ese día, quizá después de su
-     * horario) y los días anteriores a la creación tampoco. Sin fecha
-     * de creación conocida no se cuenta ninguna falta: esos días son
-     * "sin registro", no faltas.
+     * periodo, desde el primer día que puede ser falta (ver
+     * [absenceStartMillis]: lo más tarde entre la creación del perfil
+     * y su primer inicio de turno) hasta ayer, sin registro de entrada.
+     * El día de la creación SÍ puede ser falta si no tiene registro
+     * (decisión del dueño 2026-12-02; antes se empezaba al día
+     * siguiente) y los días anteriores al primer inicio de turno son
+     * "no tenía registro", no faltas. Sin ninguna fecha conocida (ni
+     * creación ni primer turno) no se cuenta ninguna falta: esos días
+     * son "sin registro", no faltas. Hoy no se cuenta: el día no ha
+     * terminado.
      * Los días con vacaciones o permiso APROBADO (timeOffDates,
      * yyyy-MM-dd) tampoco son falta (decisión del dueño 2026-12-01):
      * esos días no cuentan en la nómina.
      */
-    fun countAbsences(periodStartMillis:Long,createdAtMillis:Long,todayMillis:Long,workDaysOfWeek:Set<Int>,attendedDates:Set<String>,timeOffDates:Set<String>=emptySet()):Int{
-        if(createdAtMillis<=0L)return 0
-        val first=Calendar.getInstance().apply{timeInMillis=createdAtMillis;set(Calendar.HOUR_OF_DAY,0);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);add(Calendar.DAY_OF_YEAR,1)}
-        val begin=maxOf(periodStartMillis,first.timeInMillis)
+    fun countAbsences(periodStartMillis:Long,createdAtMillis:Long,todayMillis:Long,workDaysOfWeek:Set<Int>,attendedDates:Set<String>,timeOffDates:Set<String>=emptySet(),firstShiftMillis:Long=0L):Int{
+        val start=absenceStartMillis(createdAtMillis,firstShiftMillis)
+        if(start<=0L)return 0
+        val begin=maxOf(periodStartMillis,start)
         val cal=Calendar.getInstance().apply{timeInMillis=begin;set(Calendar.HOUR_OF_DAY,0);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0)}
         val today=dateKey(todayMillis);var count=0;var guard=0
         while(dateKey(cal.timeInMillis)<today&&guard++<8){
@@ -190,8 +211,10 @@ object EmployeePayroll {
         // La semana es la que termina el próximo día de pago (igual que
         // en el neto): el viernes de pago ya no se reinicia el conteo.
         val start=payrollWeekStartMillis(ts,cfg.payDay)
-        val attended=attendance(c).filter{it.employeeId==employeeId&&it.startedAt>0}.map{it.date}.toSet()
-        return countAbsences(start,created,ts,cfg.workDaysOfWeek,attended,WorkerTimeOff.diasCubiertos(c,employeeId))
+        val all=attendance(c).filter{it.employeeId==employeeId}
+        val attended=all.filter{it.startedAt>0}.map{it.date}.toSet()
+        val firstShift=all.filter{it.startedAt>0L}.minOfOrNull{it.startedAt}?:0L
+        return countAbsences(start,created,ts,cfg.workDaysOfWeek,attended,WorkerTimeOff.diasCubiertos(c,employeeId),firstShift)
     }
     /**
      * Día de pago que cierra la semana en curso (igual que SeneAdmin:
@@ -353,6 +376,10 @@ object EmployeePayroll {
      * faltas o cierre anticipado tampoco se arrastra, esos días
      * ya pasaron, y lo que no cupo de préstamo o consumo queda
      * fuera de la nómina, sin deuda pendiente.
+     * Las faltas se cuentan desde lo más tarde entre la creación del
+     * perfil y su primer inicio de turno (decisión del dueño
+     * 2026-12-02, igual que SeneAdmin): los días anteriores al primer
+     * inicio de turno son "no tenía registro", no faltas.
      * Lógica pura, sin teléfono: se prueba sin Context.
      */
     data class NetBreakdown(
@@ -365,7 +392,8 @@ object EmployeePayroll {
         val gross=earnedSoFarCents(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStartMillis,nowMillis)
         val weekStart=dateKey(weekStartMillis);val weekEnd=dateKey(weekEndMillis)
         val attended=attendance.filter{it.employeeId==employeeId&&it.startedAt>0L}.map{it.date}.toSet()
-        val absenceCount=countAbsences(weekStartMillis,createdAtMillis?:0L,nowMillis,workDaysOfWeek,attended,timeOffDates)
+        val firstShift=attendance.filter{it.employeeId==employeeId&&it.startedAt>0L}.minOfOrNull{it.startedAt}?:0L
+        val absenceCount=countAbsences(weekStartMillis,createdAtMillis?:0L,nowMillis,workDaysOfWeek,attended,timeOffDates,firstShift)
         val absenceRaw=absenceDeductionCents(weeklySalaryCents,workDays,absenceCount)
         val earlyDays=earlyExitByDay(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStart,weekEnd,nowMillis)
         val earlyRaw=earlyDays.sumOf{it.deductionCents}
