@@ -770,6 +770,11 @@ async function subscriptionStatus(request, env) {
 // guarda pendientes para SeneAdmin, que los pide con POST /sync/pending y
 // confirma con POST /sync/ack. VENTAS pregunta POST /sync/status para saber
 // qué confirmó SeneAdmin y aplicar el ACK en su cola local.
+// Camino inverso (2026-12-01, orden del propietario): SeneAdmin también
+// sube paquetes con POST /sync/upload (FROM=SENEADMIN, TO=VENTAS) con los
+// cambios de perfil del trabajador; VENTAS los pide con POST
+// /sync/pending-ventas y confirma con POST /sync/ack. Cada dirección
+// tiene su propia cola (columna direction en sync_events).
 //
 // Solo se añade: no se tocan las rutas de licencias (/requests, /redeem,
 // /account/*, /subscription/status), ni el productor GUARDIÁN, ni el
@@ -895,8 +900,8 @@ function parseSyncPackage(text, installationId) {
   }
 
   if (header.V !== "1") return { error: "V debe ser 1" };
-  if (header.FROM !== "VENTAS") return { error: "FROM debe ser VENTAS" };
-  if (header.TO !== "SENEADMIN") return { error: "TO debe ser SENEADMIN" };
+  if (header.FROM !== "VENTAS" && header.FROM !== "SENEADMIN") return { error: "FROM debe ser VENTAS o SENEADMIN" };
+  if (!((header.FROM === "VENTAS" && header.TO === "SENEADMIN") || (header.FROM === "SENEADMIN" && header.TO === "VENTAS"))) return { error: "TO no corresponde con FROM" };
 
   if (header.INST !== undefined && header.INST !== "" && header.INST !== installationId) {
     return { error: "INST no coincide con installation_id" };
