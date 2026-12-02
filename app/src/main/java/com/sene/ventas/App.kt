@@ -629,7 +629,7 @@ class InicioTurnoActivity:FragmentActivity(){
   dialog.show()
  }
  private fun authenticateWorker(profile:WorkerProfiles.Profile){
-  val pinCode=input("PIN personal de 4 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
+  val pinCode=input("PIN personal de 4 a 8 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
   val dialog=AlertDialog.Builder(this).setTitle("HOLA, "+profile.name.uppercase(Locale("es","MX"))).setMessage("Introduce tu PIN para iniciar turno.").setView(pinCode)
    .setPositiveButton("CONTINUAR",null).setNegativeButton("CANCELAR",null).create()
   dialog.setOnShowListener{dialog.getButton(-1).setOnClickListener{

@@ -114,7 +114,7 @@ class PayrollEmployeeActivity:FragmentActivity(){
   AlertDialog.Builder(this).setTitle("SELECCIONA TU PERFIL").setItems(profiles.map{it.name}.toTypedArray()){_,i->employeeId=profiles[i].id;authenticate(profiles[i])}.setOnCancelListener{finish()}.show()
  }
  private fun authenticate(p:WorkerProfiles.Profile){
-  val pin=payInput("PIN personal de 4 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
+  val pin=payInput("PIN personal de 4 a 8 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
   val d=AlertDialog.Builder(this).setTitle("MI NÓMINA · "+p.name).setMessage("Introduce tu PIN personal para consultar únicamente tus datos.").setView(pin).setPositiveButton("ENTRAR",null).setNegativeButton("CANCELAR"){_,_->finish()}.create()
   d.setOnShowListener{d.getButton(-1).setOnClickListener{if(!WorkerProfiles.verify(p,pin.text.toString())){pin.error="PIN incorrecto";pin.text?.clear()}else{d.dismiss();draw()}}};d.show()
  }
@@ -207,8 +207,8 @@ class PayrollAdminActivity:FragmentActivity(){
   val name=payInput("Nombre completo del trabajador")
   val phone=payInput("Número de celular (opcional)",true).apply{inputType=android.text.InputType.TYPE_CLASS_PHONE}
   val role=payInput("Puesto (opcional)")
-  val pin=payInput("Crea un PIN personal de 4 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
-  val confirm=payInput("Confirma el PIN de 4 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
+  val pin=payInput("Crea un PIN personal de 4 a 8 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
+  val confirm=payInput("Confirma el PIN de 4 a 8 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
   val hours=payInput("Horas diarias (1 a 24)",true).apply{setText("8")}
   val salary=payInput("Sueldo semanal $",true)
   val days=listOf(Calendar.MONDAY,Calendar.TUESDAY,Calendar.WEDNESDAY,Calendar.THURSDAY,Calendar.FRIDAY,Calendar.SATURDAY,Calendar.SUNDAY)
