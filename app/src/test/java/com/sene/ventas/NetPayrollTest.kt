@@ -69,11 +69,12 @@ class NetPayrollTest {
         attendance: List<EmployeePayroll.Attendance>,
         entries: List<EmployeePayroll.Entry> = emptyList(),
         createdAt: Long,
-        now: Long = fridayNoon
+        now: Long = fridayNoon,
+        timeOffDates: Set<String> = emptySet()
     ): EmployeePayroll.NetBreakdown =
         EmployeePayroll.payrollNetCents(
             weeklySalaryCents, workDays, dailyHours, workDaysMonToSat,
-            employeeId, createdAt, attendance, entries, weekStart, weekEnd, now
+            employeeId, createdAt, attendance, entries, weekStart, weekEnd, now, timeOffDates
         )
 
     private fun earned(attendance: List<EmployeePayroll.Attendance>, now: Long): Long =
@@ -452,5 +453,32 @@ class NetPayrollTest {
         assertEquals(0L, result.loanCents)
         assertEquals(0L, result.consumptionRawCents)
         assertEquals(0L, result.netCents)
+    }
+
+    @Test
+    fun diaDeVacacionesOPermisoNoEsFalta() {
+        // Perfil creado el sábado 28/11; trabaja lun 30/11, mar 01/12 y
+        // mié 02/12 completos; el jueves 03/12 no trabaja. Nómina el
+        // viernes 04/12 al mediodía. Sin tiempo libre: 1 falta (jueves)
+        // = $416.67 de descuento; neto $1,250.01 - $416.67 = $833.34.
+        // Con el jueves aprobado (vacaciones o permiso): NO es falta
+        // (decisión del dueño 2026-12-01) y no se descuenta nada por
+        // ese día: el día simplemente no se paga (no devenga nada).
+        val created = at(2026, Calendar.NOVEMBER, 28, 10, 0)
+        val attendance = listOf(
+            fullDay("2026-11-30", 2026, Calendar.NOVEMBER, 30),
+            fullDay("2026-12-01", 2026, Calendar.DECEMBER, 1),
+            fullDay("2026-12-02", 2026, Calendar.DECEMBER, 2)
+        )
+        val sinTiempoLibre = net(attendance, createdAt = created)
+        assertEquals(3 * 41667L, sinTiempoLibre.grossCents)
+        assertEquals(1, sinTiempoLibre.absenceCount)
+        assertEquals(41667L, sinTiempoLibre.absenceCents)
+        assertEquals(83334L, sinTiempoLibre.netCents)
+        val conPermiso = net(attendance, createdAt = created, timeOffDates = setOf("2026-12-03"))
+        assertEquals(3 * 41667L, conPermiso.grossCents)
+        assertEquals(0, conPermiso.absenceCount)
+        assertEquals(0L, conPermiso.absenceCents)
+        assertEquals(125001L, conPermiso.netCents)
     }
 }

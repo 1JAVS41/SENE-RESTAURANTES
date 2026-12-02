@@ -14,9 +14,13 @@ class WorkerRegistrationTest {
     @Test fun blankNameFails(){
         assertEquals("Escribe el nombre",WorkerRegistration.validate("  ","1234","1234",8,350000L,days))
     }
-    @Test fun pinMustBeFourDigits(){
-        assertEquals("El PIN debe tener exactamente 4 dígitos",WorkerRegistration.validate("Juan","123","123",8,350000L,days))
-        assertEquals("El PIN debe tener exactamente 4 dígitos",WorkerRegistration.validate("Juan","12a4","12a4",8,350000L,days))
+    @Test fun pinMustBeFourToEightDigits(){
+        assertEquals("El PIN debe tener de 4 a 8 dígitos",WorkerRegistration.validate("Juan","123","123",8,350000L,days))
+        assertEquals("El PIN debe tener de 4 a 8 dígitos",WorkerRegistration.validate("Juan","123456789","123456789",8,350000L,days))
+        assertEquals("El PIN debe tener de 4 a 8 dígitos",WorkerRegistration.validate("Juan","12a4","12a4",8,350000L,days))
+    }
+    @Test fun pinOfEightDigitsPasses(){
+        assertNull(WorkerRegistration.validate("Juan Pérez","12345678","12345678",8,350000L,days))
     }
     @Test fun pinsMustMatch(){
         assertEquals("Los PIN no coinciden",WorkerRegistration.validate("Juan","1234","4321",8,350000L,days))
