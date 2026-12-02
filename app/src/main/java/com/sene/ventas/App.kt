@@ -1600,7 +1600,7 @@ class PatronActivity:FragmentActivity(){
   v.addView(adminTag(if(getSharedPreferences(PATRON_PREFS,0).getBoolean("biometric_enabled",false))"DESACTIVAR ACCESO CON HUELLA" else "ACTIVAR ACCESO CON HUELLA","Seguridad de acceso al administrador",0xFF25845A.toInt()){togglePatronBiometric()})
   v.addView(adminTag("CAMBIAR PIN DE SOY PATRÓN","Actualiza tu clave privada"){changePatronPin()})
   v.addView(adminTag("HACER PRIMER INVENTARIO","Registrar el inventario inicial",0xFF25845A.toInt()){openFirstInventory()})
-  v.addView(adminTag("AGREGAR O MODIFICAR PRODUCTO","Editar productos y existencias"){product()})
+  v.addView(adminTag("AGREGAR, MODIFICAR O ELIMINAR PRODUCTO","Editar productos y existencias"){product()})
   v.addView(adminTag("CAMBIAR NÚMERO DE CONTACTO","Número de contacto al que tus trabajadores podrán contactarte"){val e=input("Número con código de país");e.setText(Store.phone(this));AlertDialog.Builder(this).setTitle("Número de contacto").setView(e).setPositiveButton("Guardar"){_,_->Store.setPhone(this,e.text.toString().filter{it.isDigit()});msg("Número guardado")}.setNegativeButton("Cancelar",null).show()})
   v.addView(adminTag("CONECTAR MI MUSE","Tu asistente con tus datos"){startActivity(Intent(this,MuseConnectActivity::class.java))})
   v.addView(adminTag("VINCULAR SENEADMIN","Escanea el QR para vincular SeneAdmin"){startActivity(Intent(this,QrConnectActivity::class.java).putExtra(QrConnectActivity.EXTRA_MODE,QrConnectActivity.MODE_LINK_SENEADMIN))})
@@ -1680,7 +1680,7 @@ class PatronActivity:FragmentActivity(){
  private fun product(){
   waitingProductScan=true
   AlertDialog.Builder(this).setTitle("Agregar o modificar producto")
-   .setMessage("Enciende el escáner para localizar el producto. Después podrás agregar existencia, quitar existencia o modificar el precio.")
+   .setMessage("Enciende el escáner para localizar el producto. Después podrás agregar existencia, quitar existencia, modificar el precio o borrar el producto.")
    .setPositiveButton("ENCENDER ESCÁNER"){_,_->openScanner()}
    .setNegativeButton("Cancelar",null).show()
  }
@@ -1710,13 +1710,14 @@ class PatronActivity:FragmentActivity(){
   val details=found!!
   AlertDialog.Builder(this).setTitle(details.optString("name"))
    .setMessage("Código: "+codeValue+"\nPrecio: "+Store.money(details.optDouble("price"))+"\nExistencia: "+details.optInt("stock"))
-   .setItems(arrayOf("AGREGAR MÁS","QUITAR EXISTENCIA","MODIFICAR PRECIO","MODIFICAR PASILLO / ESTANTE","MODIFICAR CATEGORÍA")){_,which->
+   .setItems(arrayOf("AGREGAR MÁS","QUITAR EXISTENCIA","MODIFICAR PRECIO","MODIFICAR PASILLO / ESTANTE","MODIFICAR CATEGORÍA","ELIMINAR PRODUCTO")){_,which->
     when(which){
      0->adjustStock(codeValue,details,true)
      1->adjustStock(codeValue,details,false)
      2->changeProductPrice(codeValue,details)
      3->changeProductLocation(codeValue,details)
      4->changeProductCategory(codeValue,details)
+     5->deleteProduct(codeValue,details)
     }
    }.setNegativeButton("Cancelar",null).show()
  }
@@ -1763,6 +1764,49 @@ class PatronActivity:FragmentActivity(){
    for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;if(p.optString("code")==codeValue){p.put("price",value);break}}
    Store.saveProducts(this,products);saveInventorySnapshot();SeneSync.emitCatalog(this,codeValue,value,item.optString("category"));msg("Precio actualizado")
   }.setNegativeButton("Cancelar",null).show()
+ }
+ private fun deleteProduct(codeValue:String,item:JSONObject){
+  // Solo el patrón llega aquí: showProductActions es privado de
+  // PatronActivity (entra con PIN o huella). No hay borrado de producto
+  // en la pantalla de ventas ni en ningún otro lado.
+  if(productHasPendingMoves(codeValue)){
+   AlertDialog.Builder(this).setTitle("NO SE PUEDE BORRAR TODAVÍA").setMessage("Este producto tiene ventas o movimientos pendientes de enviar a SeneAdmin.\n\nEspera a que se envíen y vuelve a intentarlo. No se borró nada.").setPositiveButton("ENTENDIDO",null).show()
+   return
+  }
+  AlertDialog.Builder(this).setTitle("¿BORRAR ESTE PRODUCTO?")
+   .setMessage("Producto: "+item.optString("name")+"\nCódigo: "+codeValue+"\nPrecio: "+Store.money(item.optDouble("price"))+"\nExistencia: "+item.optInt("stock")+"\n\nSe borrará del inventario y ya no se podrá vender. Las ventas ya hechas no se borran.")
+   .setPositiveButton("SÍ, BORRAR"){_,_->
+    // Sin evento de sync: el servidor rechaza el paquete entero si el
+    // tipo no está en su lista, y el servidor no se toca. El borrado
+    // queda en este teléfono y en el TXT del inventario que se guarda.
+    val products=Store.products(this)
+    val kept=JSONArray()
+    for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;if(p.optString("code")!=codeValue)kept.put(p)}
+    Store.saveProducts(this,kept);saveInventorySnapshot()
+    Store.addMove(this,JSONObject().put("time",stamp()).put("text","PRODUCTO ELIMINADO: "+item.optString("name")+" ("+codeValue+")"))
+    msg("Producto borrado")
+   }.setNegativeButton("CANCELAR",null).show()
+ }
+ private fun productHasPendingMoves(codeValue:String):Boolean{
+  // Eventos en la cola de sincronización que mencionan este producto
+  // (ventas V con P=código:cantidad, entradas/salidas IE/IS, consumos
+  // CO, dañados PD, catálogo MC y stock inicial SI con P=código).
+  for(line in SeneSync.pending(this)){
+   for(part in line.split("|")){
+    if(!part.startsWith("P="))continue
+    val value=part.removePrefix("P=")
+    if(value==codeValue)return true
+    for(entry in value.split(",")){if(entry.substringBefore(":")==codeValue)return true}
+   }
+  }
+  // Ventas del turno actual guardadas en este teléfono con este código.
+  val shift=Store.shift(this)
+  if(shift!=null){
+   val start=shift.optLong("startTs",0L)
+   val sales=Store.sales(this)
+   for(i in 0 until sales.length()){val s=sales.optJSONObject(i)?:continue;if(s.optLong("ts",0L)>=start&&s.optString("code")==codeValue)return true}
+  }
+  return false
  }
  private fun inventory(){
   val products=Store.products(this)
