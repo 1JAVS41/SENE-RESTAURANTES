@@ -183,6 +183,10 @@ class EarnedSoFarTest {
     fun sixFullDaysCappedAtWeeklySalary() {
         // 6 días completos sumarían 6 x 41667 = 250002 centavos, pero
         // lo devengado nunca pasa del sueldo semanal: $2,500.00.
+        // El "hoy" de la prueba es viernes 04/12 a las 10:00, así que
+        // el turno de ese día solo contaría 2 horas por el recorte de
+        // cierre futuro; se evalúa a las 18:00, ya con el último turno
+        // cerrado, para que los 6 días sean completos.
         val attendance = listOf(
             record("2026-11-28", at(2026, Calendar.NOVEMBER, 28, 8, 0), at(2026, Calendar.NOVEMBER, 28, 16, 0)),
             record("2026-11-30", at(2026, Calendar.NOVEMBER, 30, 8, 0), at(2026, Calendar.NOVEMBER, 30, 16, 0)),
@@ -191,7 +195,7 @@ class EarnedSoFarTest {
             record("2026-12-03", at(2026, Calendar.DECEMBER, 3, 8, 0), at(2026, Calendar.DECEMBER, 3, 16, 0)),
             record("2026-12-04", at(2026, Calendar.DECEMBER, 4, 8, 0), at(2026, Calendar.DECEMBER, 4, 16, 0))
         )
-        assertEquals(250000L, earned(attendance))
+        assertEquals(250000L, earned(attendance, at(2026, Calendar.DECEMBER, 4, 18, 0)))
     }
 
     @Test
