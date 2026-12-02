@@ -311,7 +311,11 @@ SeneAdmin lo descuenta de su nómina y baja la existencia.
   ordenados (1=domingo … 7=sábado). Ejemplo: `2,3,4,5,6,7` = lunes
   a sábado.
 - `FCH`: fecha de creación del perfil, milisegundos epoch. Al editar
-  se conserva la fecha original.
+  se conserva la fecha original. Si el perfil no tiene fecha guardada
+  (creado antes de este cambio), VENTAS usa la evidencia más antigua
+  del trabajador (su primer registro de asistencia o su configuración);
+  sin evidencia no se cuentan faltas de días anteriores: son días sin
+  registro, no faltas.
 - `PUE`: puesto (opcional). Se omite si está vacío.
 - El PIN **nunca** viaja en este evento.
 - Se emite al registrar al trabajador y al guardar su configuración

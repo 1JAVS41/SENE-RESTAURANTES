@@ -375,8 +375,14 @@ object SeneSync {
      */
     fun emitWorkerProfile(c: Context, profile: WorkerProfiles.Profile, cfg: EmployeePayroll.Config): String? {
         val now = System.currentTimeMillis()
+        // FCH es la fecha de creación del perfil (no la de la nómina):
+        // la fecha guardada en el perfil, o la evidencia más antigua.
+        // Si no se conoce ninguna, hoy (como antes): nunca se manda 0,
+        // que SeneAdmin leería como 1970 y contaría todo como falta.
+        val created = EmployeePayroll.effectiveCreatedAt(c, cfg)
+            ?: cfg.createdAt.takeIf { it > 0L } ?: now
         return emit(c, SeneSyncCore.T_WORKER_PROFILE, now, SeneSyncCore.workerProfileFields(
             profile.id, profile.name, profile.phone, cfg.weeklySalaryCents, cfg.payDay,
-            cfg.dailyHours, cfg.workDaysOfWeek, cfg.createdAt, profile.role))
+            cfg.dailyHours, cfg.workDaysOfWeek, created, profile.role))
     }
 }

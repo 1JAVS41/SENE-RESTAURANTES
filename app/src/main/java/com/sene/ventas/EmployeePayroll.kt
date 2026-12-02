@@ -58,7 +58,9 @@ object EmployeePayroll {
         if(name.isBlank()||id.isBlank()||days.isEmpty())return null
         return Config(name,x.optInt("dailyHours",8).coerceIn(1,24),x.optLong("weeklySalaryCents").coerceAtLeast(0),days.size,
             restDaysOfWeek(days).firstOrNull()?:Calendar.SUNDAY,
-            x.optInt("payDay",Calendar.SATURDAY),days,id,x.optLong("createdAt",System.currentTimeMillis()))
+            // 0 = sin fecha guardada. No se pone "ahora" por omisión: esa
+            // hora de lectura se re-guardaba como fecha de creación falsa.
+            x.optInt("payDay",Calendar.SATURDAY),days,id,x.optLong("createdAt",0L))
     }
     fun config(c:Context,employeeId:String?=null):Config?{
         val id=employeeId?.takeIf{it.isNotBlank()}?:activeId(c)
@@ -137,17 +139,54 @@ object EmployeePayroll {
         if(ok)SeneSync.emitAttendanceOut(c,employeeId,Store.shift(c)?.optString("shiftId").orEmpty(),ts,reason)
         return ok
     }
-    fun absences(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):Int{
-        val cfg=config(c,employeeId)?:return 0
-        val start=periodStart(ts,cfg.payDay);val begin=maxOf(start.timeInMillis,cfg.createdAt)
-        val cal=Calendar.getInstance().apply{timeInMillis=begin};cal.set(Calendar.HOUR_OF_DAY,0);cal.set(Calendar.MINUTE,0);cal.set(Calendar.SECOND,0);cal.set(Calendar.MILLISECOND,0)
-        val today=dateKey(ts);val attended=attendance(c).filter{it.employeeId==employeeId&&it.startedAt>0}.map{it.date}.toSet()
-        var count=0;var guard=0
+    /**
+     * Fecha de creación que manda para las faltas. Gana la fecha guardada
+     * en el perfil del trabajador; si el perfil no la tiene (creado antes
+     * de este cambio), la evidencia más antigua que exista de él: su
+     * primer registro de asistencia o la fecha de su configuración, la
+     * más antigua de las dos. Sin ninguna de ellas no hay fecha: no se
+     * inventa ninguna (devuelve null).
+     */
+    fun resolveCreatedAt(configCreatedAt:Long,profileCreatedAt:Long,oldestEvidenceMillis:Long?):Long?{
+        if(profileCreatedAt>0L)return profileCreatedAt
+        val known=listOf(configCreatedAt,oldestEvidenceMillis?:0L).filter{it>0L}
+        return known.minOrNull()
+    }
+    /** Fecha de creación efectiva de un trabajador, o null si no se sabe. */
+    fun effectiveCreatedAt(c:Context,cfg:Config):Long?{
+        val profile=WorkerProfiles.all(c).firstOrNull{it.id==cfg.employeeId}
+        val oldestAttendance=attendance(c).filter{it.employeeId==cfg.employeeId}
+            .flatMap{listOf(it.startedAt,it.closedAt)}.filter{it>0L}.minOrNull()
+        return resolveCreatedAt(cfg.createdAt,profile?.createdAt?:0L,oldestAttendance)
+    }
+    /**
+     * Cuenta de faltas en días puros, sin teléfono: días laborales del
+     * periodo, desde el día DESPUÉS de la creación del perfil hasta
+     * ayer, sin registro de entrada. El día de la creación nunca es
+     * falta (el trabajador se registró ese día, quizá después de su
+     * horario) y los días anteriores a la creación tampoco. Sin fecha
+     * de creación conocida no se cuenta ninguna falta: esos días son
+     * "sin registro", no faltas.
+     */
+    fun countAbsences(periodStartMillis:Long,createdAtMillis:Long,todayMillis:Long,workDaysOfWeek:Set<Int>,attendedDates:Set<String>):Int{
+        if(createdAtMillis<=0L)return 0
+        val first=Calendar.getInstance().apply{timeInMillis=createdAtMillis;set(Calendar.HOUR_OF_DAY,0);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);add(Calendar.DAY_OF_YEAR,1)}
+        val begin=maxOf(periodStartMillis,first.timeInMillis)
+        val cal=Calendar.getInstance().apply{timeInMillis=begin;set(Calendar.HOUR_OF_DAY,0);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0)}
+        val today=dateKey(todayMillis);var count=0;var guard=0
         while(dateKey(cal.timeInMillis)<today&&guard++<8){
-            if(cal.get(Calendar.DAY_OF_WEEK) in cfg.workDaysOfWeek && dateKey(cal.timeInMillis) !in attended)count++
+            if(cal.get(Calendar.DAY_OF_WEEK) in workDaysOfWeek&&dateKey(cal.timeInMillis) !in attendedDates)count++
             cal.add(Calendar.DAY_OF_YEAR,1)
         }
         return count
+    }
+    fun absences(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):Int{
+        val cfg=config(c,employeeId)?:return 0
+        // Sin fecha de creación conocida no se cuenta ninguna falta.
+        val created=effectiveCreatedAt(c,cfg)?:return 0
+        val start=periodStart(ts,cfg.payDay)
+        val attended=attendance(c).filter{it.employeeId==employeeId&&it.startedAt>0}.map{it.date}.toSet()
+        return countAbsences(start.timeInMillis,created,ts,cfg.workDaysOfWeek,attended)
     }
     fun earlyExitMinutes(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):Long{
         val cfg=config(c,employeeId)?:return 0L
