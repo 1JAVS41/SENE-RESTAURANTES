@@ -791,10 +791,23 @@ const SYNC_BATCH = /^\d{6}$/;
 
 async function ensureSyncTables(db) {
   await db.prepare(
-    "CREATE TABLE IF NOT EXISTS sync_events (event_id TEXT PRIMARY KEY, installation_id TEXT, business_id TEXT, batch TEXT, type TEXT, ec TEXT, status TEXT, created_at TEXT, acked_at TEXT)"
+    "CREATE TABLE IF NOT EXISTS sync_events (event_id TEXT PRIMARY KEY, installation_id TEXT, business_id TEXT, batch TEXT, type TEXT, ec TEXT, status TEXT, created_at TEXT, acked_at TEXT, direction TEXT)"
   ).run();
+  // Migración del camino inverso (2026-12-01): la columna direction
+  // distingue VENTAS→SeneAdmin de SENEADMIN→VENTAS. Las filas viejas
+  // quedan en NULL y se tratan como VENTAS (todo lo anterior era solo
+  // en esa dirección). Si la columna ya existe, el ALTER falla y se ignora.
+  try {
+    await db.prepare("ALTER TABLE sync_events ADD COLUMN direction TEXT").run();
+  } catch (_) { /* columna ya existe */ }
   await db.prepare(
     "CREATE INDEX IF NOT EXISTS idx_sync_events_pending ON sync_events (installation_id, status, created_at)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_sync_events_direction ON sync_events (installation_id, direction, status, created_at)"
+  ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS push_tokens_ventas (installation_id TEXT PRIMARY KEY, fcm_token TEXT NOT NULL, updated_at TEXT)"
   ).run();
   await db.prepare(
     "CREATE TABLE IF NOT EXISTS sync_state (installation_id TEXT PRIMARY KEY, last_pull_batch INTEGER, updated_at TEXT)"
@@ -969,33 +982,41 @@ async function syncUpload(request, env) {
     return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
   }
 
-  const installationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
+  const rawInstallationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
+  await ensureSyncTables(env.DB);
+  // Rebind: SeneAdmin puede subir con el id viejo del vínculo original;
+  // se guarda bajo el id actual para que VENTAS lo encuentre. La
+  // comprobación INST del paquete usa el id tal como llegó (raw).
+  const installationId = await resolveSyncInstallationId(env.DB, rawInstallationId);
   const auth = await syncBusiness(env.DB, installationId);
 
   if (auth.error) return auth.error;
 
-  const parsed = parseSyncPackage(body.package, installationId);
+  const parsed = parseSyncPackage(body.package, rawInstallationId);
 
   if (parsed.error) {
     return json({ ok: false, error: "PAQUETE_INVALIDO", detail: parsed.error }, 400);
   }
 
-  await ensureSyncTables(env.DB);
-
   const createdAt = nowIso();
   const statements = parsed.events.map(ev => env.DB.prepare(
-    "INSERT OR IGNORE INTO sync_events (event_id, installation_id, business_id, batch, type, ec, status, created_at, acked_at) VALUES (?,?,?,?,?,?,'pending',?,NULL)"
-  ).bind(ev.id, installationId, auth.business.id, parsed.header.BATCH, ev.type, ev.ec, createdAt));
+    "INSERT OR IGNORE INTO sync_events (event_id, installation_id, business_id, batch, type, ec, status, created_at, acked_at, direction) VALUES (?,?,?,?,?,?,'pending',?,NULL,?)"
+  ).bind(ev.id, installationId, auth.business.id, parsed.header.BATCH, ev.type, ev.ec, createdAt, parsed.header.FROM));
 
   const results = await env.DB.batch(statements);
   const stored = results.reduce((n, r) => n + (r?.meta?.changes === 1 ? 1 : 0), 0);
   const received = parsed.events.length;
 
   // Aviso push (best-effort): si se guardó al menos un evento nuevo, avisa
-  // a SeneAdmin al instante para que tome el paquete sin pedir nada.
-  // Nunca cambia ni rompe esta respuesta (ver notifySeneAdminSync).
+  // al instante a quien recibe, para que tome el paquete sin pedir nada.
+  // Nunca cambia ni rompe esta respuesta (ver notifySeneAdminSync y
+  // notifyVentasSync).
   if (stored > 0) {
-    await notifySeneAdminSync(env, installationId, parsed.header.BATCH);
+    if (parsed.header.FROM === "SENEADMIN") {
+      await notifyVentasSync(env, installationId, parsed.header.BATCH);
+    } else {
+      await notifySeneAdminSync(env, installationId, parsed.header.BATCH);
+    }
   }
 
   return json({ ok: true, batch: parsed.header.BATCH, received, stored, duplicates: received - stored });
@@ -1029,8 +1050,11 @@ async function syncPending(request, env) {
   if (!Number.isSafeInteger(limit) || limit < 1) limit = 100;
   if (limit > 500) limit = 500;
 
+  // Solo la dirección VENTAS→SeneAdmin: las filas viejas (direction NULL)
+  // son todas de esa dirección. Los paquetes inversos los pide VENTAS
+  // con POST /sync/pending-ventas.
   const rows = await env.DB.prepare(
-    "SELECT event_id, ec FROM sync_events WHERE installation_id=? AND status='pending' ORDER BY created_at ASC, event_id ASC LIMIT ?"
+    "SELECT event_id, ec FROM sync_events WHERE installation_id=? AND status='pending' AND (direction='VENTAS' OR direction IS NULL) ORDER BY created_at ASC, event_id ASC LIMIT ?"
   ).bind(installationId, limit).all();
 
   const pending = rows?.results || [];
@@ -1288,6 +1312,26 @@ async function notifySeneAdminSync(env, installationId, batch) {
   }
 }
 
+// Best-effort: avisa a SENE VENTAS de que llegó un paquete [SYNC] inverso.
+// Si no hay token registrado o el envío falla, solo queda un console.warn.
+async function notifyVentasSync(env, installationId, batch) {
+  try {
+    const row = await env.DB.prepare(
+      "SELECT fcm_token FROM push_tokens_ventas WHERE installation_id=?"
+    ).bind(installationId).first();
+
+    if (!row?.fcm_token) {
+      console.warn("fcm: sin token de VENTAS registrado para la instalación, aviso no enviado");
+      return false;
+    }
+
+    return await sendFcmSyncPush(env, row.fcm_token, batch);
+  } catch (error) {
+    console.warn("fcm: no se pudo avisar a SENE VENTAS: " + (error?.message || error));
+    return false;
+  }
+}
+
 // POST /sync/status { installation_id }
 // Para que VENTAS se entere de lo confirmado por SeneAdmin:
 // { ok, acked: [hasta 500 IDs más recientes], pending_count }.
@@ -1307,12 +1351,15 @@ async function syncStatus(request, env) {
 
   await ensureSyncTables(env.DB);
 
+  // Solo la dirección VENTAS→SeneAdmin: VENTAS pregunta aquí por sus
+  // propios envíos; los eventos inversos confirmados por VENTAS no
+  // deben aparecer como confirmados de su cola local.
   const ackedRows = await env.DB.prepare(
-    "SELECT event_id FROM sync_events WHERE installation_id=? AND status='acked' ORDER BY acked_at DESC LIMIT 500"
+    "SELECT event_id FROM sync_events WHERE installation_id=? AND status='acked' AND (direction='VENTAS' OR direction IS NULL) ORDER BY acked_at DESC LIMIT 500"
   ).bind(installationId).all();
 
   const pendingRow = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM sync_events WHERE installation_id=? AND status='pending'"
+    "SELECT COUNT(*) AS n FROM sync_events WHERE installation_id=? AND status='pending' AND (direction='VENTAS' OR direction IS NULL)"
   ).bind(installationId).first();
 
   return json({
