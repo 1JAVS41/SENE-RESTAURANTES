@@ -167,15 +167,18 @@ object EmployeePayroll {
      * horario) y los días anteriores a la creación tampoco. Sin fecha
      * de creación conocida no se cuenta ninguna falta: esos días son
      * "sin registro", no faltas.
+     * Los días con vacaciones o permiso APROBADO (timeOffDates,
+     * yyyy-MM-dd) tampoco son falta (decisión del dueño 2026-12-01):
+     * esos días no cuentan en la nómina.
      */
-    fun countAbsences(periodStartMillis:Long,createdAtMillis:Long,todayMillis:Long,workDaysOfWeek:Set<Int>,attendedDates:Set<String>):Int{
+    fun countAbsences(periodStartMillis:Long,createdAtMillis:Long,todayMillis:Long,workDaysOfWeek:Set<Int>,attendedDates:Set<String>,timeOffDates:Set<String>=emptySet()):Int{
         if(createdAtMillis<=0L)return 0
         val first=Calendar.getInstance().apply{timeInMillis=createdAtMillis;set(Calendar.HOUR_OF_DAY,0);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);add(Calendar.DAY_OF_YEAR,1)}
         val begin=maxOf(periodStartMillis,first.timeInMillis)
         val cal=Calendar.getInstance().apply{timeInMillis=begin;set(Calendar.HOUR_OF_DAY,0);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0)}
         val today=dateKey(todayMillis);var count=0;var guard=0
         while(dateKey(cal.timeInMillis)<today&&guard++<8){
-            if(cal.get(Calendar.DAY_OF_WEEK) in workDaysOfWeek&&dateKey(cal.timeInMillis) !in attendedDates)count++
+            if(cal.get(Calendar.DAY_OF_WEEK) in workDaysOfWeek&&dateKey(cal.timeInMillis) !in attendedDates&&dateKey(cal.timeInMillis) !in timeOffDates)count++
             cal.add(Calendar.DAY_OF_YEAR,1)
         }
         return count
@@ -188,7 +191,7 @@ object EmployeePayroll {
         // en el neto): el viernes de pago ya no se reinicia el conteo.
         val start=payrollWeekStartMillis(ts,cfg.payDay)
         val attended=attendance(c).filter{it.employeeId==employeeId&&it.startedAt>0}.map{it.date}.toSet()
-        return countAbsences(start,created,ts,cfg.workDaysOfWeek,attended)
+        return countAbsences(start,created,ts,cfg.workDaysOfWeek,attended,WorkerTimeOff.diasCubiertos(c,employeeId))
     }
     /**
      * Día de pago que cierra la semana en curso (igual que SeneAdmin:
@@ -358,11 +361,11 @@ object EmployeePayroll {
         val absenceCount:Int,val earlyExitMinutes:Long,
         val loanRawCents:Long,val consumptionRawCents:Long
     )
-    fun payrollNetCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,workDaysOfWeek:Set<Int>,employeeId:String,createdAtMillis:Long?,attendance:List<Attendance>,entries:List<Entry>,weekStartMillis:Long,weekEndMillis:Long,nowMillis:Long):NetBreakdown{
+    fun payrollNetCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,workDaysOfWeek:Set<Int>,employeeId:String,createdAtMillis:Long?,attendance:List<Attendance>,entries:List<Entry>,weekStartMillis:Long,weekEndMillis:Long,nowMillis:Long,timeOffDates:Set<String>=emptySet()):NetBreakdown{
         val gross=earnedSoFarCents(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStartMillis,nowMillis)
         val weekStart=dateKey(weekStartMillis);val weekEnd=dateKey(weekEndMillis)
         val attended=attendance.filter{it.employeeId==employeeId&&it.startedAt>0L}.map{it.date}.toSet()
-        val absenceCount=countAbsences(weekStartMillis,createdAtMillis?:0L,nowMillis,workDaysOfWeek,attended)
+        val absenceCount=countAbsences(weekStartMillis,createdAtMillis?:0L,nowMillis,workDaysOfWeek,attended,timeOffDates)
         val absenceRaw=absenceDeductionCents(weeklySalaryCents,workDays,absenceCount)
         val earlyDays=earlyExitByDay(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStart,weekEnd,nowMillis)
         val earlyRaw=earlyDays.sumOf{it.deductionCents}
@@ -387,7 +390,7 @@ object EmployeePayroll {
     fun payrollNet(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):NetBreakdown?{
         val cfg=config(c,employeeId)?:return null
         val weekEnd=payrollWeekEndMillis(ts,cfg.payDay);val weekStart=payrollWeekStartMillis(ts,cfg.payDay)
-        return payrollNetCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,cfg.workDaysOfWeek,employeeId,effectiveCreatedAt(c,cfg),attendance(c),entries(c,employeeId),weekStart,weekEnd,ts)
+        return payrollNetCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,cfg.workDaysOfWeek,employeeId,effectiveCreatedAt(c,cfg),attendance(c),entries(c,employeeId),weekStart,weekEnd,ts,WorkerTimeOff.diasCubiertos(c,employeeId))
     }
     /** Disponible para préstamos y consumos: 50% de lo devengado menos lo ya tomado en el periodo. */
     fun availableCents(earnedCents:Long,committedCents:Long):Long=(earnedCents/2-committedCents).coerceAtLeast(0L)
