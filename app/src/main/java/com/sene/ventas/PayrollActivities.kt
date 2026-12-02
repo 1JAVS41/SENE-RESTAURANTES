@@ -122,19 +122,17 @@ class PayrollEmployeeActivity:FragmentActivity(){
   val cfg=EmployeePayroll.config(this,employeeId);val root=payPage("MI NÓMINA");val name=WorkerProfiles.all(this).firstOrNull{it.id==employeeId}?.name.orEmpty()
   root.addView(payText("TRABAJADOR: $name",16f,true))
   if(cfg==null){root.addView(payText("El patrón aún no configuró tu sueldo y días laborables."));payShow(root);return}
-  val entries=EmployeePayroll.entriesForCurrentPeriod(this,employeeId);val abs=EmployeePayroll.absences(this,employeeId)
-  // F-13: descuento por falta redondeado sobre el total, no con tarifa diaria recortada.
-  val absenceDeduction=((cfg.weeklySalaryCents*abs+cfg.workDays/2)/cfg.workDays).coerceAtMost(cfg.weeklySalaryCents)
-  val earlyMinutes=EmployeePayroll.earlyExitMinutes(this,employeeId);val earlyDeduction=EmployeePayroll.earlyExitDeductionCents(this,employeeId).coerceAtMost((cfg.weeklySalaryCents-absenceDeduction).coerceAtLeast(0))
-  val adjusted=(cfg.weeklySalaryCents-absenceDeduction-earlyDeduction).coerceAtLeast(0)
-  val consumption=entries.filter{it.type==EmployeePayroll.TYPE_CONSUMPTION}.sumOf{it.amountCents}
-  val loans=entries.filter{it.type==EmployeePayroll.TYPE_LOAN}.sumOf{it.amountCents}
-  val net=(adjusted-consumption-loans).coerceAtLeast(0)
+  val netPay=EmployeePayroll.payrollNet(this,employeeId)
+  if(netPay==null){payShow(root);return}
+  val abs=netPay.absenceCount;val absenceDeduction=netPay.absenceCents
+  val earlyMinutes=netPay.earlyExitMinutes;val earlyDeduction=netPay.earlyExitCents
+  val consumption=netPay.consumptionCents;val loans=netPay.loanCents;val net=netPay.netCents
   val work=cfg.workDaysOfWeek.sortedBy{if(it==Calendar.SUNDAY)0 else it}.joinToString(", "){dayName(it)}
   val rest=(Calendar.SUNDAY..Calendar.SATURDAY).filter{it !in cfg.workDaysOfWeek}.joinToString(", "){dayName(it)}
-  root.addView(payText("SUELDO SEMANAL\n"+EmployeePayroll.money(cfg.weeklySalaryCents),22f,true))
+  root.addView(payText("SUELDO GANADO ESTA SEMANA\n"+EmployeePayroll.money(netPay.grossCents),22f,true))
   root.addView(payText("DÍAS LABORABLES: $work\nDESCANSOS: "+rest.ifBlank{"Ninguno"}+"\nDía de pago: "+dayName(cfg.payDay)))
   root.addView(payText("Faltas: $abs\nDescuento por faltas: "+EmployeePayroll.money(absenceDeduction)+"\nSalidas anticipadas: $earlyMinutes minutos\nDescuento por salidas anticipadas: "+EmployeePayroll.money(earlyDeduction)+"\nConsumos pendientes: "+EmployeePayroll.money(consumption)+"\nPréstamos pendientes: "+EmployeePayroll.money(loans)))
+  if(netPay.carryLoanCents+netPay.carryConsumptionCents>0L)root.addView(payText("RESTO QUE PASA A LA SIGUIENTE SEMANA\n"+EmployeePayroll.money(netPay.carryLoanCents+netPay.carryConsumptionCents)))
   root.addView(payText("TOTAL A RECIBIR\n"+EmployeePayroll.money(net),24f,true))
   root.addView(payText("HISTORIAL COMPLETO",17f,true))
   EmployeePayroll.entries(this,employeeId).sortedByDescending{it.timestamp}.forEach{e->root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+e.description+" · "+EmployeePayroll.money(e.amountCents)+"\n"+if(e.settled)"LIQUIDADO" else "PENDIENTE"))}
@@ -274,16 +272,20 @@ class PayrollAdminActivity:FragmentActivity(){
   })
   val cfg=EmployeePayroll.config(this,selectedId)
   if(cfg!=null){
-   val abs=EmployeePayroll.absences(this,selectedId);val absenceDeduction=((cfg.weeklySalaryCents*abs+cfg.workDays/2)/cfg.workDays).coerceAtMost(cfg.weeklySalaryCents)
-   val earlyMinutes=EmployeePayroll.earlyExitMinutes(this,selectedId);val earlyDeduction=EmployeePayroll.earlyExitDeductionCents(this,selectedId).coerceAtMost((cfg.weeklySalaryCents-absenceDeduction).coerceAtLeast(0));val adjusted=(cfg.weeklySalaryCents-absenceDeduction-earlyDeduction).coerceAtLeast(0)
-   val rows=EmployeePayroll.entriesForCurrentPeriod(this,selectedId);val cons=rows.filter{it.type==EmployeePayroll.TYPE_CONSUMPTION}.sumOf{it.amountCents};val loans=rows.filter{it.type==EmployeePayroll.TYPE_LOAN}.sumOf{it.amountCents}
-   val cap=EmployeePayroll.capacity(this,selectedId);val net=(adjusted-cons-loans).coerceAtLeast(0)
+   val netPay=EmployeePayroll.payrollNet(this,selectedId)
+   if(netPay!=null){
+   val abs=netPay.absenceCount;val absenceDeduction=netPay.absenceCents
+   val earlyMinutes=netPay.earlyExitMinutes;val earlyDeduction=netPay.earlyExitCents
+   val cons=netPay.consumptionCents;val loans=netPay.loanCents
+   val cap=EmployeePayroll.capacity(this,selectedId);val net=netPay.netCents
    root.addView(payText("RESUMEN DEL PERIODO · "+profile.name,17f,true))
-   root.addView(payText("Sueldo semanal: "+EmployeePayroll.money(cfg.weeklySalaryCents)+"\nFaltas: $abs · Descuento: "+EmployeePayroll.money(absenceDeduction)+"\nSalidas anticipadas: $earlyMinutes minutos · Descuento: "+EmployeePayroll.money(earlyDeduction)+"\nConsumos: "+EmployeePayroll.money(cons)+"\nPréstamos: "+EmployeePayroll.money(loans)+"\nTotal descuentos: "+EmployeePayroll.money(absenceDeduction+earlyDeduction+cons+loans)+"\nNeto estimado: "+EmployeePayroll.money(net),17f,true))
+   root.addView(payText("Sueldo ganado esta semana: "+EmployeePayroll.money(netPay.grossCents)+"\nFaltas: $abs · Descuento: "+EmployeePayroll.money(absenceDeduction)+"\nSalidas anticipadas: $earlyMinutes minutos · Descuento: "+EmployeePayroll.money(earlyDeduction)+"\nConsumos: "+EmployeePayroll.money(cons)+"\nPréstamos: "+EmployeePayroll.money(loans)+"\nTotal descuentos: "+EmployeePayroll.money(absenceDeduction+earlyDeduction+cons+loans)+"\nNeto estimado: "+EmployeePayroll.money(net),17f,true))
+   if(netPay.carryLoanCents+netPay.carryConsumptionCents>0L)root.addView(payText("RESTO QUE PASA A LA SIGUIENTE SEMANA: "+EmployeePayroll.money(netPay.carryLoanCents+netPay.carryConsumptionCents),17f,true))
    root.addView(payText("LÍMITE DEL 50% (DE LO GANADO)\nGanado en el periodo: "+EmployeePayroll.money(cap.earnedCents)+"\nComprometido: "+EmployeePayroll.money(cap.committedCents)+"\nDisponible: "+EmployeePayroll.money(cap.availableCents)))
    root.addView(payText("HISTORIAL COMPLETO",17f,true))
    EmployeePayroll.entries(this,selectedId).sortedByDescending{it.timestamp}.forEach{e->root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+e.description+" · "+EmployeePayroll.money(e.amountCents)+"\n"+if(e.settled)"LIQUIDADO" else "PENDIENTE"))}
-   root.addView(payButton("CONFIRMAR PAGO Y CERRAR PERIODO"){AlertDialog.Builder(this).setTitle("CONFIRMAR PAGO").setMessage("¿Ya se pagó a "+profile.name+"? Se marcarán como liquidados los consumos y préstamos de este periodo.").setPositiveButton("SÍ, YA SE PAGÓ"){_,_->val period=EmployeePayroll.periodKey(System.currentTimeMillis(),cfg.payDay);if(EmployeePayroll.markSettled(this,period,selectedId)){SeneSync.emitPayroll(this,selectedId,period,net);Toast.makeText(this,"Periodo liquidado.",Toast.LENGTH_LONG).show()}}.setNegativeButton("CANCELAR",null).show()})
+   root.addView(payButton("CONFIRMAR PAGO Y CERRAR PERIODO"){AlertDialog.Builder(this).setTitle("CONFIRMAR PAGO").setMessage("¿Ya se pagó a "+profile.name+"? Se marcarán como liquidados los consumos y préstamos de este periodo.").setPositiveButton("SÍ, YA SE PAGÓ"){_,_->val paid=EmployeePayroll.settlePayroll(this,selectedId);if(paid!=null){val period=EmployeePayroll.payrollWeekEndKey(System.currentTimeMillis(),cfg.payDay);SeneSync.emitPayroll(this,selectedId,period,paid.netCents);Toast.makeText(this,"Periodo liquidado.",Toast.LENGTH_LONG).show()}}.setNegativeButton("CANCELAR",null).show()})
+   }
   }
  }
 }
