@@ -93,8 +93,8 @@ N=3
 | Campo | Significado |
 |---|---|
 | `V` | Versión de este diccionario. Hoy `1`. |
-| `FROM` | Quien envía. Siempre `VENTAS`. |
-| `TO` | Quien recibe. Siempre `SENEADMIN`. |
+| `FROM` | Quien envía. `VENTAS` o `SENEADMIN` (ver §9, camino inverso). |
+| `TO` | Quien recibe. `SENEADMIN` o `VENTAS`. |
 | `INST` | Instalación (negocio) que envía. Se omite si no hay. |
 | `BATCH` | Número del paquete (6 dígitos). |
 | `N` | Cantidad de eventos `[EC]` en el paquete. |
@@ -317,7 +317,39 @@ SeneAdmin lo descuenta de su nómina y baja la existencia.
   sin evidencia no se cuentan faltas de días anteriores: son días sin
   registro, no faltas.
 - `PUE`: puesto (opcional). Se omite si está vacío.
-- El PIN **nunca** viaja en este evento.
+- `HE` / `HX` / `TOL`: horario del trabajador, solo lo manda SeneAdmin
+  a VENTAS (opcional). `HE` = hora de entrada (HH:mm), `HX` = hora de
+  salida (HH:mm), `TOL` = tolerancia en minutos (0 a 120). VENTAS lo
+  guarda; hoy no calcula retardos con él.
+- `PSL` / `PPH`: cambio de PIN, solo lo manda SeneAdmin a VENTAS
+  (opcional, siempre juntos). `PSL` = sal (32 hex), `PPH` = hash
+  PBKDF2-HmacSHA256 del PIN (64 hex), el formato en que VENTAS guarda
+  el PIN. El PIN en claro **nunca** viaja. Si viene uno solo de los
+  dos, o no son válidos, el TR es ERROR y no se aplica nada.
+- `VAC`: vacaciones APROBADAS del trabajador (opcional; solo lo manda
+  SeneAdmin a VENTAS, nunca VENTAS a SeneAdmin). Periodos
+  `AAAA-MM-DD/AAAA-MM-DD` separados por coma; un solo día se escribe
+  dos veces (`2026-12-24/2026-12-24`).
+  Ejemplo: `VAC=2026-12-20/2026-12-27,2027-01-05/2027-01-09`.
+- `PER`: permisos APROBADOS del trabajador (opcional; solo lo manda
+  SeneAdmin a VENTAS). Mismo formato que `VAC`.
+  Ejemplo: `PER=2026-12-24/2026-12-24`.
+- `VAC`/`PER` con el valor `-` significa "sin nada aprobado" (lista
+  vacía). Cada `TR` de SeneAdmin trae la lista COMPLETA de vacaciones
+  y permisos aprobados de ese trabajador.
+- El PIN **nunca** viaja en claro en este evento (ni en el de VENTAS
+  a SeneAdmin, que no lleva `PSL`/`PPH`).
+- **Dirección inversa (SeneAdmin → VENTAS):** VENTAS aplica el `TR`
+  solo si `EMP` es un perfil que ya existe (un `TR` inverso nunca
+  crea perfiles). Lo que viene omitido se conserva (nombre, teléfono,
+  puesto, sueldo, días, fecha de creación, horario, PIN y lista de
+  vacaciones/permisos). `FCH` solo se pone si el perfil no tenía
+  fecha. `VAC`/`PER`: si viene al menos uno de los dos, la lista
+  aprobada se reemplaza por la que trae el `TR`; si no viene ninguno,
+  se conserva la guardada. Un día aprobado de vacaciones o permiso
+  nunca es falta en VENTAS y no suma tiempo trabajado; el permiso no
+  se paga (ese día no devenga nada) pero no se marca como falta
+  (decisión del dueño 2026-12-01).
 - Se emite al registrar al trabajador y al guardar su configuración
   (editar). Un `TR` nuevo no borra sus asistencias ni su nómina.
 - SeneAdmin no reactiva con `TR` un perfil dado de baja.
@@ -385,8 +417,15 @@ Solo cuando hay necesidad real:
 3. SeneAdmin tiene que recibir eventos pendientes: el servidor le avisa
    con push FCM al instante (el Worker de 15 min es solo respaldo), y
    SeneAdmin los pide con `POST /sync/pending`.
-4. Se necesita confirmar la recepción de un paquete (ACK).
-5. Se requiere una operación de licencia o seguridad del servidor.
+4. VENTAS tiene que recibir los cambios de SeneAdmin (camino inverso,
+   punto 6): después de cada envío (apertura de turno, reporte de
+   3 horas, reintentos), VENTAS pide los pendientes con
+   `POST /sync/pending-ventas`, aplica cada `TR` y confirma con
+   `POST /sync/ack` (con `direction: "SENEADMIN"`). El servidor avisa
+   a VENTAS con push FCM cuando SeneAdmin sube algo (token registrado
+   con `POST /sync/register-push`, `app: "VENTAS"`).
+5. Se necesita confirmar la recepción de un paquete (ACK).
+6. Se requiere una operación de licencia o seguridad del servidor.
 
 No hay botón de sincronización manual en ninguna de las dos apps: los
 envíos son automáticos. La primera vez, al vincularse por QR, SeneAdmin
@@ -428,6 +467,18 @@ actualización. Los datos locales siguen disponibles sin internet.
 6. **Sincronización manual**: no hay botón de sync manual en ninguna
    de las dos apps (por diseño: los envíos son automáticos, al
    instante o cada 3 horas, con reintento solo).
+7. **Camino inverso** (resuelto 2026-12-02, punto 6): SeneAdmin manda
+   cambios de perfil a VENTAS con el mismo `TR` (paquete `FROM=
+   SENEADMIN`, `TO=VENTAS`, cola por dirección en el servidor,
+   `POST /sync/pending-ventas` y `ACK` con dirección). El `TR`
+   inverso lleva además `HE`/`HX`/`TOL` (horario), `PSL`/`PPH`
+   (cambio de PIN como sal+hash) y `VAC`/`PER` (vacaciones y permisos
+   aprobados, lista completa). VENTAS bloquea el inicio de turno en
+   esos días y no los cuenta como falta. Falta el aviso instantáneo
+   a VENTAS por push FCM: VENTAS no tiene Firebase registrado
+   (`com.sene.ventas` no está en el proyecto de Firebase), así que
+   la bajada hoy ocurre tras cada envío; registrar la app en la
+   consola de Firebase es un paso pendiente fuera del código.
 
 ## 12. Pruebas obligatorias (protocolo §11)
 
@@ -461,6 +512,19 @@ confirmación y consulta local en vivo.
   sin él el perfil nunca salía de SENE VENTAS. El servidor acepta `TR`
   (`SYNC_EVENT_TYPES` en `server-sene/worker.js`); SeneAdmin lo aplica
   con el mismo contrato.
+- **v1 + camino inverso (2026-12-02, punto 6):** el `TR` también viaja
+  de SeneAdmin a VENTAS (mismo contrato, `FROM=SENEADMIN`,
+  `TO=VENTAS`): VENTAS lo aplica si el perfil ya existe y conserva
+  lo omitido. Campos nuevos opcionales en el `TR` inverso: `HE`/`HX`/
+  `TOL` (horario), `PSL`/`PPH` (cambio de PIN como sal+hash, nunca en
+  claro) y `VAC`/`PER` (vacaciones y permisos aprobados, lista
+  completa; `-` = sin nada aprobado). Sin subir a V=2 (campos
+  opcionales, los lectores viejos los ignoran) y sin cambios en el
+  servidor (el servidor solo revisa `ID`, tipo `TR` y `TS`). VENTAS
+  baja los pendientes con `POST /sync/pending-ventas` tras cada envío
+  y confirma con `ACK` (`direction: "SENEADMIN"`). Un día aprobado de
+  vacaciones o permiso nunca es falta en VENTAS y no suma tiempo
+  trabajado; el permiso no se paga pero no se marca como falta.
 - **v1 + correcciones 2026-12-01 (F-31):** el documento decía cosas
   viejas y se puso al día sin subir a V=2 (nada cambia en el cable):
   el `CC` sí lleva `CON` y `ESP` puede ser negativo; el `ACK` viaja
