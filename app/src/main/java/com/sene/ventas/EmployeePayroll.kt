@@ -26,7 +26,32 @@ object EmployeePayroll {
     data class Entry(
         val id:String,val employee:String,val type:String,val amountCents:Long,
         val reason:String,val description:String,val timestamp:Long,val periodKey:String,
-        val settled:Boolean,val employeeId:String = ""
+        val settled:Boolean,val employeeId:String = "",
+        // Estado de autorización (dueño 2026-12-02): vale para TYPE_LOAN
+        // y, desde la decisión del dueño 2026-12-02 11:09 CST, también
+        // para TYPE_CONSUMPTION. Una solicitud nueva nace PENDIENTE y
+        // solo se descuenta cuando SeneAdmin la autoriza (APROBADO). Un
+        // RECHAZADO nunca se descuenta ni ocupa lugar en el límite.
+        // cashDelivered solo vale para préstamos (el consumo no mueve
+        // efectivo); en un consumo siempre es true y no se usa.
+        val status:String = STATUS_APPROVED,
+        // Motivo que escribió el patrón al rechazar (o al autorizar),
+        // si lo escribió. Se muestra en MIS SOLICITUDES.
+        val statusNote:String = "",
+        // ¿Ya se entregó el dinero en efectivo? Corrección del dueño
+        // 2026-12-02 00:48 CST: el efectivo NO sale de caja al pedir
+        // el préstamo; sale solo cuando SeneAdmin lo autoriza. Un
+        // préstamo nuevo nace sin entregar (false) y se marca true al
+        // autorizar, cuando se anota el movimiento de caja. Los
+        // préstamos viejos (sin este campo guardado) se leen como
+        // entregados (true): con la regla vieja el dinero ya salió.
+        // Un APROBADO con false ya NO es un flujo: es solo el resto
+        // de que el teléfono se apague justo entre guardar APROBADO
+        // y anotar el movimiento de caja, o de que ese movimiento no
+        // se pueda anotar por error (decisión del dueño 2026-12-02
+        // 00:56 CST: si la caja no alcanza al autorizar, el préstamo
+        // sigue en espera y la decisión vuelve sola; ver NOTAS §5).
+        val cashDelivered:Boolean = true
     )
     data class Attendance(val employeeId:String,val date:String,val startedAt:Long,val closedAt:Long,val closureReason:String="",val closureSource:String="",val completedWorkday:Boolean=false)
 
@@ -301,15 +326,22 @@ object EmployeePayroll {
     fun entries(c:Context,employeeId:String?=null):List<Entry>{
         val raw=prefs(c).getString(ENTRIES,"[]")?: "[]"
         return try{val a=JSONArray(raw);buildList{for(i in 0 until a.length()){val x=a.optJSONObject(i)?:continue
+            val st=x.optString("status")
             val e=Entry(x.optString("id"),x.optString("employee"),x.optString("type"),x.optLong("amountCents").coerceAtLeast(0),
-                x.optString("reason"),x.optString("description"),x.optLong("timestamp"),x.optString("periodKey"),x.optBoolean("settled"),x.optString("employeeId"))
+                x.optString("reason"),x.optString("description"),x.optLong("timestamp"),x.optString("periodKey"),x.optBoolean("settled"),x.optString("employeeId"),
+                // Sin estado guardado (préstamo o consumo de antes de
+                // este cambio): APROBADO, para que no deje de
+                // descontarse de golpe.
+                // Sin marcador de entrega guardado: entregado (true),
+                // porque con la regla vieja el dinero ya salió al pedirlo.
+                if(st.isBlank())STATUS_APPROVED else st,x.optString("statusNote"),x.optBoolean("cashDelivered",true))
             if(employeeId.isNullOrBlank()||e.employeeId==employeeId)add(e)
         }}}catch(_:Exception){emptyList()}
     }
     private fun saveEntries(c:Context,items:List<Entry>):Boolean{
         val a=JSONArray();items.forEach{e->a.put(JSONObject().put("id",e.id).put("employeeId",e.employeeId).put("employee",e.employee).put("type",e.type)
             .put("amountCents",e.amountCents).put("reason",e.reason).put("description",e.description).put("timestamp",e.timestamp)
-            .put("periodKey",e.periodKey).put("settled",e.settled))}
+            .put("periodKey",e.periodKey).put("settled",e.settled).put("status",e.status).put("statusNote",e.statusNote).put("cashDelivered",e.cashDelivered))}
         return prefs(c).edit().putString(ENTRIES,a.toString()).commit()
     }
     /**
@@ -380,13 +412,29 @@ object EmployeePayroll {
      * perfil y su primer inicio de turno (decisión del dueño
      * 2026-12-02, igual que SeneAdmin): los días anteriores al primer
      * inicio de turno son "no tenía registro", no faltas.
+     * Préstamos y consumos (dueño 2026-12-02; consumos desde la
+     * decisión del dueño 2026-12-02 11:09 CST): solo descuentan los
+     * APROBADOS por SeneAdmin. Una solicitud PENDIENTE no descuenta
+     * nada y un RECHAZADO nunca descuenta. En el préstamo, además,
+     * el dinero aún no se entregó mientras está en espera: el
+     * efectivo sale de caja solo cuando el patrón lo autoriza
+     * (corrección del dueño 2026-12-02 00:48 CST); si se rechaza,
+     * no sale nada. En el consumo el producto ya salió del
+     * inventario al pedirlo (ver PayrollActivities.consumptionForm):
+     * la autorización solo decide si se descuenta de la nómina.
      * Lógica pura, sin teléfono: se prueba sin Context.
      */
     data class NetBreakdown(
         val grossCents:Long,val absenceCents:Long,val earlyExitCents:Long,
         val loanCents:Long,val consumptionCents:Long,val netCents:Long,
         val absenceCount:Int,val earlyExitMinutes:Long,
-        val loanRawCents:Long,val consumptionRawCents:Long
+        val loanRawCents:Long,val consumptionRawCents:Long,
+        // Préstamos en espera de autorización en la semana: no se
+        // descuentan todavía (dueño 2026-12-02).
+        val pendingLoanCents:Long = 0L,
+        // Consumos en espera de autorización en la semana: tampoco se
+        // descuentan todavía (dueño 2026-12-02 11:09 CST).
+        val pendingConsumptionCents:Long = 0L
     )
     fun payrollNetCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,workDaysOfWeek:Set<Int>,employeeId:String,createdAtMillis:Long?,attendance:List<Attendance>,entries:List<Entry>,weekStartMillis:Long,weekEndMillis:Long,nowMillis:Long,timeOffDates:Set<String>=emptySet()):NetBreakdown{
         val gross=earnedSoFarCents(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStartMillis,nowMillis)
@@ -403,16 +451,21 @@ object EmployeePayroll {
         // los creaba settlePayroll con el id "carry-<empleado>-<fecha>-
         // LOAN/CONSUMPTION", nunca addRequest (que usa UUID), así que
         // filtrarlos por id no toca ningún préstamo o consumo real.
-        val weekEntries=entries.filter{it.employeeId==employeeId&&!it.settled&&!it.id.startsWith("carry-")&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)&&dateKey(it.timestamp)>=weekStart&&dateKey(it.timestamp)<=weekEnd}
-        val loanRaw=weekEntries.filter{it.type==TYPE_LOAN}.sumOf{it.amountCents}
-        val consumptionRaw=weekEntries.filter{it.type==TYPE_CONSUMPTION}.sumOf{it.amountCents}
+        // Solo las solicitudes APROBADAS descuentan; las PENDIENTES se
+        // suman aparte para mostrarlas ("en espera") y las RECHAZADAS
+        // no aparecen en ningún lado del neto.
+        val weekEntries=entries.filter{it.employeeId==employeeId&&!it.settled&&!it.id.startsWith("carry-")&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)&&it.status!=STATUS_REJECTED&&dateKey(it.timestamp)>=weekStart&&dateKey(it.timestamp)<=weekEnd}
+        val loanRaw=weekEntries.filter{it.type==TYPE_LOAN&&it.status==STATUS_APPROVED}.sumOf{it.amountCents}
+        val pendingLoan=weekEntries.filter{it.type==TYPE_LOAN&&it.status==STATUS_PENDING}.sumOf{it.amountCents}
+        val consumptionRaw=weekEntries.filter{it.type==TYPE_CONSUMPTION&&it.status==STATUS_APPROVED}.sumOf{it.amountCents}
+        val pendingConsumption=weekEntries.filter{it.type==TYPE_CONSUMPTION&&it.status==STATUS_PENDING}.sumOf{it.amountCents}
         var room=gross/2L
         val absence=absenceRaw.coerceAtMost(room);room-=absence
         val early=earlyRaw.coerceAtMost(room);room-=early
         val loan=loanRaw.coerceAtMost(room);room-=loan
         val consumption=consumptionRaw.coerceAtMost(room)
         val net=(gross-absence-early-loan-consumption).coerceAtLeast(0L)
-        return NetBreakdown(gross,absence,early,loan,consumption,net,absenceCount,earlyMinutes,loanRaw,consumptionRaw)
+        return NetBreakdown(gross,absence,early,loan,consumption,net,absenceCount,earlyMinutes,loanRaw,consumptionRaw,pendingLoan,pendingConsumption)
     }
     /** Neto al pagar de la semana en curso, con su desglose. */
     fun payrollNet(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):NetBreakdown?{
@@ -440,7 +493,11 @@ object EmployeePayroll {
         // (faltas, cierre anticipado, préstamo, consumo) no cambia.
         val earned=earnedSoFarCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,employeeId,attendance(c),periodStart(ts,cfg.payDay).timeInMillis,ts)
         val limit=earned/2;val key=periodKey(ts,cfg.payDay)
-        val committed=entries(c,employeeId).filter{it.periodKey==key&&!it.settled&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)}.sumOf{it.amountCents}
+        // Las solicitudes PENDIENTES también ocupan lugar (reservado):
+        // mientras el patrón no decide, ese dinero no se puede volver
+        // a pedir. Un RECHAZADO libera su lugar. Vale igual para
+        // préstamos y consumos (dueño 2026-12-02 11:09 CST).
+        val committed=entries(c,employeeId).filter{it.periodKey==key&&!it.settled&&it.status!=STATUS_REJECTED&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)}.sumOf{it.amountCents}
         return Capacity(adjusted,limit,committed,availableCents(earned,committed),earned)
     }
     fun capacity(c:Context,absences:Int, timestamp:Long=System.currentTimeMillis()):Capacity{
@@ -457,7 +514,19 @@ object EmployeePayroll {
         // evento PR/CO y sin enviar nada. El mensaje simple al trabajador
         // lo pone la pantalla que llamó (PayrollActivities).
         if(amountCents>cap.availableCents)return null
-        val entry=Entry(UUID.randomUUID().toString(),cfg.employee,type,amountCents,reason.trim(),description.trim(),timestamp,periodKey(timestamp,cfg.payDay),false,employeeId)
+        // La solicitud nace PENDIENTE (dueño 2026-12-02; consumos
+        // desde la decisión del dueño 2026-12-02 11:09 CST): no se
+        // descuenta hasta que SeneAdmin la autorice.
+        // El préstamo nace también SIN entregar el dinero
+        // (cashDelivered=false, corrección del dueño 2026-12-02 00:48
+        // CST): el efectivo sale de caja solo al autorizar, nunca al
+        // pedirlo. El consumo no mueve efectivo: su marcador no se usa
+        // y nace en true. El producto del consumo sí sale del
+        // inventario al pedirlo (lo hace la pantalla, ver
+        // PayrollActivities.consumptionForm): la autorización solo
+        // decide si se descuenta de la nómina.
+        val entry=Entry(UUID.randomUUID().toString(),cfg.employee,type,amountCents,reason.trim(),description.trim(),timestamp,periodKey(timestamp,cfg.payDay),false,employeeId,
+            STATUS_PENDING,"",type!=TYPE_LOAN)
         if(!saveEntries(c,entries(c)+entry))return null
         // Evento compacto [EC] para SeneAdmin (protocolo SYNC v1).
         if(type==TYPE_LOAN)SeneSync.emitLoan(c,entry.id,employeeId,amountCents,reason)
@@ -474,8 +543,44 @@ object EmployeePayroll {
         return saveEntries(c,updated)
     }
     /**
+     * Ciclo al que pertenece un préstamo o un consumo cuando se
+     * autoriza (decisión del dueño 2026-12-02 01:49 CST: "No permite
+     * hasta el siguiente ciclo"; consumos desde la decisión del dueño
+     * 2026-12-02 11:09 CST, misma regla). Si la semana de la solicitud
+     * ya se pagó, no se puede autorizar en esa semana cerrada: la
+     * solicitud queda en espera hasta el ciclo siguiente, y cuando
+     * llega la autorización se descuenta en la nómina de ESE ciclo,
+     * con el tope del 50% de ese ciclo y sin arrastrar nada de la
+     * semana cerrada.
+     *
+     * El neto de cada semana solo mira los préstamos con fecha
+     * dentro de esa semana (payrollNetCents filtra por timestamp),
+     * así que un préstamo pedido en la semana pasada y autorizado
+     * en esta no descontaría en ninguna de las dos si se quedara
+     * con su fecha vieja: la semana pasada está cerrada y esta no
+     * lo ve. Por eso al autorizar se mueve el préstamo al ciclo en
+     * curso: su fecha pasa a ser el momento de la autorización y su
+     * periodo el ciclo en curso. Con eso el neto de este ciclo lo
+     * descuenta con el tope de este ciclo, la capacidad lo reserva
+     * en este ciclo y al pagar este ciclo se liquida. De la semana
+     * cerrada no se arrastra nada: ni lo devengado ni lo que no
+     * cupo, porque el neto se calcula solo con la asistencia de
+     * este ciclo.
+     *
+     * Si el préstamo ya está en el ciclo en curso (se pidió y se
+     * autorizó en la misma semana), devuelve null: no se mueve
+     * nada y se queda su fecha de pedido. Pura, sin teléfono.
+     */
+    fun authorizedLoanCycle(entryTimestamp:Long,payDay:Int,nowMillis:Long):Pair<Long,String>?{
+        val weekStart=dateKey(payrollWeekStartMillis(nowMillis,payDay))
+        val weekEnd=dateKey(payrollWeekEndMillis(nowMillis,payDay))
+        val key=dateKey(entryTimestamp)
+        if(key>=weekStart&&key<=weekEnd)return null
+        return nowMillis to periodKey(nowMillis,payDay)
+    }
+    /**
      * Cierra la semana al pagar (dueño 2026-12-01): marca liquidados
-     * los préstamos y consumos de la semana y NADA pasa a la siguiente
+     * los préstamos y consumos AUTORIZADOS de la semana y NADA pasa a la siguiente
      * semana: el resto de préstamo o consumo que el tope del 50% no
      * dejó descontar queda fuera de la nómina, sin deuda pendiente,
      * y el siguiente ciclo empieza en cero. El arrastre (carry-over
@@ -495,13 +600,108 @@ object EmployeePayroll {
         // empiece en cero.
         val all=entries(c).filterNot{it.employeeId==employeeId&&it.id.startsWith("carry-")}
         val weekStartKey=dateKey(weekStart);val weekEndKey=dateKey(weekEnd)
-        val updated=all.map{if(it.employeeId==employeeId&&!it.settled&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)&&dateKey(it.timestamp)>=weekStartKey&&dateKey(it.timestamp)<=weekEndKey)it.copy(settled=true)else it}
+        val updated=all.map{if(it.employeeId==employeeId&&!it.settled&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)&&it.status==STATUS_APPROVED&&dateKey(it.timestamp)>=weekStartKey&&dateKey(it.timestamp)<=weekEndKey)it.copy(settled=true)else it}
         if(!saveEntries(c,updated))return null
         return breakdown
     }
     fun entriesForCurrentPeriod(c:Context,employeeId:String=activeId(c),ts:Long=System.currentTimeMillis()):List<Entry>{
         val cfg=config(c,employeeId)?:return emptyList();val key=periodKey(ts,cfg.payDay)
-        return entries(c,employeeId).filter{it.periodKey==key&&!it.settled}
+        return entries(c,employeeId).filter{it.periodKey==key&&!it.settled&&it.status!=STATUS_REJECTED}
+    }
+    /**
+     * Texto simple del estado de una solicitud, para MIS SOLICITUDES
+     * y el historial de MI NÓMINA (dueño 2026-12-02). Pura.
+     * El texto dice también si el dinero ya se entregó o no
+     * (corrección del dueño 2026-12-02 00:48 CST: el efectivo sale
+     * de caja solo al autorizar, no al pedir):
+     * - En espera: el dinero aún no se entregó.
+     * - Aprobada: el dinero ya se entregó; salvo el resto de un
+     *   apagado a mitad de escritura (APROBADO sin entregar), que
+     *   lo dice tal cual, sin inventar la causa.
+     * - Rechazada: no se entregó nada.
+     * - Liquidada: ya se pagó esa semana (y el dinero se entregó,
+     *   salvo el mismo resto de apagado).
+     * Consumo (dueño 2026-12-02 11:09 CST): igual que el préstamo,
+     * pero sin hablar de dinero entregado: el producto ya se llevó
+     * el trabajador al pedirlo y la autorización solo decide si se
+     * descuenta de la nómina (ver NOTAS §10).
+     * - En espera: EN ESPERA DE AUTORIZACIÓN.
+     * - Aprobada: APROBADA (se descuenta de la nómina).
+     * - Rechazada: RECHAZADA (no se descuenta nada).
+     * - Liquidada: LIQUIDADA (ya se pagó esa semana).
+     */
+    fun entryStateText(e:Entry):String{
+        if(e.type==TYPE_LOAN){
+            if(e.settled)return if(e.cashDelivered)"LIQUIDADA" else "LIQUIDADA · El dinero aún no se entregó."
+            return when(e.status){
+                STATUS_PENDING->"EN ESPERA DE AUTORIZACIÓN · El dinero aún no se entregó."
+                STATUS_APPROVED->if(e.cashDelivered)"APROBADA · El dinero ya se entregó." else "APROBADA · El dinero aún no se entregó."
+                STATUS_REJECTED->"RECHAZADA · No se entregó dinero."
+                else->"PENDIENTE"
+            }
+        }
+        if(e.settled)return "LIQUIDADO"
+        return when(e.status){
+            STATUS_PENDING->"EN ESPERA DE AUTORIZACIÓN"
+            STATUS_APPROVED->"APROBADA"
+            STATUS_REJECTED->"RECHAZADA"
+            else->"PENDIENTE"
+        }
+    }
+    /**
+     * ¿Alcanza la caja para entregar este préstamo? Pura. La caja se
+     * pasa ya en centavos (Store.moneyToCents(Store.cashBalance)).
+     * El importe debe ser mayor que cero y la caja debe cubrirlo
+     * completo: nunca se entrega un préstamo a medias ni se deja la
+     * caja en negativo. Se usa al autorizar (ver
+     * SeneSyncCore.applyLoanDecision): si no cubre, la decisión no
+     * se aplica, el préstamo sigue en espera y vuelve sola en el
+     * próximo pull (decisión del dueño 2026-12-02 00:56 CST).
+     */
+    fun cashCovers(cashCents:Long,amountCents:Long):Boolean=
+        amountCents>0L&&cashCents>=amountCents
+    /**
+     * Aplica la decisión del patrón a una solicitud en espera (camino
+     * de vuelta, evento PR con R=S/N para un préstamo o CO con R=S/N
+     * para un consumo; consumos desde la decisión del dueño
+     * 2026-12-02 11:09 CST). Solo una solicitud PENDIENTE puede
+     * cambiar: si ya tenía la misma decisión, no hace nada y devuelve
+     * true (volver a aplicar la misma decisión deja lo mismo); si ya
+     * tenía la decisión contraria, devuelve false. Una solicitud
+     * liquidada ya no cambia.
+     * cashDelivered, si viene, marca si el dinero ya se entregó en
+     * efectivo (solo préstamos): al autorizar con caja suficiente es
+     * true; false solo queda como resto de que el movimiento de caja
+     * no se pudo anotar (o el teléfono se apagó a mitad de
+     * escritura): con la decisión del dueño 2026-12-02 00:56 CST la
+     * caja insuficiente ya NO marca APROBADO sin entregar, la
+     * decisión queda en espera y vuelve sola (ver NOTAS §5). Al
+     * rechazar no se usa (el préstamo nace sin entregar y así se
+     * queda). En un consumo no se usa nunca. Si la misma decisión
+     * vuelve a aplicarse, solo se actualiza el marcador de entrega
+     * si cambió.
+     * newTimestamp/newPeriodKey, si vienen, mueven la solicitud al
+     * ciclo en curso (decisión del dueño 2026-12-02 01:49 CST, ver
+     * authorizedLoanCycle): solo se usan al autorizar una solicitud
+     * pedida en un ciclo anterior, para que se descuente en la
+     * nómina de este ciclo y no en la semana cerrada. Se guardan
+     * junto con el cambio de estado, en la misma escritura.
+     */
+    @Synchronized fun updateRequestStatus(c:Context,entryId:String,status:String,note:String="",cashDelivered:Boolean?=null,newTimestamp:Long?=null,newPeriodKey:String?=null):Boolean{
+        if(status!=STATUS_APPROVED&&status!=STATUS_REJECTED)return false
+        val all=entries(c)
+        val old=all.firstOrNull{it.id==entryId}?:return false
+        if(old.type!=TYPE_LOAN&&old.type!=TYPE_CONSUMPTION||old.settled)return false
+        if(old.status==status){
+            if(cashDelivered!=null&&old.cashDelivered!=cashDelivered){
+                val updated=all.map{if(it.id==entryId)it.copy(cashDelivered=cashDelivered)else it}
+                return saveEntries(c,updated)
+            }
+            return true
+        }
+        if(old.status!=STATUS_PENDING)return false
+        val updated=all.map{if(it.id==entryId)it.copy(status=status,statusNote=note.trim().take(120),cashDelivered=cashDelivered?:old.cashDelivered,timestamp=newTimestamp?:it.timestamp,periodKey=newPeriodKey?:it.periodKey)else it}
+        return saveEntries(c,updated)
     }
     // F-34 (resto): el texto se forma desde centavos enteros, sin Double.
     // El recorte a 0 se conserva: todos los llamados pasan montos de nómina
@@ -509,4 +709,9 @@ object EmployeePayroll {
     fun money(cents:Long):String{val c=cents.coerceAtLeast(0);return "$"+(c/100)+"."+String.format(Locale.US,"%02d",c%100)}
     const val TYPE_LOAN="LOAN"
     const val TYPE_CONSUMPTION="CONSUMPTION"
+    // Estado de autorización de un préstamo o un consumo (dueño 2026-12-02;
+    // consumos desde la decisión del dueño 2026-12-02 11:09 CST).
+    const val STATUS_PENDING="PENDIENTE"
+    const val STATUS_APPROVED="APROBADO"
+    const val STATUS_REJECTED="RECHAZADO"
 }

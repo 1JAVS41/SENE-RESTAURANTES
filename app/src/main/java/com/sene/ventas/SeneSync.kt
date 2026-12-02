@@ -2,6 +2,7 @@ package com.sene.ventas
 
 import android.content.Context
 import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -57,6 +58,16 @@ object SeneSyncCore {
 
     /** Dinero en centavos a pesos con 2 decimales. */
     fun moneyCents(cents: Long): String = money(cents / 100.0)
+
+    /**
+     * Campo CAJ del saldo de caja para un evento [EC] (dueño
+     * 2026-12-02 00:56 CST): el saldo en pesos con 2 decimales, en
+     * el mismo formato que IMP (moneyCents). Solo con turno abierto:
+     * sin turno Store.cashBalance se lee como $0 y ese cero no es
+     * el saldo real, así que no viaja nada. Pura.
+     */
+    fun cashField(shiftOpen: Boolean, cashCents: Long): Pair<String, String>? =
+        if (shiftOpen) "CAJ" to moneyCents(cashCents) else null
 
     /** Hora local HH:mm a partir de epoch millis. */
     fun hourMinute(ts: Long): String =
@@ -237,8 +248,17 @@ object SeneSyncCore {
         return out
     }
 
-    /** Resultado de aplicar un TR inverso. */
-    data class ReverseApply(val ok: Boolean, val reason: String = "")
+    /**
+     * Resultado de aplicar un evento inverso (TR o decisión PR).
+     * `ok` = se aplicó (va en OK del ACK). `ok=false` con
+     * `defer=false` = ERROR (va en ERROR del ACK y el servidor no
+     * lo vuelve a mandar). `defer=true` = "todavía no": no se aplicó
+     * nada y el evento NO va en ninguna de las dos listas, así el
+     * servidor lo vuelve a mandar en el próximo pull (decisión del
+     * dueño 2026-12-02 00:56 CST: si la caja no alcanza al autorizar,
+     * la autorización espera a que haya caja).
+     */
+    data class ReverseApply(val ok: Boolean, val reason: String = "", val defer: Boolean = false)
 
     /**
      * Aplica un TR que llegó de SeneAdmin (camino inverso, punto 6).
@@ -376,6 +396,219 @@ object SeneSyncCore {
         else ReverseApply(false, "no se pudo dar de baja al trabajador")
     }
 
+    // ---------- Camino inverso: decisión del patrón sobre un préstamo o un consumo ----------
+
+    /** Decisión del patrón sobre una solicitud, leída de un PR o un CO inverso. */
+    data class RequestDecision(val entryId: String, val employeeId: String, val approved: Boolean, val note: String)
+
+    /**
+     * Interpreta la decisión del patrón en un evento PR o CO que baja
+     * de SeneAdmin (dueño 2026-12-02; consumos desde la decisión del
+     * dueño 2026-12-02 11:09 CST, misma regla). Es el MISMO tipo de la
+     * solicitud (PR para el préstamo, CO para el consumo), reutilizado
+     * para la vuelta (precedente VAC/PER dentro del TR, punto 6: sin
+     * tipo nuevo, sin cambio en el servidor): lo que lo distingue de
+     * la solicitud es el campo R. Pura. Null si no es una decisión
+     * válida: falta D (el id de la solicitud) o R no es S ni N. EMP
+     * debe ser el trabajador de la solicitud; M es el motivo que
+     * escribió el patrón (opcional, sobre todo al rechazar).
+     */
+    fun parseDecision(fields: Map<String, String>): RequestDecision? {
+        val d = fields["D"]?.trim().orEmpty()
+        if (d.isBlank()) return null
+        val r = fields["R"]?.trim().orEmpty()
+        if (r != "S" && r != "N") return null
+        return RequestDecision(d, fields["EMP"]?.trim().orEmpty(), r == "S", fields["M"]?.trim().orEmpty())
+    }
+
+    /**
+     * Aplica la decisión del patrón a un préstamo en espera.
+     * La misma lógica vale para un consumo en espera (ver
+     * applyConsumptionDecision): lo único distinto es el efectivo,
+     * que solo existe en el préstamo.
+     *
+     * Reglas (iguales para PR y CO, dueño 2026-12-02; consumos desde
+     * la decisión del dueño 2026-12-02 11:09 CST):
+     * - D debe ser una solicitud que ya existe en VENTAS: una
+     *   decisión sobre una solicitud que no está aquí es ERROR (el
+     *   servidor no la vuelve a mandar).
+     * - EMP, si viene, debe ser el trabajador de esa solicitud.
+     * - Solo cambia una solicitud PENDIENTE (ver
+     *   EmployeePayroll.updateRequestStatus): volver a aplicar la
+     *   misma decisión deja lo mismo (idempotente) y NO vuelve a
+     *   sacar dinero; una decisión distinta sobre una solicitud ya
+     *   decidida es ERROR.
+     * - Una solicitud liquidada ya no cambia.
+     * - La decisión es por solicitud, no por trabajador ni por semana.
+     *
+     * El consumo (CO, dueño 2026-12-02 11:09 CST): el producto YA
+     * salió del inventario al pedirlo (PayrollActivities lo descuenta
+     * del stock al confirmar; ver NOTAS §10), así que la autorización
+     * solo decide si se descuenta de la nómina. Al autorizar (R=S)
+     * se marca APROBADO y se registra el descuento en nómina; al
+     * rechazar (R=N) queda RECHAZADO y no se descuenta nada. La
+     * regla de caja (CAJ) NO aplica al consumo: un consumo es
+     * producto, no dinero de caja, así que una decisión CO nunca
+     * queda en espera por caja ni se difiere: se aplica siempre.
+     * Si se rechaza, el producto NO vuelve al inventario solo: el
+     * trabajador ya se lo llevó al pedirlo (ver NOTAS §10).
+     *
+     * El efectivo (corrección del dueño 2026-12-02 00:48 CST): al
+     * pedir el préstamo el dinero NO salió de caja. Sale AHORA, al
+     * autorizar (R=S): se marca APROBADO y se anota el mismo
+     * movimiento LOAN_DISBURSEMENT de antes, solo que en este
+     * momento. Al rechazar (R=N) no sale nada: el préstamo queda
+     * RECHAZADO y sin entregar.
+     *
+     * Caso borde, caja insuficiente al autorizar (decisión del dueño
+     * 2026-12-02 00:56 CST, corrige la de las 00:54 CST de aprobado
+     * sin entregar): si entre el pedido y la autorización la caja
+     * bajó y ya no alcanza para el préstamo, NO se marca APROBADO,
+     * NO sale dinero y NO se confirma la decisión: el préstamo sigue
+     * PENDIENTE y la decisión vuelve a bajar sola en el próximo pull
+     * (ReverseApply.defer: no va en OK ni en ERROR del ACK). Cuando
+     * haya caja, la decisión re-entregada se aplica normal (esto ya
+     * es idempotente). Sin turno abierto la caja se lee como $0, así
+     * que una autorización que llegue sin turno abierto espera igual.
+     * La validación de caja al pedir (F-04) sigue igual: solo se
+     * movió el momento del desembolso, no el permiso para pedir.
+     *
+     * Ciclo en el que se descuenta (decisión del dueño 2026-12-02
+     * 01:49 CST: "No permite hasta el siguiente ciclo"): si la
+     * semana de la solicitud ya se pagó, la autorización no puede
+     * caer en esa semana cerrada. La solicitud queda en espera hasta
+     * el ciclo siguiente, y cuando llega la autorización se descuenta
+     * en la nómina de ESE ciclo, con el tope del 50% de ese ciclo y
+     * sin arrastrar nada de la semana cerrada. Por eso al autorizar
+     * se mueve la solicitud al ciclo en curso (ver
+     * EmployeePayroll.authorizedLoanCycle): su fecha pasa a ser el
+     * momento de la autorización y su periodo el ciclo en curso. Si
+     * se pidió y se autorizó en la misma semana, no se mueve nada y
+     * se queda su fecha de pedido. En MIS SOLICITUDES y en MI
+     * NÓMINA la fecha que se ve es la del ciclo en que se
+     * descuenta: la del pedido si se autorizó en su semana, la de
+     * la autorización si llegó tarde. Sin configuración de nómina
+     * no se conoce el día de pago y no se mueve nada (sin nómina
+     * no hay descuento que aplicar).
+     *
+     * El marcador cashDelivered queda solo como dato: un APROBADO
+     * con cashDelivered=false ya NO es un flujo diseñado, es solo el
+     * resto de que el teléfono se apague justo entre guardar APROBADO
+     * y anotar el movimiento (primero se guarda la decisión y luego
+     * se anota el movimiento, porque al revés se podría entregar dos
+     * veces al reintentarse), o de que el movimiento no se pueda
+     * anotar por error. En esos casos el préstamo queda APROBADO sin
+     * entregar y así se ve en MIS SOLICITUDES y en MI NÓMINA.
+     */
+    fun applyLoanDecision(c: Context, fields: Map<String, String>): ReverseApply =
+        applyRequestDecision(c, fields, EmployeePayroll.TYPE_LOAN)
+
+    /**
+     * Aplica la decisión del patrón a un consumo en espera
+     * (dueño 2026-12-02 11:09 CST, misma regla que el préstamo).
+     * La decisión vuelve como evento CO con R=S (autoriza) o R=N
+     * (rechaza) y D=<id del consumo>, igual que el PR. Sin tipo
+     * nuevo y sin cambio en el servidor (CO ya está en
+     * SYNC_EVENT_TYPES). Al autorizar se marca APROBADO y el
+     * consumo se descuenta en nómina; al rechazar queda RECHAZADO
+     * y no se descuenta nada. Sin caja y sin espera: un consumo es
+     * producto, no dinero de caja, así que la decisión CO nunca se
+     * difiere. El producto ya salió del inventario al pedirlo: la
+     * autorización solo decide el descuento en nómina (ver NOTAS
+     * §10) y si se rechaza el producto NO vuelve solo al inventario.
+     */
+    fun applyConsumptionDecision(c: Context, fields: Map<String, String>): ReverseApply =
+        applyRequestDecision(c, fields, EmployeePayroll.TYPE_CONSUMPTION)
+
+    /**
+     * Lógica común de la decisión del patrón sobre una solicitud en
+     * espera (préstamo o consumo). Solo el préstamo mueve efectivo:
+     * en un consumo no hay revisión de caja, no hay movimiento
+     * LOAN_DISBURSEMENT y nunca se difiere (defer) la decisión.
+     */
+    private fun applyRequestDecision(c: Context, fields: Map<String, String>, expectedType: String): ReverseApply {
+        val decision = parseDecision(fields)
+            ?: return ReverseApply(false, "decisión inválida: falta D o R no es S/N")
+        val app = c.applicationContext
+        val entry = EmployeePayroll.entries(app).firstOrNull { it.id == decision.entryId }
+            ?: return ReverseApply(false, "la solicitud no existe en VENTAS")
+        if (entry.type != expectedType) {
+            return ReverseApply(false, if (expectedType == EmployeePayroll.TYPE_LOAN) "D no es un préstamo" else "D no es un consumo")
+        }
+        if (decision.employeeId.isNotBlank() && decision.employeeId != entry.employeeId) {
+            return ReverseApply(false, "EMP no coincide con la solicitud")
+        }
+        if (entry.settled) {
+            return ReverseApply(false, "la solicitud ya está liquidada")
+        }
+        // Ya decidido: la misma decisión deja lo mismo y NO vuelve a
+        // sacar dinero; la contraria es ERROR.
+        val status = if (decision.approved) EmployeePayroll.STATUS_APPROVED else EmployeePayroll.STATUS_REJECTED
+        if (entry.status != EmployeePayroll.STATUS_PENDING) {
+            return if (entry.status == status) ReverseApply(true)
+            else ReverseApply(false, "la solicitud ya tenía otra decisión")
+        }
+        if (!decision.approved) {
+            // R=N: rechazar no saca nada de caja (préstamo) y no
+            // devuelve el producto al inventario (consumo: el
+            // trabajador ya se lo llevó al pedirlo). Solo se guarda
+            // el RECHAZADO: no se descuenta nada en nómina.
+            if (!EmployeePayroll.updateRequestStatus(app, decision.entryId, EmployeePayroll.STATUS_REJECTED, decision.note)) {
+                return ReverseApply(false, "no se pudo guardar la decisión")
+            }
+            return ReverseApply(true)
+        }
+        // R=S: autorizar. Solo el préstamo revisa la caja: si no
+        // alcanza, NO se marca nada y la decisión queda en espera
+        // (defer): el préstamo sigue PENDIENTE y vuelve a bajar solo
+        // en el próximo pull, cuando haya caja se aplica normal. La
+        // caja nunca queda en negativo. El consumo no revisa caja.
+        if (expectedType == EmployeePayroll.TYPE_LOAN) {
+            val cashCents = Store.moneyToCents(Store.cashBalance(app))
+            if (!EmployeePayroll.cashCovers(cashCents, entry.amountCents)) {
+                return ReverseApply(false, "la caja no alcanza para entregar el préstamo", defer = true)
+            }
+        }
+        // Ciclo en curso (decisión del dueño 2026-12-02 01:49 CST):
+        // si la solicitud se pidió en un ciclo anterior y su semana
+        // ya se pagó, la autorización se descuenta en ESTE ciclo,
+        // con el tope del 50% de este ciclo y sin arrastrar nada de
+        // la semana cerrada. La solicitud se mueve al ciclo en curso
+        // junto con el cambio de estado, en la misma escritura. Si
+        // se pidió en esta misma semana, no se mueve nada.
+        val now = System.currentTimeMillis()
+        val cfg = EmployeePayroll.config(app, entry.employeeId)
+        val move = cfg?.let { EmployeePayroll.authorizedLoanCycle(entry.timestamp, it.payDay, now) }
+        // Primero se guarda la decisión y luego, solo en el préstamo,
+        // se anota el movimiento: si el teléfono se apagara justo
+        // entre los dos, el préstamo queda APROBADO sin entregar
+        // (resto de ese apagado, no un flujo: ver arriba).
+        if (!EmployeePayroll.updateRequestStatus(app, decision.entryId, EmployeePayroll.STATUS_APPROVED, decision.note, cashDelivered = if (expectedType == EmployeePayroll.TYPE_LOAN) true else null, newTimestamp = move?.first, newPeriodKey = move?.second)) {
+            return ReverseApply(false, "no se pudo guardar la decisión")
+        }
+        if (expectedType != EmployeePayroll.TYPE_LOAN) return ReverseApply(true)
+        try {
+            val amount = entry.amountCents / 100.0
+            Store.addMove(app, JSONObject()
+                .put("type", "LOAN_DISBURSEMENT")
+                .put("ts", System.currentTimeMillis())
+                .put("time", SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale("es", "MX")).format(Date()))
+                .put("amount", amount)
+                .put("worker", entry.employee)
+                .put("employeeId", entry.employeeId)
+                .put("text", "PRÉSTAMO ENTREGADO A " + entry.employee + " | " + entry.reason + " | " + Store.money(amount) + " | Autorizado por el patrón | Descuento de nómina"))
+        } catch (_: Exception) {
+            // El préstamo ya quedó APROBADO y guardado: si el
+            // movimiento no se pudo anotar por error, el préstamo
+            // queda APROBADO sin entregar (resto de ese error, no
+            // un flujo: ver arriba). No se devuelve ERROR: la
+            // decisión ya se aplicó y el servidor no la volvería
+            // a mandar.
+            EmployeePayroll.updateRequestStatus(app, decision.entryId, EmployeePayroll.STATUS_APPROVED, decision.note, cashDelivered = false)
+        }
+        return ReverseApply(true)
+    }
+
     fun workerProfileFields(
         employeeId: String, name: String, phone: String, salaryCents: Long,
         payDay: Int, dailyHours: Int, workDaysOfWeek: Set<Int>, createdAt: Long, role: String
@@ -440,9 +673,19 @@ object SeneSync {
         val p = prefs(c)
         val seq = p.getLong(KEY_SEQ, 0L) + 1
         p.edit().putLong(KEY_SEQ, seq).apply()
+        // CAJ: el saldo de caja viaja en CADA evento (dueño 2026-12-02
+        // 00:56 CST), para que SeneAdmin sepa si la caja alcanza antes
+        // de autorizar un préstamo. Solo con turno abierto: sin turno
+        // la caja se lee como $0 y ese cero ensuciaría el dato en
+        // SeneAdmin, así que se omite el campo. No va en el encabezado
+        // [SYNC]: el servidor reconstruye el encabezado y un campo ahí
+        // se perdería.
+        val cash = Store.shift(c)?.let {
+            SeneSyncCore.cashField(true, Store.moneyToCents(Store.cashBalance(c)))
+        }
         val line = SeneSyncCore.buildEvent(
             SeneSyncCore.newEventId(ts, seq), type,
-            listOf("TS" to ts.toString()) + fields
+            listOf("TS" to ts.toString()) + fields + listOfNotNull(cash)
         )
         return if (enqueue(c, line)) line else null
     }

@@ -51,14 +51,15 @@ class PayrollRequestActivity:FragmentActivity(){
   root.addView(payText("TRABAJADOR: $workerName",16f,true))
   root.addView(payText("LÍMITE TOTAL (50% DE LO QUE LLEVAS GANADO)\nPréstamos y consumos juntos no pueden pasar la mitad de lo que llevas ganado en este periodo.\nLo que llevas ganado: "+EmployeePayroll.money(cap.earnedCents)+"\nDisponible: "+EmployeePayroll.money(cap.availableCents),18f,true))
   root.addView(payButton("CONSUMO"){consumptionForm()});root.addView(payButton("PRÉSTAMO"){loanForm()})
+  root.addView(payButton("MIS SOLICITUDES"){startActivity(Intent(this,PayrollLoanRequestsActivity::class.java))})
   root.addView(payButton("MI NÓMINA"){startActivity(Intent(this,PayrollEmployeeActivity::class.java).putExtra("employee_id",workerId))})
-  root.addView(payText("Los consumos y préstamos se descuentan de la nómina. Los préstamos también reducen la caja al entregarse.",13f));payShow(root)
+  root.addView(payText("Los consumos y los préstamos se descuentan de la nómina solo cuando el patrón los autoriza en SeneAdmin. La caja solo baja cuando el patrón autoriza el préstamo y se entrega el dinero.",13f));payShow(root)
  }
  private fun consumptionForm(){
   val box=LinearLayout(this).apply{orientation=1;setPadding(20,8,20,8)}
   val code=payInput("Código del producto");codeField=code;val qty=payInput("Cantidad",true)
   box.addView(code);box.addView(payButton("ESCANEAR CÓDIGO"){IntentIntegrator(this).setPrompt("Escanea el producto").setBeepEnabled(true).initiateScan()});box.addView(qty)
-  val d=AlertDialog.Builder(this).setTitle("SOLICITAR CONSUMO").setMessage("Se descontará de tu nómina en el próximo pago.").setView(box).setPositiveButton("REVISAR",null).setNegativeButton("CANCELAR",null).create()
+  val d=AlertDialog.Builder(this).setTitle("SOLICITAR CONSUMO").setMessage("El consumo lo revisa el patrón en SeneAdmin. Mientras está en espera, no se descuenta de tu nómina: se descuenta solo cuando el patrón lo autorice.").setView(box).setPositiveButton("REVISAR",null).setNegativeButton("CANCELAR",null).create()
   d.setOnShowListener{d.getButton(-1).setOnClickListener{
    val q=qty.text.toString().toIntOrNull();val products=Store.products(this);var found:JSONObject?=null
    for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;if(p.optString("code")==code.text.toString().trim()){found=p;break}}
@@ -67,13 +68,18 @@ class PayrollRequestActivity:FragmentActivity(){
    val cents=moneyCents(found.optDouble("price")*q);val cap=EmployeePayroll.capacity(this,workerId)
    if(cents>cap.availableCents){Toast.makeText(this,if(cap.earnedCents<=0L)"Todavía no has ganado nada en este periodo. Trabaja primero y luego podrás pedir prestado o consumir." else "Disponible: "+EmployeePayroll.money(cap.availableCents),Toast.LENGTH_LONG).show();return@setOnClickListener}
    AlertDialog.Builder(this).setTitle("CONFIRMAR CONSUMO")
-    .setMessage(found.optString("name")+"\nCantidad: $q\nImporte: "+EmployeePayroll.money(cents)+"\n\nSe descontará de tu nómina en el próximo pago.")
+    .setMessage(found.optString("name")+"\nCantidad: $q\nImporte: "+EmployeePayroll.money(cents)+"\n\nQueda en espera de autorización del patrón. Se descontará de tu nómina solo cuando él lo autorice.")
     .setPositiveButton("CONFIRMAR"){_,_->
      val entry=EmployeePayroll.addRequest(this,EmployeePayroll.TYPE_CONSUMPTION,cents,description=found.optString("name")+" x$q",employeeId=workerId,productCode=found.optString("code"),productQty=q)
      if(entry==null){val cap2=EmployeePayroll.capacity(this,workerId);Toast.makeText(this,if(cap2.earnedCents<=0L)"Todavía no has ganado nada en este periodo. Trabaja primero y luego podrás pedir prestado o consumir." else "No se pudo registrar. Revisa el límite.",Toast.LENGTH_LONG).show();return@setPositiveButton}
+     // El producto sale del inventario AL PEDIRLO (decisión del dueño
+     // 2026-12-02 11:09 CST, ver NOTAS §10): el trabajador ya se lo
+     // lleva al confirmar. La autorización del patrón solo decide si
+     // se descuenta de la nómina; si se rechaza, el producto NO vuelve
+     // solo al inventario.
      val amount=found.optDouble("price")*q;found.put("stock",found.optInt("stock")-q);Store.saveProducts(this,products)
      Store.addMove(this,JSONObject().put("type","EMPLOYEE_CONSUMPTION").put("ts",System.currentTimeMillis()).put("time",stampPayroll()).put("amount",amount).put("worker",workerName).put("employeeId",workerId).put("text","CONSUMO DE EMPLEADO: $workerName | "+found.optString("name")+" x$q | "+Store.money(amount)+" | Descuento de nómina"))
-     Toast.makeText(this,"Consumo registrado. No se agregó a caja.",Toast.LENGTH_LONG).show();draw()
+     Toast.makeText(this,"Consumo registrado, en espera de autorización. Se descontará de tu nómina cuando el patrón lo autorice.",Toast.LENGTH_LONG).show();draw()
     }.setNegativeButton("VOLVER",null).show()
    d.dismiss()
   }};d.show()
@@ -81,7 +87,7 @@ class PayrollRequestActivity:FragmentActivity(){
  private fun loanForm(){
   val box=LinearLayout(this).apply{orientation=1;setPadding(20,8,20,8)}
   val reason=payInput("Motivo del préstamo");val amount=payInput("Cantidad $",true);box.addView(reason);box.addView(amount)
-  val d=AlertDialog.Builder(this).setTitle("SOLICITAR PRÉSTAMO").setMessage("El préstamo se descuenta de tu nómina y el efectivo sale de caja al entregarse.").setView(box).setPositiveButton("REVISAR",null).setNegativeButton("CANCELAR",null).create()
+  val d=AlertDialog.Builder(this).setTitle("SOLICITAR PRÉSTAMO").setMessage("El préstamo lo revisa el patrón en SeneAdmin. Mientras está en espera, no se descuenta de tu nómina y el dinero aún no se entrega: se entrega solo cuando el patrón lo autorice.").setView(box).setPositiveButton("REVISAR",null).setNegativeButton("CANCELAR",null).create()
   d.setOnShowListener{d.getButton(-1).setOnClickListener{
    val value=parseAmount(amount.text.toString())
    if(reason.text.isBlank()){reason.error="Indica el motivo";return@setOnClickListener}
@@ -89,17 +95,48 @@ class PayrollRequestActivity:FragmentActivity(){
    val cents=moneyCents(value);val cap=EmployeePayroll.capacity(this,workerId)
    if(cents>cap.availableCents){Toast.makeText(this,if(cap.earnedCents<=0L)"Todavía no has ganado nada en este periodo. Trabaja primero y luego podrás pedir prestado o consumir." else "Solo tienes "+EmployeePayroll.money(cap.availableCents)+" disponibles",Toast.LENGTH_LONG).show();return@setOnClickListener}
    val cash=Store.cashBalance(this);if(value>cash){Toast.makeText(this,"La caja no alcanza para ese préstamo. Caja disponible: "+Store.money(cash),Toast.LENGTH_LONG).show();return@setOnClickListener}
-   AlertDialog.Builder(this).setTitle("CONFIRMAR PRÉSTAMO").setMessage("Motivo: "+reason.text+"\nImporte: "+Store.money(value)+"\nDisponible después: "+EmployeePayroll.money(cap.availableCents-cents))
+   AlertDialog.Builder(this).setTitle("CONFIRMAR PRÉSTAMO").setMessage("Motivo: "+reason.text+"\nImporte: "+Store.money(value)+"\nDisponible después: "+EmployeePayroll.money(cap.availableCents-cents)+"\n\nQueda en espera de autorización del patrón. El dinero se entrega solo cuando él lo autorice.")
     .setPositiveButton("CONFIRMAR Y REGISTRAR"){_,_->
      val entry=EmployeePayroll.addRequest(this,EmployeePayroll.TYPE_LOAN,cents,reason.text.toString(),employeeId=workerId)
      if(entry==null){val cap2=EmployeePayroll.capacity(this,workerId);Toast.makeText(this,if(cap2.earnedCents<=0L)"Todavía no has ganado nada en este periodo. Trabaja primero y luego podrás pedir prestado o consumir." else "No se pudo registrar el préstamo",Toast.LENGTH_LONG).show();return@setPositiveButton}
-     Store.addMove(this,JSONObject().put("type","LOAN_DISBURSEMENT").put("ts",System.currentTimeMillis()).put("time",stampPayroll()).put("amount",value).put("worker",workerName).put("employeeId",workerId).put("text","PRÉSTAMO ENTREGADO A $workerName | "+reason.text+" | "+Store.money(value)+" | Descuento de nómina"))
-     Toast.makeText(this,"Préstamo registrado. Caja reducida en "+Store.money(value),Toast.LENGTH_LONG).show();draw()
+     // Corrección del dueño 2026-12-02 00:48 CST: al pedir el préstamo
+     // el dinero NO sale de caja. Sale solo cuando el patrón lo
+     // autoriza (SeneSyncCore.applyLoanDecision anota el movimiento
+     // LOAN_DISBURSEMENT en ese momento). Si se rechaza, no sale nada.
+     // La revisión de caja de arriba (F-04) se queda: no se puede
+     // pedir más de lo que hay en caja, solo se movió el momento en
+     // que el dinero sale.
+     Toast.makeText(this,"Préstamo registrado, en espera de autorización. El dinero se entrega cuando el patrón lo autorice.",Toast.LENGTH_LONG).show();draw()
     }.setNegativeButton("CANCELAR",null).show()
    d.dismiss()
   }};d.show()
  }
  override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);val r=IntentIntegrator.parseActivityResult(requestCode,resultCode,data);if(r?.contents!=null){scanCode=r.contents;codeField?.setText(scanCode)}}
+}
+
+class PayrollLoanRequestsActivity:FragmentActivity(){
+ private lateinit var workerId:String;private lateinit var workerName:String
+ override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState)
+  val shift=Store.shift(this);workerId=shift?.optString("employeeId").orEmpty();workerName=shift?.optString("worker").orEmpty()
+  if(workerId.isBlank()||workerName.isBlank()){Toast.makeText(this,"Inicia turno con tu perfil para ver tus solicitudes.",Toast.LENGTH_LONG).show();finish();return}
+  draw()
+  // Al abrir, bajar las decisiones nuevas del patrón en segundo plano
+  // y volver a dibujar la lista: el estado cambia solo, sin tocar nada.
+  Thread{try{SyncTransport.pullReverseProfiles(this,ActivationApi.installationId(this))}catch(_:Exception){};runOnUiThread{if(!isFinishing)draw()}}.start()
+ }
+ private fun draw(){
+  val root=payPage("MIS SOLICITUDES")
+  root.addView(payText("TRABAJADOR: $workerName",16f,true))
+  root.addView(payText("Aquí ves qué decidió el patrón sobre cada préstamo y cada consumo que pediste. Si dice EN ESPERA, todavía no lo ha revisado: el préstamo no se descuenta y el dinero aún no se entregó; el consumo tampoco se descuenta.",14f))
+  val solicitudes=EmployeePayroll.entries(this,workerId).filter{it.type==EmployeePayroll.TYPE_LOAN||it.type==EmployeePayroll.TYPE_CONSUMPTION}.sortedByDescending{it.timestamp}
+  if(solicitudes.isEmpty()){root.addView(payText("Todavía no has pedido ningún préstamo ni consumo."));payShow(root);return}
+  solicitudes.forEach{e->
+   val motivo=(e.reason.ifBlank{e.description}).ifBlank{"Sin motivo"}
+   val note=if(e.status==EmployeePayroll.STATUS_REJECTED&&e.statusNote.isNotBlank())"\nMotivo del patrón: "+e.statusNote else ""
+   root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+motivo+" · "+EmployeePayroll.money(e.amountCents)+"\n"+EmployeePayroll.entryStateText(e)+note))
+  }
+  payShow(root)
+ }
 }
 
 class PayrollEmployeeActivity:FragmentActivity(){
@@ -131,12 +168,14 @@ class PayrollEmployeeActivity:FragmentActivity(){
   val rest=(Calendar.SUNDAY..Calendar.SATURDAY).filter{it !in cfg.workDaysOfWeek}.joinToString(", "){dayName(it)}
   root.addView(payText("SUELDO GANADO ESTA SEMANA\n"+EmployeePayroll.money(netPay.grossCents),22f,true))
   root.addView(payText("DÍAS LABORABLES: $work\nDESCANSOS: "+rest.ifBlank{"Ninguno"}+"\nDía de pago: "+dayName(cfg.payDay)))
-  root.addView(payText("Faltas: $abs\nDescuento por faltas: "+EmployeePayroll.money(absenceDeduction)+"\nSalidas anticipadas: $earlyMinutes minutos\nDescuento por salidas anticipadas: "+EmployeePayroll.money(earlyDeduction)+"\nConsumos pendientes: "+EmployeePayroll.money(consumption)+"\nPréstamos pendientes: "+EmployeePayroll.money(loans)))
+  root.addView(payText("Faltas: $abs\nDescuento por faltas: "+EmployeePayroll.money(absenceDeduction)+"\nSalidas anticipadas: $earlyMinutes minutos\nDescuento por salidas anticipadas: "+EmployeePayroll.money(earlyDeduction)+"\nConsumos que se descuentan: "+EmployeePayroll.money(consumption)+"\nPréstamos que se descuentan: "+EmployeePayroll.money(loans)))
+  if(netPay.pendingLoanCents>0L)root.addView(payText("PRÉSTAMOS EN ESPERA DE AUTORIZACIÓN\n"+EmployeePayroll.money(netPay.pendingLoanCents)+"\nNo se descuentan hasta que el patrón los autorice, y el dinero tampoco se entrega hasta entonces. Revísalos en MIS SOLICITUDES."))
+  if(netPay.pendingConsumptionCents>0L)root.addView(payText("CONSUMOS EN ESPERA DE AUTORIZACIÓN\n"+EmployeePayroll.money(netPay.pendingConsumptionCents)+"\nNo se descuentan hasta que el patrón los autorice. Revísalos en MIS SOLICITUDES."))
   val notDiscounted=netPay.loanRawCents+netPay.consumptionRawCents-netPay.loanCents-netPay.consumptionCents
   if(notDiscounted>0L)root.addView(payText("LO QUE NO CUPO EN EL TOPE\n"+EmployeePayroll.money(notDiscounted)+"\nNo se descuenta y no pasa a la siguiente semana."))
   root.addView(payText("TOTAL A RECIBIR\n"+EmployeePayroll.money(net),24f,true))
   root.addView(payText("HISTORIAL COMPLETO",17f,true))
-  EmployeePayroll.entries(this,employeeId).sortedByDescending{it.timestamp}.forEach{e->root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+e.description+" · "+EmployeePayroll.money(e.amountCents)+"\n"+if(e.settled)"LIQUIDADO" else "PENDIENTE"))}
+  EmployeePayroll.entries(this,employeeId).sortedByDescending{it.timestamp}.forEach{e->root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+(e.reason.ifBlank{e.description})+" · "+EmployeePayroll.money(e.amountCents)+"\n"+EmployeePayroll.entryStateText(e)))}
   payShow(root)
  }
  private fun dayName(d:Int)=listOf("","Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado").getOrElse(d){"-"}
@@ -280,13 +319,15 @@ class PayrollAdminActivity:FragmentActivity(){
    val cons=netPay.consumptionCents;val loans=netPay.loanCents
    val cap=EmployeePayroll.capacity(this,selectedId);val net=netPay.netCents
    root.addView(payText("RESUMEN DEL PERIODO · "+profile.name,17f,true))
-   root.addView(payText("Sueldo ganado esta semana: "+EmployeePayroll.money(netPay.grossCents)+"\nFaltas: $abs · Descuento: "+EmployeePayroll.money(absenceDeduction)+"\nSalidas anticipadas: $earlyMinutes minutos · Descuento: "+EmployeePayroll.money(earlyDeduction)+"\nConsumos: "+EmployeePayroll.money(cons)+"\nPréstamos: "+EmployeePayroll.money(loans)+"\nTotal descuentos: "+EmployeePayroll.money(absenceDeduction+earlyDeduction+cons+loans)+"\nNeto estimado: "+EmployeePayroll.money(net),17f,true))
+   root.addView(payText("Sueldo ganado esta semana: "+EmployeePayroll.money(netPay.grossCents)+"\nFaltas: $abs · Descuento: "+EmployeePayroll.money(absenceDeduction)+"\nSalidas anticipadas: $earlyMinutes minutos · Descuento: "+EmployeePayroll.money(earlyDeduction)+"\nConsumos que se descuentan: "+EmployeePayroll.money(cons)+"\nPréstamos que se descuentan: "+EmployeePayroll.money(loans)+"\nTotal descuentos: "+EmployeePayroll.money(absenceDeduction+earlyDeduction+cons+loans)+"\nNeto estimado: "+EmployeePayroll.money(net),17f,true))
+   if(netPay.pendingLoanCents>0L)root.addView(payText("PRÉSTAMOS EN ESPERA DE AUTORIZACIÓN: "+EmployeePayroll.money(netPay.pendingLoanCents)+"\nNo se descuentan hasta que los autorices en SeneAdmin, y el dinero tampoco sale de caja hasta entonces.",17f,true))
+   if(netPay.pendingConsumptionCents>0L)root.addView(payText("CONSUMOS EN ESPERA DE AUTORIZACIÓN: "+EmployeePayroll.money(netPay.pendingConsumptionCents)+"\nNo se descuentan hasta que los autorices en SeneAdmin.",17f,true))
    val notDiscounted=netPay.loanRawCents+netPay.consumptionRawCents-netPay.loanCents-netPay.consumptionCents
    if(notDiscounted>0L)root.addView(payText("LO QUE NO CUPO EN EL TOPE: "+EmployeePayroll.money(notDiscounted)+"\nNo se descuenta y no pasa a la siguiente semana.",17f,true))
    root.addView(payText("LÍMITE DEL 50% (DE LO GANADO)\nGanado en el periodo: "+EmployeePayroll.money(cap.earnedCents)+"\nComprometido: "+EmployeePayroll.money(cap.committedCents)+"\nDisponible: "+EmployeePayroll.money(cap.availableCents)))
    root.addView(payText("HISTORIAL COMPLETO",17f,true))
-   EmployeePayroll.entries(this,selectedId).sortedByDescending{it.timestamp}.forEach{e->root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+e.description+" · "+EmployeePayroll.money(e.amountCents)+"\n"+if(e.settled)"LIQUIDADO" else "PENDIENTE"))}
-   root.addView(payButton("CONFIRMAR PAGO Y CERRAR PERIODO"){AlertDialog.Builder(this).setTitle("CONFIRMAR PAGO").setMessage("¿Ya se pagó a "+profile.name+"? Se marcarán como liquidados los consumos y préstamos de este periodo.").setPositiveButton("SÍ, YA SE PAGÓ"){_,_->val paid=EmployeePayroll.settlePayroll(this,selectedId);if(paid!=null){val period=EmployeePayroll.payrollWeekEndKey(System.currentTimeMillis(),cfg.payDay);SeneSync.emitPayroll(this,selectedId,period,paid.netCents);Toast.makeText(this,"Periodo liquidado.",Toast.LENGTH_LONG).show()}}.setNegativeButton("CANCELAR",null).show()})
+   EmployeePayroll.entries(this,selectedId).sortedByDescending{it.timestamp}.forEach{e->root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+(e.reason.ifBlank{e.description})+" · "+EmployeePayroll.money(e.amountCents)+"\n"+EmployeePayroll.entryStateText(e)))}
+   root.addView(payButton("CONFIRMAR PAGO Y CERRAR PERIODO"){AlertDialog.Builder(this).setTitle("CONFIRMAR PAGO").setMessage("¿Ya se pagó a "+profile.name+"? Se marcarán como liquidados los consumos y préstamos autorizados de este periodo. Los préstamos y consumos en espera no se liquidan.").setPositiveButton("SÍ, YA SE PAGÓ"){_,_->val paid=EmployeePayroll.settlePayroll(this,selectedId);if(paid!=null){val period=EmployeePayroll.payrollWeekEndKey(System.currentTimeMillis(),cfg.payDay);SeneSync.emitPayroll(this,selectedId,period,paid.netCents);Toast.makeText(this,"Periodo liquidado.",Toast.LENGTH_LONG).show()}}.setNegativeButton("CANCELAR",null).show()})
    }
   }
  }

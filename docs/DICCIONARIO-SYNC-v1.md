@@ -71,6 +71,13 @@ cursor**. Debe poder recibirlo de nuevo sin duplicar información.
   id de ticket). Es la referencia para no perder la relación entre
   movimientos.
 - Campos vacíos se **omiten** (no se escribe `CLAVE=` sin valor).
+- `CAJ`: saldo de caja en pesos con **2 decimales, sin comas ni
+  símbolo** (mismo formato que el dinero). Viaja en TODOS los eventos
+  `[EC]` cuando hay turno abierto, para que SeneAdmin sepa si la caja
+  alcanza antes de autorizar un préstamo (dueño 2026-12-02 00:56
+  CST). Sin turno abierto no viaja (la caja se leería como $0 y ese
+  cero no es el saldo real). No va en el encabezado `[SYNC]`: el
+  servidor reconstruye el encabezado y un campo ahí se perdería.
 - `BATCH`: número de paquete, 6 dígitos con ceros (`000125`). Sube de
   uno en uno por cada paquete construido, aunque el anterior no tenga ACK.
 
@@ -276,6 +283,75 @@ Apertura del turno `TUR` con `INI` de efectivo inicial contado.
 
 - `D`: id del registro de nómina (relación con el descuento).
 - `IMP`: importe del préstamo. `M`: motivo.
+- `CAJ`: saldo de caja en este momento (ver §3). Viaja en cada
+  evento, también en este: con él SeneAdmin ve si la caja alcanza
+  para el préstamo antes de autorizarlo. Sin turno abierto no viaja.
+- El préstamo nace **en espera** en VENTAS (dueño 2026-12-02): no se
+  descuenta de la nómina hasta que el patrón lo autorice con la
+  decisión PR de abajo. Un préstamo en espera sí ocupa lugar en el
+  límite del 50% (reservado) para que no se pueda pedir dos veces lo
+  mismo; uno rechazado libera su lugar.
+- El dinero **no** sale de caja al pedirlo (corrección del dueño
+  2026-12-02 00:48 CST): sale solo cuando el patrón lo autoriza (ver
+  la decisión PR de abajo). Al pedirlo solo se revisa que la caja
+  alcance (F-04): no se puede pedir más de lo que hay en caja.
+
+### PR — Decisión del patrón (camino inverso, SeneAdmin → VENTAS)
+
+```
+[EC] ID=E1732958400000-011|T=PR|TS=1732958400000|D=550e8400-e29b|EMP=15|R=S
+[EC] ID=E1732958400000-011|T=PR|TS=1732958400000|D=550e8400-e29b|EMP=15|R=N|M=ya pidió esta semana
+```
+
+- Es el **mismo tipo `PR`** de la solicitud, reutilizado para la
+  vuelta (precedente VAC/PER dentro del `TR`, punto 6: sin tipo
+  nuevo y sin cambio en el servidor, que ya acepta `PR`). Lo que lo
+  distingue de la solicitud es el campo `R`.
+- `D`: id del préstamo que se decide (el mismo `D` de la solicitud).
+  `EMP`: trabajador del préstamo. `R=S` autoriza, `R=N` rechaza.
+  `M`: motivo que escribió el patrón (opcional, sobre todo al
+  rechazar); se muestra al trabajador en MIS SOLICITUDES.
+- VENTAS aplica la decisión solo si `D` es un préstamo que existe y
+  sigue en espera: una decisión sobre un préstamo que no está, o que
+  ya tenía una decisión, es ERROR (el servidor no la vuelve a
+  mandar). Volver a aplicar la misma decisión deja lo mismo. Si la
+  caja no alcanza al autorizar, no es ERROR: la decisión queda en
+  espera y vuelve sola (ver el punto de abajo).
+- Al autorizar, el préstamo se descuenta en la nómina de su semana
+  (con el tope del 50% de siempre) **y el dinero sale de caja en ese
+  momento**: VENTAS anota el movimiento de caja al recibir la
+  autorización (corrección del dueño 2026-12-02 00:48 CST). Al
+  rechazar, nunca se descuenta y no sale nada de caja.
+  Los consumos (`CO`) siguen la misma regla que el préstamo (dueño
+  2026-12-02 11:09 CST): ver la decisión CO de abajo. La única
+  diferencia es el efectivo: un consumo no mueve caja, así que su
+  decisión nunca queda en espera por caja.
+- Autorización que llega tarde (decisión del dueño 2026-12-02
+  01:49 CST: "No permite hasta el siguiente ciclo"): si la semana
+  del préstamo ya se pagó, el préstamo queda en espera hasta el
+  ciclo siguiente, y cuando llega la autorización se descuenta en
+  la nómina de ESE ciclo, con el tope del 50% de ese ciclo y sin
+  arrastrar nada de la semana cerrada. Al autorizar, VENTAS mueve
+  el préstamo al ciclo en curso: su fecha pasa a ser el momento de
+  la autorización y su periodo el ciclo en curso (si se pidió y se
+  autorizó en la misma semana, no se mueve nada y se queda su fecha
+  de pedido). En MIS SOLICITUDES y en MI NÓMINA la fecha que se ve
+  es la del ciclo en que se descuenta. SeneAdmin no autoriza si la
+  semana ya se pagó: ese bloqueo vive del lado SeneAdmin.
+- Caja insuficiente al autorizar (decisión del dueño 2026-12-02
+  00:56 CST, corrige la anterior): si entre el pedido y la
+  autorización la caja bajó y ya no alcanza para el préstamo, VENTAS
+  NO marca APROBADO, NO saca dinero y NO confirma la decisión: el
+  préstamo sigue en espera y la decisión vuelve a bajar sola en el
+  próximo pull, hasta que haya caja. La decisión no va en OK ni en
+  ERROR del ACK (ver §7): lo que no va en ninguna de las dos listas
+  sigue pendiente en el servidor y se vuelve a mandar. Sin turno
+  abierto la caja se lee como $0 y la autorización espera igual.
+  Un APROBADO sin entregar ya no es un flujo: solo queda como resto
+  de que el teléfono se apague justo entre guardar APROBADO y anotar
+  el movimiento de caja, o de que ese movimiento no se pueda anotar
+  por error; así se ve en MIS SOLICITUDES ("APROBADA · El dinero aún
+  no se entregó.").
 
 ### AB — Abono de préstamo
 
@@ -294,7 +370,60 @@ cerrar el periodo con `NP`). Cuando exista el flujo, emite `AB`.
 ```
 
 El empleado consumió `Q` unidades del producto `P` por `IMP`.
-SeneAdmin lo descuenta de su nómina y baja la existencia.
+
+- El consumo nace **en espera** en VENTAS (dueño 2026-12-02
+  11:09 CST, misma regla que el préstamo): no se descuenta de la
+  nómina hasta que el patrón lo autorice con la decisión CO de
+  abajo. Un consumo en espera sí ocupa lugar en el límite del 50%
+  (reservado); uno rechazado libera su lugar.
+- El producto sale del inventario **al pedirlo**, no al autorizar:
+  en VENTAS el stock baja en el momento de confirmar el consumo y
+  el trabajador ya se lleva el producto. La autorización solo
+  decide si se descuenta de la nómina. SeneAdmin baja la existencia
+  al recibir la solicitud.
+- `CAJ`: el saldo de caja también viaja en este evento (ver §3),
+  como en todos, pero la regla de caja NO aplica al consumo: un
+  consumo es producto, no dinero de caja.
+
+### CO — Decisión del patrón (camino inverso, SeneAdmin → VENTAS)
+
+```
+[EC] ID=E1732958400000-013|T=CO|TS=1732958400000|D=550e8400-e29b|EMP=15|R=S
+[EC] ID=E1732958400000-013|T=CO|TS=1732958400000|D=550e8400-e29b|EMP=15|R=N|M=no había permiso
+```
+
+- Es el **mismo tipo `CO`** de la solicitud, reutilizado para la
+  vuelta (precedente VAC/PER dentro del `TR`, punto 6: sin tipo
+  nuevo y sin cambio en el servidor, que ya acepta `CO`). Lo que lo
+  distingue de la solicitud es el campo `R`.
+- `D`: id del consumo que se decide (el mismo `D` de la solicitud).
+  `EMP`: trabajador del consumo. `R=S` autoriza, `R=N` rechaza.
+  `M`: motivo que escribió el patrón (opcional, sobre todo al
+  rechazar); se muestra al trabajador en MIS SOLICITUDES.
+- VENTAS aplica la decisión solo si `D` es un consumo que existe y
+  sigue en espera: una decisión sobre un consumo que no está, o que
+  ya tenía una decisión, es ERROR (el servidor no la vuelve a
+  mandar). Volver a aplicar la misma decisión deja lo mismo. Un CO
+  sin `R` no es una decisión: es la solicitud, que nunca debe bajar
+  por el camino inverso, y es ERROR.
+- Al autorizar, el consumo se descuenta en la nómina de su semana
+  (con el tope del 50% de siempre). Al rechazar, nunca se descuenta.
+  La caja no se revisa y la decisión nunca queda en espera por caja:
+  un consumo es producto, no dinero de caja.
+- Autorización que llega tarde (decisión del dueño 2026-12-02
+  01:49 CST: "No permite hasta el siguiente ciclo", misma regla que
+  el préstamo): si la semana del consumo ya se pagó, el consumo
+  queda en espera hasta el ciclo siguiente, y cuando llega la
+  autorización se descuenta en la nómina de ESE ciclo, con el tope
+  del 50% de ese ciclo y sin arrastrar nada de la semana cerrada.
+  Al autorizar, VENTAS mueve el consumo al ciclo en curso: su fecha
+  pasa a ser el momento de la autorización y su periodo el ciclo en
+  curso (si se pidió y se autorizó en la misma semana, no se mueve
+  nada). SeneAdmin no autoriza si la semana ya se pagó: ese bloqueo
+  vive del lado SeneAdmin.
+- Si se rechaza, el producto NO vuelve solo al inventario: el
+  trabajador ya se lo llevó al pedirlo. Solo no se descuenta nada
+  en nómina (ver NOTAS §10 del paquete de autorización).
 
 ### NP — Pago de nómina
 
@@ -423,6 +552,12 @@ El servidor responde `{ "ok": true, "batch": "000125",
 
 - Solo se confirman los eventos guardados correctamente.
 - Los que fallaron (`error`) permanecen pendientes de reintento.
+- Un evento que no va en `ok` ni en `error` sigue pendiente en el
+  servidor y se vuelve a mandar en el próximo pull. Así funciona la
+  espera de caja al autorizar un préstamo (decisión del dueño
+  2026-12-02 00:56 CST): VENTAS no confirma la autorización hasta
+  que haya caja. Solo vale para préstamos: la decisión de un consumo
+  nunca queda en espera por caja.
 - `batch` es el número del paquete que se confirma.
 - VENTAS quita de su cola solo los IDs de `ok`. Nunca borra un evento
   por haberlo enviado: solo por haber sido confirmado.
@@ -460,11 +595,15 @@ Solo cuando hay necesidad real:
 4. VENTAS tiene que recibir los cambios de SeneAdmin (camino inverso,
    punto 6): después de cada envío (apertura de turno, reporte de
    3 horas, reintentos), VENTAS pide los pendientes con
-   `POST /sync/pending-ventas`, aplica cada `TR` y cada `BT` (baja de
-   trabajador) y confirma con `POST /sync/ack` (con
+   `POST /sync/pending-ventas`, aplica cada `TR`, cada `BT` (baja de
+   trabajador) y cada decisión `PR` o `CO` (autorización de préstamos
+   y consumos, dueño 2026-12-02; consumos desde 2026-12-02 11:09 CST)
+   y confirma con `POST /sync/ack` (con
    `direction: "SENEADMIN"`). El servidor avisa
    a VENTAS con push FCM cuando SeneAdmin sube algo (token registrado
-   con `POST /sync/register-push`, `app: "VENTAS"`).
+   con `POST /sync/register-push`, `app: "VENTAS"`). Además, al abrir
+   MIS SOLICITUDES el trabajador baja las decisiones nuevas en
+   segundo plano para ver el estado al día.
 5. Se necesita confirmar la recepción de un paquete (ACK).
 6. Se requiere una operación de licencia o seguridad del servidor.
 
@@ -585,3 +724,56 @@ confirmación y consulta local en vivo.
   actualizan a su estado real. Ya estaban en v1 desde antes: la
   corrección `V` con cantidades negativas (F-06) y `PAG` en `IE`
   (F-29).
+- **v1 + autorización de préstamos (2026-12-02, dueño):** el préstamo
+  nace en espera en VENTAS y solo descuenta cuando SeneAdmin lo
+  autoriza. La decisión viaja como `PR` con `R=S`/`R=N` por el mismo
+  camino inverso (`FROM=SENEADMIN`, `POST /sync/pending-ventas`,
+  `ACK` con dirección), sin tipo nuevo y sin cambio en el servidor
+  (el servidor solo revisa `ID`, tipo `PR` y `TS`, y `PR` ya estaba
+  en su lista). VENTAS muestra el estado en MIS SOLICITUDES
+  (EN ESPERA / APROBADA / RECHAZADA) y en MI NÓMINA. El dinero sale
+  de caja solo al autorizar (corrección del dueño 2026-12-02 00:48
+  CST): al pedirlo no sale nada, y si se rechaza no sale nada.
+- **v1 + caja insuficiente al autorizar (2026-12-02 00:56 CST,
+  decisión del dueño "Si", corrige la de las 00:54 CST):** si al
+  autorizar la caja no alcanza, SeneAdmin muestra un aviso y NO
+  permite autorizar hasta que haya caja; del lado VENTAS la
+  autorización que llega sin caja suficiente NO se marca APROBADO,
+  NO saca dinero y NO se confirma: el préstamo sigue en espera y la
+  decisión vuelve a bajar sola en el próximo pull (no va en OK ni en
+  ERROR del ACK). El saldo de caja viaja en cada evento `[EC]` como
+  campo `CAJ` (pesos con 2 decimales, mismo formato que `IMP`), solo
+  con turno abierto; sin turno no viaja. Un APROBADO sin entregar ya
+  no es un flujo diseñado: solo queda como resto de un apagado a
+  mitad de escritura (o de un error al anotar el movimiento).
+  OJO: la APK con este cambio debe estar instalada ANTES de que
+  SeneAdmin empiece a mandar decisiones, porque una decisión que baja
+  a un teléfono sin este cambio cae en ERROR y el servidor no la
+  vuelve a mandar.
+- **v1 + autorización que llega tarde (2026-12-02 01:49 CST,
+  decisión del dueño "No permite hasta el siguiente ciclo"):** si
+  la semana del préstamo ya se pagó, el préstamo queda en espera
+  hasta el ciclo siguiente, y cuando llega la autorización se
+  descuenta en la nómina de ESE ciclo, con el tope del 50% de ese
+  ciclo y sin arrastrar nada de la semana cerrada. Al autorizar,
+  VENTAS mueve el préstamo al ciclo en curso (su fecha pasa a ser
+  el momento de la autorización); si se pidió y se autorizó en la
+  misma semana, no se mueve nada. El bloqueo de no autorizar con
+  la semana ya pagada vive del lado SeneAdmin.
+- **v1 + autorización de consumos (2026-12-02 11:09 CST, decisión
+  del dueño: los consumos siguen la misma regla que los
+  préstamos):** el consumo nace en espera en VENTAS y solo
+  descuenta cuando SeneAdmin lo autoriza. La decisión viaja como
+  `CO` con `R=S`/`R=N` por el mismo camino inverso, sin tipo nuevo
+  y sin cambio en el servidor (el servidor solo revisa `ID`, tipo
+  `CO` y `TS`, y `CO` ya estaba en su lista). VENTAS muestra el
+  estado en MIS SOLICITUDES (EN ESPERA / APROBADA / RECHAZADA) y
+  en MI NÓMINA, igual que el préstamo. La caja NO aplica al
+  consumo (es producto, no dinero) y su decisión nunca queda en
+  espera por caja. El producto sale del inventario al pedirlo, no
+  al autorizar: la autorización solo decide el descuento en nómina,
+  y si se rechaza el producto no vuelve solo al inventario. Un
+  consumo autorizado tarde se mueve al ciclo en curso, igual que
+  un préstamo. OJO: la APK con este cambio debe estar instalada
+  ANTES de que SeneAdmin empiece a mandar decisiones CO, igual que
+  con las PR.

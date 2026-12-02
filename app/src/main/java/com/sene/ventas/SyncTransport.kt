@@ -30,6 +30,15 @@ import java.util.concurrent.TimeUnit
  * y confirma con POST /sync/ack (direction SENEADMIN). Así llegan solos
  * el perfil, el PIN, el horario y las vacaciones/permisos aprobados.
  *
+ * Autorización de préstamos y consumos (dueño 2026-12-02; consumos
+ * desde la decisión del dueño 2026-12-02 11:09 CST): por ese mismo
+ * camino baja también la decisión del patrón sobre cada préstamo (un
+ * evento PR con R=S autorizado o R=N rechazado, que se aplica con
+ * SeneSyncCore.applyLoanDecision) y sobre cada consumo (un evento CO
+ * con R=S/R=N, que se aplica con SeneSyncCore.applyConsumptionDecision).
+ * Sin ruta nueva y sin tipo nuevo: el servidor ya acepta PR y CO y el
+ * paquete inverso ya existe.
+ *
  * Best-effort: todo corre en un hilo de fondo y cualquier fallo (sin
  * internet, servidor caído, licencia no vigente) nunca bloquea la pantalla
  * ni rompe la app: los eventos quedan pendientes y el siguiente paquete
@@ -161,16 +170,37 @@ object SyncTransport {
         }
     }
 
-    /** Resultado de una bajada de cambios de SeneAdmin. */
-    data class ReversePull(val applied: Int, val errored: Int, val pulled: Boolean)
+    /** Resultado de una bajada de cambios de SeneAdmin. `deferred` son
+     * los eventos que quedaron en espera ("todavía no", por ejemplo
+     * una autorización que llegó sin caja suficiente): no van en OK
+     * ni en ERROR y el servidor los vuelve a mandar solos. */
+    data class ReversePull(val applied: Int, val errored: Int, val pulled: Boolean, val deferred: Int = 0)
 
     /**
      * Pide los cambios pendientes de SeneAdmin (POST /sync/pending-ventas),
-     * aplica cada TR y cada BT (baja de trabajador) y confirma con POST
-     * /sync/ack (direction SENEADMIN). Best-effort: nunca lanza
-     * excepciones. Los eventos que no son TR ni BT o que no se pudieron
-     * aplicar van en ERROR para que el servidor no los vuelva a mandar
-     * (el servidor los marca y no los re-entrega).
+     * aplica cada TR, cada BT (baja de trabajador) y cada decisión PR
+     * o CO y confirma con POST /sync/ack (direction SENEADMIN).
+     * Best-effort: nunca lanza excepciones. Los eventos que no son TR,
+     * BT ni PR o CO de decisión, o que no se pudieron aplicar, van en
+     * ERROR para que el servidor no los vuelva a mandar (el servidor
+     * los marca y no los re-entrega). Un CO sin R no es una decisión:
+     * es la solicitud, que nunca debe bajar por este camino, y es ERROR.
+     *
+     * Tercera salida, "todavía no" (decisión del dueño 2026-12-02
+     * 00:56 CST): si al autorizar un préstamo la caja no alcanza, la
+     * decisión NO va en OK ni en ERROR: no se confirma nada y el
+     * servidor la vuelve a mandar sola en el próximo pull, hasta que
+     * haya caja. El préstamo sigue en espera en VENTAS. Si en el
+     * paquete solo hay eventos en espera, no se manda ACK: todo sigue
+     * pendiente y vuelve a bajar. Solo vale para préstamos: un
+     * consumo es producto, no dinero de caja, y su decisión nunca
+     * queda en espera por caja.
+     *
+     * OJO CON EL ORDEN: si SeneAdmin manda una decisión PR o CO antes
+     * de que este teléfono tenga esta versión, la decisión cae en
+     * ERROR y se pierde (el servidor no la vuelve a mandar). Por eso
+     * la APK con este cambio debe estar instalada ANTES de que
+     * SeneAdmin empiece a mandar decisiones.
      */
     fun pullReverseProfiles(context: Context, installationId: String): ReversePull {
         val appContext = context.applicationContext
@@ -183,18 +213,25 @@ object SyncTransport {
             val pkg = SeneSyncCore.parseSyncPackage(packageText) ?: return ReversePull(0, 0, false)
             val ok = mutableListOf<String>()
             val errors = mutableListOf<String>()
+            val deferred = mutableListOf<String>()
             for (fields in pkg.events) {
                 val id = fields["ID"] ?: ""
                 if (id.isBlank()) continue
-                val type = fields["T"]
-                if (type != SeneSyncCore.T_WORKER_PROFILE && type != SeneSyncCore.T_WORKER_REMOVED) {
-                    errors.add(id)
-                    continue
+                // TR: cambio de perfil. BT: baja de trabajador. PR con R:
+                // decisión del patrón sobre un préstamo. CO con R:
+                // decisión del patrón sobre un consumo. Cualquier otro
+                // tipo es ERROR.
+                val applied = when (fields["T"]) {
+                    SeneSyncCore.T_WORKER_PROFILE -> SeneSyncCore.applyReverseProfile(appContext, fields)
+                    SeneSyncCore.T_WORKER_REMOVED -> SeneSyncCore.applyWorkerRemoval(appContext, fields)
+                    SeneSyncCore.T_LOAN -> SeneSyncCore.applyLoanDecision(appContext, fields)
+                    SeneSyncCore.T_CONSUMPTION -> SeneSyncCore.applyConsumptionDecision(appContext, fields)
+                    else -> SeneSyncCore.ReverseApply(false, "tipo no esperado en el camino inverso")
                 }
-                val applied = if (type == SeneSyncCore.T_WORKER_REMOVED)
-                    SeneSyncCore.applyWorkerRemoval(appContext, fields)
-                else SeneSyncCore.applyReverseProfile(appContext, fields)
-                if (applied.ok) ok.add(id) else errors.add(id)
+                // Tres salidas: aplicado (OK), error (ERROR) o
+                // "todavía no" (en ninguna lista: el servidor lo
+                // vuelve a mandar solo en el próximo pull).
+                if (applied.ok) ok.add(id) else if (applied.defer) deferred.add(id) else errors.add(id)
             }
             if ((ok.isNotEmpty() || errors.isNotEmpty()) && batch.isNotBlank()) {
                 try {
@@ -209,7 +246,7 @@ object SyncTransport {
                     // servidor y vuelven a bajar. Nada se pierde.
                 }
             }
-            ReversePull(ok.size, errors.size, true)
+            ReversePull(ok.size, errors.size, true, deferred.size)
         } catch (_: Exception) {
             ReversePull(0, 0, false)
         }
