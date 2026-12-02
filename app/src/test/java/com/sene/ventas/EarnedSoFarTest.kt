@@ -20,6 +20,16 @@ import java.util.Calendar
  * Lógica pura, sin teléfono: se corre con el flujo manual de pruebas
  * antes de la APK final (ventas-tests.yml solo corre en PR o manual,
  * no en cada subida directa a main).
+ *
+ * Verificación 2026-12-01 (tarea 2, lado VENTAS): earnedSoFarCents y la
+ * validación en addRequest se comprobaron a mano contra la regla, caso
+ * por caso, con los números de Mónica ($2,500.00/semana, 6 días, 8 h/día).
+ * El caso real del préstamo del 01/12 a las 18:53 (entrada 18:41, solo
+ * 12 minutos trabajados en el periodo) da devengado $10.42 (1042
+ * centavos) y disponible $5.21 (521 centavos): el préstamo de $500.00
+ * no cabe ahí. Las pruebas nuevas de abajo fijan esos números.
+ * Pruebas SIN correr aquí (sin SDK/Java en el entorno): se corren con
+ * el flujo manual antes de la APK final.
  */
 class EarnedSoFarTest {
     private val weeklySalaryCents = 250000L
@@ -135,5 +145,112 @@ class EarnedSoFarTest {
         // trabajó, no genera nada.
         val attendance = listOf(record("2026-11-30", 0L, at(2026, Calendar.NOVEMBER, 30, 16, 0)))
         assertEquals(0L, earned(attendance))
+    }
+
+    @Test
+    fun monicaTwelveMinutesOnDec1() {
+        // Caso (a), real del 01/12: Mónica entró a las 18:41 y a las
+        // 18:53 llevaba 12 minutos, turno abierto, sin más registros
+        // en el periodo (que empieza el sábado 28/11). 12 minutos =
+        // 250000 x 720000 ms / 172800000 ms = $10.42 (1042 centavos,
+        // redondeo al centavo más cercano); disponible = 1042 / 2 =
+        // $5.21 (521 centavos). El préstamo de $500.00 ($50,000) que
+        // pidió esa noche no cabe en $5.21: addRequest lo rechaza.
+        val now = at(2026, Calendar.DECEMBER, 1, 18, 53)
+        val attendance = listOf(record("2026-12-01", at(2026, Calendar.DECEMBER, 1, 18, 41), 0L))
+        assertEquals(1042L, earned(attendance, now))
+        assertEquals(521L, EmployeePayroll.availableCents(1042L, 0L))
+        assertEquals(21L, EmployeePayroll.availableCents(1042L, 500L))
+        assertEquals(0L, EmployeePayroll.availableCents(1042L, 521L))
+    }
+
+    @Test
+    fun twoFullDaysEarnTwoDailyWages() {
+        // Sábado 28/11 y lunes 30/11 completos: 2 x $416.67 = $833.34
+        // (83334 centavos). El redondeo es por día: SeneAdmin redondea
+        // una sola vez sobre el total y da $833.33, un centavo menos;
+        // aquí se fija el valor de VENTAS, que coincide con el
+        // descuento por falta de 2 días (2 x 41667).
+        val attendance = listOf(
+            record("2026-11-28", at(2026, Calendar.NOVEMBER, 28, 8, 0), at(2026, Calendar.NOVEMBER, 28, 16, 0)),
+            record("2026-11-30", at(2026, Calendar.NOVEMBER, 30, 8, 0), at(2026, Calendar.NOVEMBER, 30, 16, 0))
+        )
+        assertEquals(83334L, earned(attendance))
+        assertEquals(41667L, EmployeePayroll.availableCents(83334L, 0L))
+    }
+
+    @Test
+    fun sixFullDaysCappedAtWeeklySalary() {
+        // 6 días completos sumarían 6 x 41667 = 250002 centavos, pero
+        // lo devengado nunca pasa del sueldo semanal: $2,500.00.
+        val attendance = listOf(
+            record("2026-11-28", at(2026, Calendar.NOVEMBER, 28, 8, 0), at(2026, Calendar.NOVEMBER, 28, 16, 0)),
+            record("2026-11-30", at(2026, Calendar.NOVEMBER, 30, 8, 0), at(2026, Calendar.NOVEMBER, 30, 16, 0)),
+            record("2026-12-01", at(2026, Calendar.DECEMBER, 1, 8, 0), at(2026, Calendar.DECEMBER, 1, 16, 0)),
+            record("2026-12-02", at(2026, Calendar.DECEMBER, 2, 8, 0), at(2026, Calendar.DECEMBER, 2, 16, 0)),
+            record("2026-12-03", at(2026, Calendar.DECEMBER, 3, 8, 0), at(2026, Calendar.DECEMBER, 3, 16, 0)),
+            record("2026-12-04", at(2026, Calendar.DECEMBER, 4, 8, 0), at(2026, Calendar.DECEMBER, 4, 16, 0))
+        )
+        assertEquals(250000L, earned(attendance))
+    }
+
+    @Test
+    fun futureCloseClampedToNow() {
+        // Cierre con hora futura (reloj mal puesto): lunes 30/11, entró
+        // a las 8:00, el cierre dice 16:00 pero son las 10:00. Solo
+        // cuentan las 2 horas hasta ahora: $104.17, no el día completo.
+        val now = at(2026, Calendar.NOVEMBER, 30, 10, 0)
+        val attendance = listOf(record("2026-11-30", at(2026, Calendar.NOVEMBER, 30, 8, 0), at(2026, Calendar.NOVEMBER, 30, 16, 0)))
+        assertEquals(10417L, earned(attendance, now))
+    }
+
+    @Test
+    fun closedPlusOpenShiftSameDay() {
+        // Mismo lunes: un turno cerrado de 4 h (8:00-12:00) y otro
+        // abierto desde las 13:00, son las 15:00. Total 6 h = $312.50,
+        // igual que un día corto cerrado de 6 h.
+        val now = at(2026, Calendar.NOVEMBER, 30, 15, 0)
+        val attendance = listOf(
+            record("2026-11-30", at(2026, Calendar.NOVEMBER, 30, 8, 0), at(2026, Calendar.NOVEMBER, 30, 12, 0)),
+            record("2026-11-30", at(2026, Calendar.NOVEMBER, 30, 13, 0), 0L)
+        )
+        assertEquals(31250L, earned(attendance, now))
+    }
+
+    private val workDaysMonToSat = setOf(
+        Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY,
+        Calendar.THURSDAY, Calendar.FRIDAY, Calendar.SATURDAY
+    )
+
+    private fun absences(createdAt: Long, today: Long, attended: Set<String>): Int =
+        EmployeePayroll.countAbsences(periodStart, createdAt, today, workDaysMonToSat, attended)
+
+    @Test
+    fun creationDayDoesNotCountAsAbsence() {
+        // Perfil creado el sábado 28/11 a las 10:00, sin registro ese
+        // día; hoy es lunes 30/11. El sábado de la creación no es
+        // falta (se cuenta desde el día después) y el domingo es
+        // descanso: 0 faltas.
+        assertEquals(0, absences(at(2026, Calendar.NOVEMBER, 28, 10, 0), at(2026, Calendar.NOVEMBER, 30, 10, 0), emptySet()))
+    }
+
+    @Test
+    fun missingWorkdaysCountAsAbsences() {
+        // Perfil creado el viernes 27/11; hoy es martes 01/12, sin
+        // ningún registro. Faltan el sábado 28/11 y el lunes 30/11
+        // (el domingo es descanso): 2 faltas. Si el lunes sí tiene
+        // registro de entrada, solo falta el sábado: 1 falta.
+        val created = at(2026, Calendar.NOVEMBER, 27, 10, 0)
+        val today = at(2026, Calendar.DECEMBER, 1, 10, 0)
+        assertEquals(2, absences(created, today, emptySet()))
+        assertEquals(1, absences(created, today, setOf("2026-11-30")))
+        assertEquals(0, absences(created, today, setOf("2026-11-28", "2026-11-30")))
+    }
+
+    @Test
+    fun noCreatedDateCountsNoAbsences() {
+        // Sin fecha de creación conocida no se cuenta ninguna falta:
+        // esos días son "sin registro", no faltas.
+        assertEquals(0, absences(0L, at(2026, Calendar.DECEMBER, 1, 10, 0), emptySet()))
     }
 }
