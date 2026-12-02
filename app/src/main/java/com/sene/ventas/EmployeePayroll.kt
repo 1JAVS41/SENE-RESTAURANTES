@@ -209,18 +209,6 @@ object EmployeePayroll {
     /** Fecha (yyyy-MM-dd) del día de pago que cierra la semana en curso. */
     fun payrollWeekEndKey(ts:Long,payDay:Int):String=dateKey(payrollWeekEndMillis(ts,payDay))
 
-    /** Días laborales entre dos fechas (yyyy-MM-dd), ambas incluidas. */
-    private fun countScheduledDays(firstDate:String,lastDate:String,workDaysOfWeek:Set<Int>):Int{
-        if(firstDate.isBlank()||lastDate.isBlank()||firstDate>lastDate)return 0
-        val cal=Calendar.getInstance().apply{timeInMillis=parseDate(firstDate)}
-        val last=parseDate(lastDate);var count=0;var guard=0
-        while(cal.timeInMillis<=last&&guard++<8){
-            if(cal.get(Calendar.DAY_OF_WEEK) in workDaysOfWeek)count++
-            cal.add(Calendar.DAY_OF_YEAR,1)
-        }
-        return count
-    }
-
     /** Tarifa de un día, redondeada al centavo más cercano: sueldo / días. */
     fun dailyCents(weeklySalaryCents:Long,workDays:Int):Long{
         if(weeklySalaryCents<=0L||workDays<=0)return 0L
@@ -343,58 +331,18 @@ object EmployeePayroll {
         return earnedSoFarCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,employeeId,attendance(c),periodStart(ts,cfg.payDay).timeInMillis,ts)
     }
     /**
-     * Devengado de la semana para la nómina al pagar (igual que
-     * computeAccruedGross de SeneAdmin): sueldo base por los días
-     * laborales ya transcurridos desde que empezó la semana (o desde
-     * la creación del perfil, lo que sea después) + horas extra por
-     * encima de la jornada + parcial del día en curso si el turno
-     * sigue abierto (solo los turnos ya cerrados de hoy). Nunca es el
-     * sueldo semanal completo: los días que aún no llegan no se pagan.
-     * Lógica pura, sin teléfono: se prueba sin Context.
-     */
-    fun accruedGrossCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,workDaysOfWeek:Set<Int>,employeeId:String,createdAtMillis:Long?,attendance:List<Attendance>,weekStartMillis:Long,weekEndMillis:Long,nowMillis:Long):Long{
-        if(weeklySalaryCents<=0L||workDays<=0||dailyHours<=0||employeeId.isBlank()||workDaysOfWeek.isEmpty())return 0L
-        val weekStart=dateKey(weekStartMillis);val weekEnd=dateKey(weekEndMillis)
-        val createdDate=createdAtMillis?.takeIf{it>0L}?.let{dateKey(it)}?:""
-        val payableStart=if(createdDate.isNotBlank()&&createdDate>weekStart)createdDate else weekStart
-        val today=dateKey(nowMillis)
-        val yesterday=Calendar.getInstance().apply{timeInMillis=nowMillis;add(Calendar.DAY_OF_YEAR,-1)}.let{dateKey(it.timeInMillis)}
-        // El día de hoy solo cuenta si la jornada ya se cerró (todos
-        // los turnos con entrada están cerrados); si sigue abierto, el
-        // devengado llega hasta ayer y lo de hoy va como parcial.
-        val todayRecords=attendance.filter{it.employeeId==employeeId&&it.date==today&&it.startedAt>0L}
-        val todayClosed=todayRecords.isNotEmpty()&&todayRecords.all{it.closedAt>0L}
-        val accruedEnd=if(todayClosed)minOf(today,weekEnd) else minOf(yesterday,weekEnd)
-        val dayMillis=dailyHours*3600000L;val weekMillis=workDays.toLong()*dayMillis
-        val payableDays=countScheduledDays(payableStart,weekEnd,workDaysOfWeek)
-        val periodMaximum=((weeklySalaryCents*payableDays+workDays/2)/workDays).coerceAtMost(weeklySalaryCents)
-        val accruedDays=if(accruedEnd<payableStart)0 else countScheduledDays(payableStart,accruedEnd,workDaysOfWeek)
-        var gross=((weeklySalaryCents*accruedDays+workDays/2)/workDays).coerceAtMost(periodMaximum)
-        // Horas extra: por día, lo que pasó de la jornada se paga al
-        // mismo valor por hora, sin tarifa premium. Redondeo por día.
-        if(accruedEnd>=payableStart){
-            for((_,records) in attendance.filter{it.employeeId==employeeId&&it.startedAt>0L&&it.date>=payableStart&&it.date<=accruedEnd}.groupBy{it.date}){
-                var worked=0L
-                for(r in records){if(r.closedAt>0L){val end=minOf(r.closedAt,nowMillis);if(end>r.startedAt)worked+=(end-r.startedAt)}}
-                val over=(worked-dayMillis).coerceAtLeast(0L)
-                if(over>0L)gross+=((weeklySalaryCents*over+weekMillis/2)/weekMillis)
-            }
-        }
-        // Parcial del día en curso: el turno sigue abierto; solo valen
-        // los turnos ya cerrados de hoy, no las horas que faltan.
-        if(todayRecords.any{it.closedAt<=0L}&&today>=payableStart&&today<=weekEnd){
-            var partial=0L
-            for(r in todayRecords){if(r.closedAt>0L){val end=minOf(r.closedAt,nowMillis);if(end>r.startedAt)partial+=(end-r.startedAt)}}
-            if(partial>0L)gross+=((weeklySalaryCents*partial+weekMillis/2)/weekMillis)
-        }
-        return gross.coerceAtLeast(0L)
-    }
-
-    /**
      * Neto al pagar de una semana (igual que createOrGetPayroll de
      * SeneAdmin): devengado menos descuentos, en orden faltas →
-     * cierre anticipado → préstamo → consumo. El total de descuentos
-     * nunca pasa del 50% del devengado; lo que no cupo de préstamo o
+     * cierre anticipado → préstamo → consumo. El devengado es el
+     * tiempo realmente trabajado ([earnedSoFarCents], igual que
+     * SeneAdmin): un día sin registro vale $0, un día corto vale
+     * menos, el turno abierto vale los minutos que lleva hasta
+     * ahora, y cada día vale como mucho un día de sueldo. La base
+     * por días transcurridos (accruedGrossCents) se quitó 2026-12-01:
+     * contaba los días laborales como días completos aunque no
+     * hubiera registro, sumaba horas extra por encima de la jornada
+     * y el turno abierto valía $0. El total de descuentos nunca
+     * pasa del 50% del devengado; lo que no cupo de préstamo o
      * consumo no se pierde: pasa a la siguiente semana (carryLoanCents
      * y carryConsumptionCents). Lo que no cupo de faltas o cierre
      * anticipado no se arrastra: esos días ya pasaron.
@@ -408,7 +356,7 @@ object EmployeePayroll {
         val carryLoanCents:Long,val carryConsumptionCents:Long
     )
     fun payrollNetCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,workDaysOfWeek:Set<Int>,employeeId:String,createdAtMillis:Long?,attendance:List<Attendance>,entries:List<Entry>,weekStartMillis:Long,weekEndMillis:Long,nowMillis:Long):NetBreakdown{
-        val gross=accruedGrossCents(weeklySalaryCents,workDays,dailyHours,workDaysOfWeek,employeeId,createdAtMillis,attendance,weekStartMillis,weekEndMillis,nowMillis)
+        val gross=earnedSoFarCents(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStartMillis,nowMillis)
         val weekStart=dateKey(weekStartMillis);val weekEnd=dateKey(weekEndMillis)
         val attended=attendance.filter{it.employeeId==employeeId&&it.startedAt>0L}.map{it.date}.toSet()
         val absenceCount=countAbsences(weekStartMillis,createdAtMillis?:0L,nowMillis,workDaysOfWeek,attended)
