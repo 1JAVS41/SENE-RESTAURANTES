@@ -43,7 +43,7 @@ object WorkerProfiles {
     }
     @Synchronized fun create(c:Context,name:String,phone:String,pin:String,role:String=""):Profile?{
         val clean=name.trim()
-        if(clean.isBlank()||pin.length!=4||pin.any{!it.isDigit()})return null
+        if(clean.isBlank()||pin.length !in 4..8||pin.any{!it.isDigit()})return null
         val existing=all(c)
         if(existing.any{it.name.equals(clean,true)})return null
         val salt=ByteArray(16).also{SecureRandom().nextBytes(it)}.joinToString(""){"%02x".format(it)}
@@ -59,5 +59,33 @@ object WorkerProfiles {
         val updated=items.toMutableList();updated[i]=items[i].copy(role=role.trim())
         return save(c,updated)
     }
-    fun verify(profile:Profile,pin:String):Boolean=pin.length==4&&pin.all{it.isDigit()}&&digest(profile.salt,pin)==profile.pinHash
+    /** Actualiza nombre/teléfono/fecha de creación de un perfil (el resto
+     * queda igual). Null = conservar. La fecha solo se pone si el perfil
+     * no tenía ninguna (createdAt<=0): nunca se reescribe la original. */
+    @Synchronized fun updateDetails(c:Context,id:String,name:String?,phone:String?,createdAt:Long?):Boolean{
+        val items=all(c);val i=items.indexOfFirst{it.id==id};if(i<0)return false
+        val old=items[i]
+        val updated=old.copy(
+            name=name?.trim()?.takeIf{it.isNotBlank()} ?: old.name,
+            phone=phone?.filter{it.isDigit()}?.takeIf{it.isNotBlank()} ?: old.phone,
+            createdAt=if(createdAt!=null&&createdAt>0&&old.createdAt<=0)createdAt else old.createdAt)
+        val list=items.toMutableList();list[i]=updated
+        return save(c,list)
+    }
+    /** ¿Es un par sal+hash válido? Sal 32 hex, hash 64 hex. */
+    fun isPinPairValid(salt:String,hash:String):Boolean{
+        val hex=Regex("[0-9a-fA-F]+")
+        return salt.length==32&&hash.length==64&&hex.matches(salt)&&hex.matches(hash)
+    }
+    /** Aplica un cambio de PIN que llegó como par sal+hash (camino inverso
+     * desde SeneAdmin, campos PSL/PPH del TR). No recibe el PIN en claro:
+     * guarda la sal y el hash tal como llegaron y VENTAS los verifica con
+     * su propio PBKDF2. False si el par no es válido o el perfil no existe. */
+    @Synchronized fun applyPinHash(c:Context,id:String,salt:String,hash:String):Boolean{
+        if(!isPinPairValid(salt,hash))return false
+        val items=all(c);val i=items.indexOfFirst{it.id==id};if(i<0)return false
+        val list=items.toMutableList();list[i]=items[i].copy(salt=salt, pinHash=hash)
+        return save(c,list)
+    }
+    fun verify(profile:Profile,pin:String):Boolean=pin.length in 4..8&&pin.all{it.isDigit()}&&digest(profile.salt,pin)==profile.pinHash
 }
