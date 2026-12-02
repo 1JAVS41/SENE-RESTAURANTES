@@ -44,6 +44,8 @@ object SeneSyncCore {
     const val T_CONSUMPTION = "CO"
     const val T_PAYROLL = "NP"
     const val T_WORKER_PROFILE = "TR"
+    const val T_PRODUCT_DELETED = "PE"
+    const val T_WORKER_REMOVED = "BT"
 
     /** Quita |, saltos de línea y espacios sobrantes; recorta a 120 caracteres. */
     fun sanitize(value: String): String =
@@ -251,6 +253,9 @@ object SeneSyncCore {
      * - El PIN solo cambia si vienen PSL y PPH juntos y válidos (sal 32
      *   hex, hash 64 hex): se guarda el par tal cual, sin conocer el PIN
      *   en claro. Uno solo, o inválido, es ERROR.
+     * - ACT: "1" = activo, "0" = dado de baja (solo lo manda SeneAdmin).
+     *   Con "0" el trabajador ya no puede iniciar turno; con "1" se
+     *   reactiva. Otro valor es ERROR. Si no viene, el estado no cambia.
      * - VAC/PER: si viene al menos uno de los dos, la lista aprobada de
      *   ese trabajador se reemplaza por la que trae el TR (lista
      *   completa; lo que no viene deja de estar aprobado). Si no viene
@@ -285,6 +290,8 @@ object SeneSyncCore {
         if (hx != null && !WorkerScheduleStore.isHourMinute(hx)) return ReverseApply(false, "HX inválida")
         if (tol != null && tol !in 0..120) return ReverseApply(false, "TOL inválido")
         if (he != null && hx != null && he >= hx) return ReverseApply(false, "HE debe ser antes que HX")
+        val act = fields["ACT"]?.trim()
+        if (act != null && act != "0" && act != "1") return ReverseApply(false, "ACT inválido")
         val pinSalt = fields["PSL"]?.trim()?.takeIf { it.isNotBlank() }
         val pinHash = fields["PPH"]?.trim()?.takeIf { it.isNotBlank() }
         val hasPin = pinSalt != null || pinHash != null
@@ -302,6 +309,9 @@ object SeneSyncCore {
         }
         if (role != null && !WorkerProfiles.updateRole(app, emp, role)) {
             return ReverseApply(false, "no se pudo guardar el puesto")
+        }
+        if (act != null && !WorkerProfiles.setActive(app, emp, act == "1")) {
+            return ReverseApply(false, "no se pudo guardar si el trabajador está activo")
         }
         if (hasPin && !WorkerProfiles.applyPinHash(app, emp, pinSalt!!, pinHash!!)) {
             return ReverseApply(false, "no se pudo guardar el PIN")
@@ -346,6 +356,24 @@ object SeneSyncCore {
             WorkerTimeOff.replaceForWorker(app, emp, WorkerTimeOffCore.desdeCamposTr(fields))
         }
         return ReverseApply(true)
+    }
+
+    /**
+     * Aplica una baja de trabajador (BT) que llegó de SeneAdmin (camino
+     * inverso, punto 6). Desactiva el perfil, no lo borra: se conservan
+     * su historial, sus asistencias y su nómina, y ya no puede iniciar
+     * turno (igual que ACT=0). Idempotente: si el perfil no existe o ya
+     * está desactivado, no se rompe nada y se confirma igual.
+     */
+    fun applyWorkerRemoval(c: Context, fields: Map<String, String>): ReverseApply {
+        val app = c.applicationContext
+        val emp = fields["EMP"]?.trim() ?: ""
+        if (emp.isBlank()) return ReverseApply(false, "sin EMP")
+        val profile = WorkerProfiles.all(app).firstOrNull { it.id == emp }
+            ?: return ReverseApply(true, "trabajador no existe en VENTAS")
+        if (!profile.active) return ReverseApply(true, "ya estaba dado de baja")
+        return if (WorkerProfiles.setActive(app, emp, false)) ReverseApply(true)
+        else ReverseApply(false, "no se pudo dar de baja al trabajador")
     }
 
     fun workerProfileFields(
@@ -522,6 +550,13 @@ object SeneSync {
         return emit(c, SeneSyncCore.T_STOCK_INITIAL, now, listOf(
             "P" to code, "NOM" to name, "PRC" to SeneSyncCore.money(price),
             "CAT" to category, "STOCK" to stock.toString()))
+    }
+
+    /** Producto eliminado por el patrón: P=código del producto. SeneAdmin
+     * lo quita de su inventario (las ventas ya hechas no se borran). */
+    fun emitProductDeleted(c: Context, code: String): String? {
+        val now = System.currentTimeMillis()
+        return emit(c, SeneSyncCore.T_PRODUCT_DELETED, now, listOf("P" to code))
     }
 
     /** Cambio en el catálogo (precio y/o categoría actuales del producto). */

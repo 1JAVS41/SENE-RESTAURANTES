@@ -123,6 +123,31 @@ class ReverseSyncTest {
     }
 
     @Test
+    fun parseReversePackageAcceptsWorkerRemoval() {
+        // BT: baja de trabajador por el camino inverso (2026-12-02).
+        val bt = SeneSyncCore.buildEvent(
+            "E1796000000000-002", SeneSyncCore.T_WORKER_REMOVED,
+            listOf("TS" to "1796000000000", "EMP" to "emp-1")
+        )
+        val pkg = SeneSyncCore.parseSyncPackage(reversePackage(bt))
+        assertTrue(pkg != null)
+        assertEquals("BT", pkg!!.events[0]["T"])
+        assertEquals("emp-1", pkg.events[0]["EMP"])
+    }
+
+    @Test
+    fun buildProductDeletedEvent() {
+        // PE: producto eliminado, P=código de barras (2026-12-02).
+        val pe = SeneSyncCore.buildEvent(
+            "E1796000000000-003", SeneSyncCore.T_PRODUCT_DELETED,
+            listOf("TS" to "1796000000000", "P" to "7501234567890")
+        )
+        val fields = SeneSyncCore.parseEventFields(pe)!!
+        assertEquals("PE", fields["T"])
+        assertEquals("7501234567890", fields["P"])
+    }
+
+    @Test
     fun pinPairValidation() {
         assertTrue(
             WorkerProfiles.isPinPairValid(

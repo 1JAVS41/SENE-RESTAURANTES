@@ -108,6 +108,7 @@ N=3
 | `IS` | Salida de inventario | `P`, `Q`, `EMP` | Ajuste − |
 | `SI` * | Stock inicial | `P`, `NOM`, `PRC`, `CAT`, `STOCK` | Primer inventario |
 | `MC` * | Cambio de catálogo | `P`, `PRC`, `CAT` | Cambiar precio / categoría |
+| `PE` | Producto eliminado | `P` | Borrar producto (SOY PATRÓN) |
 | `PD` | Producto dañado | `P`, `Q`, `M`, `D`, `EMP` | Corrección de ticket (dañado) |
 | `CA` | Apertura de caja | `TUR`, `INI` | Inicio de turno |
 | `CC` | Cierre de caja | `TUR`, `ESP`, `CON` | Cierre de turno |
@@ -117,7 +118,8 @@ N=3
 | `AB` | Abono de préstamo | `D`, `EMP`, `IMP` | *(sin emisor: no existe abono en VENTAS)* |
 | `CO` | Consumo de trabajador | `D`, `EMP`, `P`, `Q`, `IMP` | Solicitud de consumo |
 | `NP` | Pago de nómina | `EMP`, `PER`, `NET` | Confirmar pago y cerrar periodo |
-| `TR` * | Trabajador registrado/actualizado | `EMP`, `NOM`, `TEL`, `SUE`, `DIA`, `HOR`, `DLAB`, `FCH`, `PUE` | Registrar / editar trabajador |
+| `TR` * | Trabajador registrado/actualizado | `EMP`, `NOM`, `TEL`, `SUE`, `DIA`, `HOR`, `DLAB`, `FCH`, `PUE`, `ACT?` | Registrar / editar trabajador |
+| `BT` | Baja de trabajador | `EMP` | Camino inverso (SeneAdmin → VENTAS) |
 
 \* `SI` y `MC` **no estaban en los ejemplos del dueño**: se agregan en
 este diccionario porque sin ellos SeneAdmin no puede conocer el stock
@@ -197,6 +199,18 @@ SeneAdmin resta de la existencia. Las ventas **no** usan `IS` (usan `V`).
 
 SeneAdmin actualiza precio y categoría del producto `P` con los valores
 actuales. El nombre no cambia en VENTAS, por eso no viaja aquí.
+
+### PE — Producto eliminado
+
+```
+[EC] ID=E1732958400000-016|T=PE|TS=1732958400000|P=12
+```
+
+- `P`: código de barras del producto borrado (como en `SI`/`IS`).
+- Lo emite VENTAS al borrar un producto desde SOY PATRÓN ("AGREGAR,
+  MODIFICAR O ELIMINAR PRODUCTO" → "ELIMINAR PRODUCTO"). Viaja en el
+  siguiente envío. SeneAdmin quita el producto de su inventario; las
+  ventas ya hechas no se borran.
 
 ### PD — Producto dañado
 
@@ -320,6 +334,11 @@ SeneAdmin lo descuenta de su nómina y baja la existencia.
   igual que SeneAdmin); los días anteriores a ese inicio son días sin
   registro, no faltas.
 - `PUE`: puesto (opcional). Se omite si está vacío.
+- `ACT`: activo o dado de baja, solo lo manda SeneAdmin a VENTAS
+  (opcional). `1` = activo, `0` = dado de baja. Con `ACT=0` VENTAS
+  guarda el trabajador como desactivado y bloquea su inicio de turno;
+  con `ACT=1` lo reactiva (se quita el bloqueo). Si no viene, el estado
+  no cambia.
 - `HE` / `HX` / `TOL`: horario del trabajador, solo lo manda SeneAdmin
   a VENTAS (opcional). `HE` = hora de entrada (HH:mm), `HX` = hora de
   salida (HH:mm), `TOL` = tolerancia en minutos (0 a 120). VENTAS lo
@@ -356,6 +375,24 @@ SeneAdmin lo descuenta de su nómina y baja la existencia.
 - Se emite al registrar al trabajador y al guardar su configuración
   (editar). Un `TR` nuevo no borra sus asistencias ni su nómina.
 - SeneAdmin no reactiva con `TR` un perfil dado de baja.
+- `ACT`: si viene, cambia el estado activo del trabajador (`0` = dado
+  de baja, `1` = activo). Un trabajador dado de baja no puede iniciar
+  turno en VENTAS.
+
+### BT — Baja de trabajador
+
+```
+[EC] ID=E1732958400000-017|T=BT|TS=1732958400000|EMP=976e2d2b-1a9e-4a1b-99c9-f63eed15dbed
+```
+
+- `EMP`: id del perfil del trabajador (el mismo del `TR`).
+- Solo viaja de SeneAdmin a VENTAS (camino inverso, §9): VENTAS lo
+  baja con `POST /sync/pending-ventas` y lo confirma con `ACK`
+  (`direction: "SENEADMIN"`).
+- VENTAS desactiva el perfil, no lo borra: se conservan su historial,
+  sus asistencias y su nómina, y el trabajador ya no puede iniciar
+  turno (igual que `ACT=0` en el `TR`). Si el perfil no existe o ya
+  está desactivado, no se rompe nada y se confirma igual.
 - El servidor acepta `TR` (está en su lista `SYNC_EVENT_TYPES`) y
   SeneAdmin lo aplica (crea o actualiza el perfil). Al registrar o
   editar un trabajador el evento se envía al instante.
@@ -423,8 +460,9 @@ Solo cuando hay necesidad real:
 4. VENTAS tiene que recibir los cambios de SeneAdmin (camino inverso,
    punto 6): después de cada envío (apertura de turno, reporte de
    3 horas, reintentos), VENTAS pide los pendientes con
-   `POST /sync/pending-ventas`, aplica cada `TR` y confirma con
-   `POST /sync/ack` (con `direction: "SENEADMIN"`). El servidor avisa
+   `POST /sync/pending-ventas`, aplica cada `TR` y cada `BT` (baja de
+   trabajador) y confirma con `POST /sync/ack` (con
+   `direction: "SENEADMIN"`). El servidor avisa
    a VENTAS con push FCM cuando SeneAdmin sube algo (token registrado
    con `POST /sync/register-push`, `app: "VENTAS"`).
 5. Se necesita confirmar la recepción de un paquete (ACK).
@@ -528,6 +566,14 @@ confirmación y consulta local en vivo.
   y confirma con `ACK` (`direction: "SENEADMIN"`). Un día aprobado de
   vacaciones o permiso nunca es falta en VENTAS y no suma tiempo
   trabajado; el permiso no se paga pero no se marca como falta.
+- **v1 + `PE`, `BT` y `ACT` (2026-12-02):** tipo `PE` (producto
+  eliminado: `P`, lo emite VENTAS al borrar desde SOY PATRÓN, viaja en
+  el siguiente envío) y tipo `BT` (baja de trabajador: `EMP`, solo de
+  SeneAdmin a VENTAS por el camino inverso; VENTAS desactiva el perfil
+  sin borrarlo y bloquea su inicio de turno). Campo opcional `ACT` en
+  el `TR` inverso (`1` = activo, `0` = dado de baja, mismo bloqueo).
+  Sin subir a V=2 (tipos nuevos que los lectores viejos no emiten y un
+  campo opcional que los lectores viejos ignoran).
 - **v1 + correcciones 2026-12-01 (F-31):** el documento decía cosas
   viejas y se puso al día sin subir a V=2 (nada cambia en el cable):
   el `CC` sí lleva `CON` y `ESP` puede ser negativo; el `ACK` viaja

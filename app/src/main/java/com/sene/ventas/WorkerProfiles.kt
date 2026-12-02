@@ -16,7 +16,9 @@ object WorkerProfiles {
 
     data class Profile(val id:String,val name:String,val phone:String,val salt:String,val pinHash:String,val role:String="",
         /** Fecha de creación del perfil (milisegundos epoch). 0 = sin fecha guardada (perfil creado antes de este cambio). */
-        val createdAt:Long = 0L)
+        val createdAt:Long = 0L,
+        /** Activo o dado de baja (ACT del TR de SeneAdmin o BT): false = no puede iniciar turno. Los perfiles viejos, sin este dato, quedan activos. */
+        val active:Boolean = true)
 
     private fun prefs(c:Context)=c.applicationContext.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
     @Synchronized fun all(c:Context):List<Profile>{
@@ -26,13 +28,13 @@ object WorkerProfiles {
             buildList { for(i in 0 until a.length()){
                 val x=a.optJSONObject(i)?:continue
                 val id=x.optString("id");val name=x.optString("name")
-                if(id.isNotBlank()&&name.isNotBlank())add(Profile(id,name,x.optString("phone"),x.optString("salt"),x.optString("pinHash"),x.optString("role"),x.optLong("createdAt",0L)))
+                if(id.isNotBlank()&&name.isNotBlank())add(Profile(id,name,x.optString("phone"),x.optString("salt"),x.optString("pinHash"),x.optString("role"),x.optLong("createdAt",0L),x.optBoolean("active",true)))
             }}
         } catch(_:Exception){emptyList()}
     }
     private fun save(c:Context,items:List<Profile>):Boolean{
         val a=JSONArray()
-        items.forEach{a.put(JSONObject().put("id",it.id).put("name",it.name).put("phone",it.phone).put("salt",it.salt).put("pinHash",it.pinHash).put("role",it.role).put("createdAt",it.createdAt))}
+        items.forEach{a.put(JSONObject().put("id",it.id).put("name",it.name).put("phone",it.phone).put("salt",it.salt).put("pinHash",it.pinHash).put("role",it.role).put("createdAt",it.createdAt).put("active",it.active))}
         return prefs(c).edit().putString(KEY,a.toString()).commit()
     }
     private fun digest(salt:String,pin:String):String{
@@ -52,6 +54,13 @@ object WorkerProfiles {
             // inicio de turno para las faltas (ver EmployeePayroll).
             System.currentTimeMillis())
         return if(save(c,existing+profile)){try{WorkerArchive.ensureProfileFolders(c,profile.id,profile.name)}catch(_:Exception){};profile}else null
+    }
+    /** Activa o da de baja un perfil (ACT del TR o BT de SeneAdmin). No borra
+     * nada: el perfil, sus asistencias y su nómina se conservan. */
+    @Synchronized fun setActive(c:Context,id:String,active:Boolean):Boolean{
+        val items=all(c);val i=items.indexOfFirst{it.id==id};if(i<0)return false
+        val list=items.toMutableList();list[i]=items[i].copy(active=active)
+        return save(c,list)
     }
     /** Cambia solo el puesto de un perfil (el resto queda igual). */
     @Synchronized fun updateRole(c:Context,id:String,role:String):Boolean{

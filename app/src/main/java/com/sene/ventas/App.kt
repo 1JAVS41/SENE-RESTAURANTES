@@ -551,6 +551,12 @@ class InicioTurnoActivity:FragmentActivity(){
  }
  private fun createShiftReport(workerId:String,worker:String,phone:String,cash:String,tree:Uri?){
   try{
+   // Trabajador dado de baja (ACT=0 en el TR o BT de SeneAdmin): no se
+   // crea el turno aunque se llegue hasta aquí por otro camino.
+   val shiftProfile=WorkerProfiles.all(this).firstOrNull{it.id==workerId}
+   if(shiftProfile!=null&&!shiftProfile.active){
+    AlertDialog.Builder(this).setTitle("NO PUEDES INICIAR TURNO").setMessage("Este trabajador está dado de baja, por eso no puede iniciar turno.\n\nSi crees que hay un error, habla con tu patrón.").setPositiveButton("ENTENDIDO",null).show()
+    return}
    // Vacaciones o permisos aprobados (orden del dueño 2026-12-01):
    // si hoy cae en vacaciones o un permiso aprobado, no se crea el turno.
    WorkerTimeOff.bloqueo(this,workerId,System.currentTimeMillis())?.let{bloqueo->
@@ -634,6 +640,14 @@ class InicioTurnoActivity:FragmentActivity(){
   dialog.show()
  }
  private fun authenticateWorker(profile:WorkerProfiles.Profile){
+  // Trabajador dado de baja (ACT=0 en el TR o BT de SeneAdmin): no puede
+  // iniciar turno. Se vuelve a leer el perfil por si la baja llegó
+  // después de abrir la lista de trabajadores.
+  val freshProfile=WorkerProfiles.all(this).firstOrNull{it.id==profile.id}?:profile
+  if(!freshProfile.active){
+   AlertDialog.Builder(this).setTitle("NO PUEDES INICIAR TURNO").setMessage("Este trabajador está dado de baja, por eso no puede iniciar turno.\n\nSi crees que hay un error, habla con tu patrón.").setPositiveButton("ENTENDIDO",null).show()
+   return
+  }
   val pinCode=input("PIN personal de 4 a 8 dígitos",true).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD}
   val dialog=AlertDialog.Builder(this).setTitle("HOLA, "+profile.name.uppercase(Locale("es","MX"))).setMessage("Introduce tu PIN para iniciar turno.").setView(pinCode)
    .setPositiveButton("CONTINUAR",null).setNegativeButton("CANCELAR",null).create()
@@ -1776,13 +1790,13 @@ class PatronActivity:FragmentActivity(){
   AlertDialog.Builder(this).setTitle("¿BORRAR ESTE PRODUCTO?")
    .setMessage("Producto: "+item.optString("name")+"\nCódigo: "+codeValue+"\nPrecio: "+Store.money(item.optDouble("price"))+"\nExistencia: "+item.optInt("stock")+"\n\nSe borrará del inventario y ya no se podrá vender. Las ventas ya hechas no se borran.")
    .setPositiveButton("SÍ, BORRAR"){_,_->
-    // Sin evento de sync: el servidor rechaza el paquete entero si el
-    // tipo no está en su lista, y el servidor no se toca. El borrado
-    // queda en este teléfono y en el TXT del inventario que se guarda.
+    // Borrado de producto [EC] PE: viaja a SeneAdmin en el siguiente
+    // envío para que lo quite de su inventario. El servidor ya acepta PE.
     val products=Store.products(this)
     val kept=JSONArray()
     for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;if(p.optString("code")!=codeValue)kept.put(p)}
     Store.saveProducts(this,kept);saveInventorySnapshot()
+    SeneSync.emitProductDeleted(this,codeValue)
     Store.addMove(this,JSONObject().put("time",stamp()).put("text","PRODUCTO ELIMINADO: "+item.optString("name")+" ("+codeValue+")"))
     msg("Producto borrado")
    }.setNegativeButton("CANCELAR",null).show()

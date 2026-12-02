@@ -166,10 +166,11 @@ object SyncTransport {
 
     /**
      * Pide los cambios pendientes de SeneAdmin (POST /sync/pending-ventas),
-     * aplica cada TR y confirma con POST /sync/ack (direction SENEADMIN).
-     * Best-effort: nunca lanza excepciones. Los eventos que no son TR o
-     * que no se pudieron aplicar van en ERROR para que el servidor no los
-     * vuelva a mandar (el servidor los marca y no los re-entrega).
+     * aplica cada TR y cada BT (baja de trabajador) y confirma con POST
+     * /sync/ack (direction SENEADMIN). Best-effort: nunca lanza
+     * excepciones. Los eventos que no son TR ni BT o que no se pudieron
+     * aplicar van en ERROR para que el servidor no los vuelva a mandar
+     * (el servidor los marca y no los re-entrega).
      */
     fun pullReverseProfiles(context: Context, installationId: String): ReversePull {
         val appContext = context.applicationContext
@@ -185,11 +186,14 @@ object SyncTransport {
             for (fields in pkg.events) {
                 val id = fields["ID"] ?: ""
                 if (id.isBlank()) continue
-                if (fields["T"] != SeneSyncCore.T_WORKER_PROFILE) {
+                val type = fields["T"]
+                if (type != SeneSyncCore.T_WORKER_PROFILE && type != SeneSyncCore.T_WORKER_REMOVED) {
                     errors.add(id)
                     continue
                 }
-                val applied = SeneSyncCore.applyReverseProfile(appContext, fields)
+                val applied = if (type == SeneSyncCore.T_WORKER_REMOVED)
+                    SeneSyncCore.applyWorkerRemoval(appContext, fields)
+                else SeneSyncCore.applyReverseProfile(appContext, fields)
                 if (applied.ok) ok.add(id) else errors.add(id)
             }
             if ((ok.isNotEmpty() || errors.isNotEmpty()) && batch.isNotBlank()) {
