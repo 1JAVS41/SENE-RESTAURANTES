@@ -551,6 +551,11 @@ class InicioTurnoActivity:FragmentActivity(){
  }
  private fun createShiftReport(workerId:String,worker:String,phone:String,cash:String,tree:Uri?){
   try{
+   // Vacaciones o permisos aprobados (orden del dueño 2026-12-01):
+   // si hoy cae en vacaciones o un permiso aprobado, no se crea el turno.
+   WorkerTimeOff.bloqueo(this,workerId,System.currentTimeMillis())?.let{bloqueo->
+    AlertDialog.Builder(this).setTitle("NO PUEDES INICIAR TURNO").setMessage(WorkerTimeOffCore.mensajeBloqueo(bloqueo)+"\n\nSi crees que hay un error, habla con tu patrón.").setPositiveButton("ENTENDIDO",null).show()
+    return}
    // Si ya hay un turno activo de este trabajador empezado hace menos de
    // un minuto, es un doble toque: no se crea otro turno ni se manda
    // otro marcaje de entrada.
@@ -634,6 +639,10 @@ class InicioTurnoActivity:FragmentActivity(){
    .setPositiveButton("CONTINUAR",null).setNegativeButton("CANCELAR",null).create()
   dialog.setOnShowListener{dialog.getButton(-1).setOnClickListener{
    if(!WorkerProfiles.verify(profile,pinCode.text.toString())){pinCode.text?.clear();pinCode.error="PIN incorrecto";return@setOnClickListener}
+   WorkerTimeOff.bloqueo(this,profile.id,System.currentTimeMillis())?.let{bloqueo->
+    dialog.dismiss()
+    AlertDialog.Builder(this).setTitle("NO PUEDES INICIAR TURNO").setMessage(WorkerTimeOffCore.mensajeBloqueo(bloqueo)+"\n\nSi crees que hay un error, habla con tu patrón.").setPositiveButton("ENTENDIDO",null).show()
+    return@setOnClickListener}
    dialog.dismiss();enterWorker(profile)
   }}
   dialog.show()
@@ -663,6 +672,7 @@ class InicioTurnoActivity:FragmentActivity(){
   v.addView(button("SOY PATRÓN",false){refreshAfterPatron=true;val prefs=getSharedPreferences(PATRON_PREFS,Context.MODE_PRIVATE);if(currentPatronPin(this)==DEFAULT_PIN&&!prefs.getBoolean("default_pin_warning_shown",false)){forceDefaultPinChange{pin{startActivity(Intent(this,PatronActivity::class.java).putExtra("authorized_from_home",true))}}}else{pin{startActivity(Intent(this,PatronActivity::class.java).putExtra("authorized_from_home",true))}}})
   Protection.addBlindButton(this,v)
   v.addView(button("MI TURNO LABORAL",false){showWorkHistory()})
+  v.addView(button("MIS VACACIONES Y PERMISOS",false){chooseWorkerForTimeOff()})
   deviceClockHandler.removeCallbacks(deviceClockTick)
   deviceClockTick.run()
   display(v)
@@ -672,6 +682,36 @@ class InicioTurnoActivity:FragmentActivity(){
   for(i in moves.length()-1 downTo 0){val item=moves.optJSONObject(i)?:continue;val line=item.optString("text");if(line.isNotBlank())lines.append(line).append("\n\n")}
   val message=if(lines.isEmpty())"Todavía no hay movimientos registrados." else lines.toString().trim()
   AlertDialog.Builder(this).setTitle("MI TURNO LABORAL").setMessage(message).setPositiveButton("CERRAR",null).show()
+ }
+ private fun chooseWorkerForTimeOff(){
+  val profiles=WorkerProfiles.all(this)
+  if(profiles.isEmpty()){
+   AlertDialog.Builder(this).setTitle("SIN PERFILES DISPONIBLES")
+    .setMessage("Solicita a tu patrón que te dé de alta en el sistema para ver tus vacaciones y permisos.")
+    .setPositiveButton("ENTENDIDO",null).show()
+   return
+  }
+  val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(8))}
+  val scroll=ScrollView(this)
+  lateinit var dialog:AlertDialog
+  profiles.forEach{profile->
+   content.addView(button("👤  "+profile.name,false){dialog.dismiss();showTimeOffFor(profile)})
+  }
+  scroll.addView(content)
+  dialog=AlertDialog.Builder(this).setTitle("MIS VACACIONES Y PERMISOS").setView(scroll)
+   .setNegativeButton("CERRAR",null).create()
+  dialog.show()
+ }
+ private fun showTimeOffFor(profile:WorkerProfiles.Profile){
+  val records=WorkerTimeOff.forWorker(this,profile.id)
+  val text=if(records.isEmpty()){
+   "Todavía no tienes vacaciones ni permisos aprobados."
+  }else{
+   records.joinToString("\n\n"){WorkerTimeOffCore.describe(it)}
+  }
+  AlertDialog.Builder(this).setTitle("VACACIONES Y PERMISOS · "+profile.name.uppercase(Locale("es","MX")))
+   .setMessage(text+"\n\nSi tienes vacaciones o permisos aprobados, no puedes iniciar turno en esos días.")
+   .setPositiveButton("CERRAR",null).show()
  }
 }
 
