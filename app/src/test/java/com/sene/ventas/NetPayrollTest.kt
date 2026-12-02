@@ -8,11 +8,13 @@ import java.util.Calendar
  * Neto al pagar alineado con SeneAdmin (dueño 2026-12-01): devengado
  * por minutos realmente trabajados menos descuentos, en orden faltas
  * → cierre anticipado → préstamo → consumo, con el total de
- * descuentos topado al 50% del devengado; el resto de préstamo o
- * consumo que no cupo pasa a la siguiente semana. El cierre
- * anticipado se calcula POR DÍA: se suman todos los turnos del día
- * y solo los días con todos los turnos cerrados descuentan; lo que
- * falta de menos de 1 minuto se ignora.
+ * descuentos topado al 50% del devengado. Lo que no cupo de préstamo
+ * o consumo NO se descuenta y NO pasa a la siguiente semana (dueño
+ * 2026-12-01): al pagar el sábado el ciclo queda cerrado y el
+ * siguiente empieza en cero. El arrastre (carry-over F-14) se quitó
+ * 2026-12-01. El cierre anticipado se calcula POR DÍA: se suman
+ * todos los turnos del día y solo los días con todos los turnos
+ * cerrados descuentan; lo que falta de menos de 1 minuto se ignora.
  *
  * El devengado es [EmployeePayroll.earnedSoFarCents], la misma base
  * que SeneAdmin: un día sin registro vale $0, un día corto vale
@@ -104,8 +106,6 @@ class NetPayrollTest {
         assertEquals(20833L, result.absenceCents)
         assertEquals(0L, result.earlyExitCents)
         assertEquals(20834L, result.netCents)
-        assertEquals(0L, result.carryLoanCents)
-        assertEquals(0L, result.carryConsumptionCents)
     }
 
     @Test
@@ -197,7 +197,7 @@ class NetPayrollTest {
     }
 
     @Test
-    fun casoB_prestamo500ConTurnoAbierto_neto22570YArrastra27431() {
+    fun casoB_prestamo500ConTurnoAbierto_neto22570SinArrastre() {
         // CASO B (Mónica, fixture compartido con SeneAdmin, captura
         // del dueño): perfil creado el martes 01/12; lunes 30/11
         // completo (9:00-17:00) y martes 01/12 turno abierto desde
@@ -207,11 +207,12 @@ class NetPayrollTest {
         // abierto = $0 de cierre anticipado).
         // Devengado: lunes $416.67 + martes 40 min (40 x 41667/480
         // = $34.72 por redondeo por día) = $451.39. Tope 50%:
-        // $225.69. Préstamo aplicado $225.69, resto $274.31 a la
-        // siguiente semana. Neto $451.39 - $225.69 = $225.70.
-        // Este $225.70 es el número final que reemplaza al $2,000.00
-        // que el dueño ya vio en VENTAS ($2,500.00 - $500.00, sin
-        // tope y con el sueldo completo).
+        // $225.69. Préstamo aplicado $225.69, resto $274.31. Neto
+        // $451.39 - $225.69 = $225.70. Este $225.70 es el número
+        // final que reemplaza al $2,000.00 que el dueño ya vio en
+        // VENTAS ($2,500.00 - $500.00, sin tope y con el sueldo
+        // completo). El resto de $274.31 ya NO pasa a la siguiente
+        // semana: queda fuera de la nómina, sin deuda pendiente.
         val created = at(2026, Calendar.DECEMBER, 1, 10, 0)
         val now = at(2026, Calendar.DECEMBER, 1, 19, 21)
         val attendance = listOf(
@@ -226,8 +227,10 @@ class NetPayrollTest {
         assertEquals(50000L, result.loanRawCents)
         assertEquals(22569L, result.loanCents)
         assertEquals(22570L, result.netCents)
-        assertEquals(27431L, result.carryLoanCents)
-        assertEquals(0L, result.carryConsumptionCents)
+        // El resto que no cupo ($274.31) no se descuenta ni pasa a
+        // la siguiente semana: queda fuera de la nómina.
+        assertEquals(27431L, result.loanRawCents - result.loanCents)
+        assertEquals(0L, result.consumptionRawCents)
     }
 
     @Test
@@ -237,8 +240,8 @@ class NetPayrollTest {
         // = $833.34 (los días sin registro valen $0, ya no se
         // cuentan los días transcurridos). Tope $416.67: del
         // préstamo solo caben $416.67. Neto $833.34 - $416.67 =
-        // $416.67, y los $83.33 restantes pasan a la siguiente
-        // semana.
+        // $416.67, y los $83.33 restantes no se descuentan ni pasan
+        // a la siguiente semana.
         val created = at(2026, Calendar.NOVEMBER, 28, 10, 0)
         val now = at(2026, Calendar.DECEMBER, 2, 12, 0)
         val attendance = listOf(
@@ -250,15 +253,15 @@ class NetPayrollTest {
         assertEquals(83334L, result.grossCents)
         assertEquals(41667L, result.loanCents)
         assertEquals(41667L, result.netCents)
-        assertEquals(8333L, result.carryLoanCents)
+        assertEquals(8333L, result.loanRawCents - result.loanCents)
     }
 
     @Test
-    fun prestamoMayorQueElTopeSeRecortaYArrastraElResto() {
+    fun prestamoMayorQueElTopeSeRecortaSinArrastre() {
         // Igual que el caso anterior, pero el préstamo es de
         // $1,000.00 y el tope es $416.67: se descuentan $416.67, el
-        // neto queda en $416.67 y los $583.33 restantes pasan a la
-        // siguiente semana.
+        // neto queda en $416.67 y los $583.33 restantes no se
+        // descuentan ni pasan a la siguiente semana.
         val created = at(2026, Calendar.NOVEMBER, 28, 10, 0)
         val now = at(2026, Calendar.DECEMBER, 2, 12, 0)
         val attendance = listOf(
@@ -271,7 +274,7 @@ class NetPayrollTest {
         assertEquals(100000L, result.loanRawCents)
         assertEquals(41667L, result.loanCents)
         assertEquals(41667L, result.netCents)
-        assertEquals(58333L, result.carryLoanCents)
+        assertEquals(58333L, result.loanRawCents - result.loanCents)
     }
 
     @Test
@@ -281,8 +284,8 @@ class NetPayrollTest {
         // 03/12 al mediodía. Devengado: 2 días completos + 4 h =
         // $1,041.67. Tope $520.83. Orden: cierre $208.33, préstamo
         // solo $312.50 (lo que queda del tope), consumo $0. Neto
-        // $520.84. El préstamo arrastra $187.50 y el consumo
-        // $300.00 a la siguiente semana.
+        // $520.84. El préstamo deja $187.50 sin descontar y el
+        // consumo $300.00: nada de eso pasa a la siguiente semana.
         val created = at(2026, Calendar.NOVEMBER, 28, 10, 0)
         val now = at(2026, Calendar.DECEMBER, 3, 12, 0)
         val attendance = listOf(
@@ -300,8 +303,8 @@ class NetPayrollTest {
         assertEquals(31250L, result.loanCents)
         assertEquals(0L, result.consumptionCents)
         assertEquals(52084L, result.netCents)
-        assertEquals(18750L, result.carryLoanCents)
-        assertEquals(30000L, result.carryConsumptionCents)
+        assertEquals(18750L, result.loanRawCents - result.loanCents)
+        assertEquals(30000L, result.consumptionRawCents - result.consumptionCents)
     }
 
     @Test
@@ -360,5 +363,94 @@ class NetPayrollTest {
         assertEquals("2026-12-05", EmployeePayroll.payrollWeekEndKey(at(2026, Calendar.DECEMBER, 4, 12, 0), payDay))
         assertEquals("2026-12-05", EmployeePayroll.payrollWeekEndKey(at(2026, Calendar.DECEMBER, 5, 12, 0), payDay))
         assertEquals("2026-12-12", EmployeePayroll.payrollWeekEndKey(at(2026, Calendar.DECEMBER, 6, 12, 0), payDay))
+    }
+
+    @Test
+    fun semanaCompleta_prestamo500CabeEntero_neto200000() {
+        // Mónica, semana 28/11–05/12 completa (lunes a sábado,
+        // 9:00-17:00 cada día), perfil creado el martes 01/12,
+        // préstamo de $500.00 pedido el 01/12 a las 18:53, nómina
+        // el sábado 05/12 a las 18:00, después del cierre.
+        // Devengado: 6 días x $416.67 = $2,500.02, topado en el
+        // sueldo semanal = $2,500.00. Tope 50% = $1,250.00: el
+        // préstamo de $500.00 cabe entero. Sin faltas (todos los
+        // días con registro). Neto $2,500.00 - $500.00 = $2,000.00.
+        val created = at(2026, Calendar.DECEMBER, 1, 10, 0)
+        val now = at(2026, Calendar.DECEMBER, 5, 18, 0)
+        val attendance = listOf(
+            fullDay("2026-11-30", 2026, Calendar.NOVEMBER, 30),
+            fullDay("2026-12-01", 2026, Calendar.DECEMBER, 1),
+            fullDay("2026-12-02", 2026, Calendar.DECEMBER, 2),
+            fullDay("2026-12-03", 2026, Calendar.DECEMBER, 3),
+            fullDay("2026-12-04", 2026, Calendar.DECEMBER, 4),
+            fullDay("2026-12-05", 2026, Calendar.DECEMBER, 5)
+        )
+        val entries = listOf(entry(EmployeePayroll.TYPE_LOAN, 50000L, at(2026, Calendar.DECEMBER, 1, 18, 53)))
+        val result = net(attendance, entries, createdAt = created, now = now)
+        assertEquals(250000L, result.grossCents)
+        assertEquals(0, result.absenceCount)
+        assertEquals(50000L, result.loanCents)
+        assertEquals(200000L, result.netCents)
+        assertEquals(0L, result.loanRawCents - result.loanCents)
+    }
+
+    @Test
+    fun soloLunesSabado_prestamo500NoCabe_neto20834SinArrastre() {
+        // Mismo fixture, pero solo el lunes 30/11 completo; nómina
+        // el sábado 05/12 a las 18:00, después del cierre.
+        // Devengado $416.67. Faltas según la regla de VENTAS
+        // (desde el día después de la creación, 02/12, hasta ayer):
+        // mié 02, jue 03 y vie 04 = 3 faltas x $416.67 = $1,250.01.
+        // El sábado 05/12 es hoy y no se cuenta como falta (igual
+        // que antes, regla sin tocar); si se contara serían 4 faltas
+        // y $1,666.68, pero el neto no cambia: el tope ya limita.
+        // Tope 50% de $416.67 = $208.33: las faltas se comen todo
+        // el tope y el préstamo se descuenta $0. Neto $416.67 -
+        // $208.33 = $208.34. Los $500.00 del préstamo NO pasan a la
+        // siguiente semana: quedan fuera de la nómina, sin deuda
+        // pendiente, y el ciclo siguiente empieza en cero.
+        val created = at(2026, Calendar.DECEMBER, 1, 10, 0)
+        val now = at(2026, Calendar.DECEMBER, 5, 18, 0)
+        val attendance = listOf(fullDay("2026-11-30", 2026, Calendar.NOVEMBER, 30))
+        val entries = listOf(entry(EmployeePayroll.TYPE_LOAN, 50000L, at(2026, Calendar.DECEMBER, 1, 18, 53)))
+        val result = net(attendance, entries, createdAt = created, now = now)
+        assertEquals(41667L, result.grossCents)
+        assertEquals(3, result.absenceCount)
+        assertEquals(20833L, result.absenceCents)
+        assertEquals(50000L, result.loanRawCents)
+        assertEquals(0L, result.loanCents)
+        assertEquals(20834L, result.netCents)
+        assertEquals(50000L, result.loanRawCents - result.loanCents)
+    }
+
+    @Test
+    fun cicloSiguienteEmpiezaEnCero() {
+        // Semana siguiente (06/12–12/12): el préstamo de $500.00 de
+        // la semana anterior ya está liquidado (settled) y un resto
+        // "carry-*" viejo, si existiera guardado de antes del
+        // cambio, NO se cuenta en el neto: el ciclo empieza en cero.
+        // Sin asistencia ni movimientos nuevos: devengado $0,
+        // préstamo $0, neto $0. Las faltas de la semana nueva no se
+        // descuentan de nada porque no hay devengado.
+        val created = at(2026, Calendar.DECEMBER, 1, 10, 0)
+        val now = at(2026, Calendar.DECEMBER, 12, 12, 0)
+        val weekStartNext = at(2026, Calendar.DECEMBER, 6, 0, 0)
+        val weekEndNext = at(2026, Calendar.DECEMBER, 12, 0, 0)
+        val settledLoan = entry(EmployeePayroll.TYPE_LOAN, 50000L, at(2026, Calendar.DECEMBER, 1, 18, 53)).copy(settled = true)
+        val leftoverCarry = EmployeePayroll.Entry(
+            "carry-emp1-2026-12-05-LOAN", "Mónica", EmployeePayroll.TYPE_LOAN, 50000L,
+            "Resto pendiente", "Resto pendiente de préstamo de la semana del 2026-12-05",
+            at(2026, Calendar.DECEMBER, 12, 0, 0), "2026-12-12", false, employeeId
+        )
+        val result = EmployeePayroll.payrollNetCents(
+            weeklySalaryCents, workDays, dailyHours, workDaysMonToSat,
+            employeeId, created, emptyList(), listOf(settledLoan, leftoverCarry),
+            weekStartNext, weekEndNext, now
+        )
+        assertEquals(0L, result.grossCents)
+        assertEquals(0L, result.loanRawCents)
+        assertEquals(0L, result.loanCents)
+        assertEquals(0L, result.consumptionRawCents)
+        assertEquals(0L, result.netCents)
     }
 }

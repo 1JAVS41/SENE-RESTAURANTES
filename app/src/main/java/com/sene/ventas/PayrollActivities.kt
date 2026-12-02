@@ -132,7 +132,8 @@ class PayrollEmployeeActivity:FragmentActivity(){
   root.addView(payText("SUELDO GANADO ESTA SEMANA\n"+EmployeePayroll.money(netPay.grossCents),22f,true))
   root.addView(payText("DÍAS LABORABLES: $work\nDESCANSOS: "+rest.ifBlank{"Ninguno"}+"\nDía de pago: "+dayName(cfg.payDay)))
   root.addView(payText("Faltas: $abs\nDescuento por faltas: "+EmployeePayroll.money(absenceDeduction)+"\nSalidas anticipadas: $earlyMinutes minutos\nDescuento por salidas anticipadas: "+EmployeePayroll.money(earlyDeduction)+"\nConsumos pendientes: "+EmployeePayroll.money(consumption)+"\nPréstamos pendientes: "+EmployeePayroll.money(loans)))
-  if(netPay.carryLoanCents+netPay.carryConsumptionCents>0L)root.addView(payText("RESTO QUE PASA A LA SIGUIENTE SEMANA\n"+EmployeePayroll.money(netPay.carryLoanCents+netPay.carryConsumptionCents)))
+  val notDiscounted=netPay.loanRawCents+netPay.consumptionRawCents-netPay.loanCents-netPay.consumptionCents
+  if(notDiscounted>0L)root.addView(payText("LO QUE NO CUPO EN EL TOPE\n"+EmployeePayroll.money(notDiscounted)+"\nNo se descuenta y no pasa a la siguiente semana."))
   root.addView(payText("TOTAL A RECIBIR\n"+EmployeePayroll.money(net),24f,true))
   root.addView(payText("HISTORIAL COMPLETO",17f,true))
   EmployeePayroll.entries(this,employeeId).sortedByDescending{it.timestamp}.forEach{e->root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+e.description+" · "+EmployeePayroll.money(e.amountCents)+"\n"+if(e.settled)"LIQUIDADO" else "PENDIENTE"))}
@@ -280,7 +281,8 @@ class PayrollAdminActivity:FragmentActivity(){
    val cap=EmployeePayroll.capacity(this,selectedId);val net=netPay.netCents
    root.addView(payText("RESUMEN DEL PERIODO · "+profile.name,17f,true))
    root.addView(payText("Sueldo ganado esta semana: "+EmployeePayroll.money(netPay.grossCents)+"\nFaltas: $abs · Descuento: "+EmployeePayroll.money(absenceDeduction)+"\nSalidas anticipadas: $earlyMinutes minutos · Descuento: "+EmployeePayroll.money(earlyDeduction)+"\nConsumos: "+EmployeePayroll.money(cons)+"\nPréstamos: "+EmployeePayroll.money(loans)+"\nTotal descuentos: "+EmployeePayroll.money(absenceDeduction+earlyDeduction+cons+loans)+"\nNeto estimado: "+EmployeePayroll.money(net),17f,true))
-   if(netPay.carryLoanCents+netPay.carryConsumptionCents>0L)root.addView(payText("RESTO QUE PASA A LA SIGUIENTE SEMANA: "+EmployeePayroll.money(netPay.carryLoanCents+netPay.carryConsumptionCents),17f,true))
+   val notDiscounted=netPay.loanRawCents+netPay.consumptionRawCents-netPay.loanCents-netPay.consumptionCents
+   if(notDiscounted>0L)root.addView(payText("LO QUE NO CUPO EN EL TOPE: "+EmployeePayroll.money(notDiscounted)+"\nNo se descuenta y no pasa a la siguiente semana.",17f,true))
    root.addView(payText("LÍMITE DEL 50% (DE LO GANADO)\nGanado en el periodo: "+EmployeePayroll.money(cap.earnedCents)+"\nComprometido: "+EmployeePayroll.money(cap.committedCents)+"\nDisponible: "+EmployeePayroll.money(cap.availableCents)))
    root.addView(payText("HISTORIAL COMPLETO",17f,true))
    EmployeePayroll.entries(this,selectedId).sortedByDescending{it.timestamp}.forEach{e->root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+e.description+" · "+EmployeePayroll.money(e.amountCents)+"\n"+if(e.settled)"LIQUIDADO" else "PENDIENTE"))}

@@ -342,18 +342,21 @@ object EmployeePayroll {
      * contaba los días laborales como días completos aunque no
      * hubiera registro, sumaba horas extra por encima de la jornada
      * y el turno abierto valía $0. El total de descuentos nunca
-     * pasa del 50% del devengado; lo que no cupo de préstamo o
-     * consumo no se pierde: pasa a la siguiente semana (carryLoanCents
-     * y carryConsumptionCents). Lo que no cupo de faltas o cierre
-     * anticipado no se arrastra: esos días ya pasaron.
+     * pasa del 50% del devengado. Lo que no cupo de préstamo o
+     * consumo NO se descuenta y NO pasa a la siguiente semana
+     * (dueño 2026-12-01): al pagar el sábado el ciclo queda
+     * cerrado y el siguiente empieza en cero. El arrastre
+     * (carry-over F-14) se quitó 2026-12-01: lo que no cupo de
+     * faltas o cierre anticipado tampoco se arrastra, esos días
+     * ya pasaron, y lo que no cupo de préstamo o consumo queda
+     * fuera de la nómina, sin deuda pendiente.
      * Lógica pura, sin teléfono: se prueba sin Context.
      */
     data class NetBreakdown(
         val grossCents:Long,val absenceCents:Long,val earlyExitCents:Long,
         val loanCents:Long,val consumptionCents:Long,val netCents:Long,
         val absenceCount:Int,val earlyExitMinutes:Long,
-        val loanRawCents:Long,val consumptionRawCents:Long,
-        val carryLoanCents:Long,val carryConsumptionCents:Long
+        val loanRawCents:Long,val consumptionRawCents:Long
     )
     fun payrollNetCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,workDaysOfWeek:Set<Int>,employeeId:String,createdAtMillis:Long?,attendance:List<Attendance>,entries:List<Entry>,weekStartMillis:Long,weekEndMillis:Long,nowMillis:Long):NetBreakdown{
         val gross=earnedSoFarCents(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStartMillis,nowMillis)
@@ -364,7 +367,12 @@ object EmployeePayroll {
         val earlyDays=earlyExitByDay(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStart,weekEnd,nowMillis)
         val earlyRaw=earlyDays.sumOf{it.deductionCents}
         val earlyMinutes=earlyDays.sumOf{it.missingMinutes}
-        val weekEntries=entries.filter{it.employeeId==employeeId&&!it.settled&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)&&dateKey(it.timestamp)>=weekStart&&dateKey(it.timestamp)<=weekEnd}
+        // Sin arrastre (dueño 2026-12-01): un resto "carry-*" guardado
+        // antes de quitar el arrastre nunca se cuenta: esos movimientos
+        // los creaba settlePayroll con el id "carry-<empleado>-<fecha>-
+        // LOAN/CONSUMPTION", nunca addRequest (que usa UUID), así que
+        // filtrarlos por id no toca ningún préstamo o consumo real.
+        val weekEntries=entries.filter{it.employeeId==employeeId&&!it.settled&&!it.id.startsWith("carry-")&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)&&dateKey(it.timestamp)>=weekStart&&dateKey(it.timestamp)<=weekEnd}
         val loanRaw=weekEntries.filter{it.type==TYPE_LOAN}.sumOf{it.amountCents}
         val consumptionRaw=weekEntries.filter{it.type==TYPE_CONSUMPTION}.sumOf{it.amountCents}
         var room=gross/2L
@@ -373,7 +381,7 @@ object EmployeePayroll {
         val loan=loanRaw.coerceAtMost(room);room-=loan
         val consumption=consumptionRaw.coerceAtMost(room)
         val net=(gross-absence-early-loan-consumption).coerceAtLeast(0L)
-        return NetBreakdown(gross,absence,early,loan,consumption,net,absenceCount,earlyMinutes,loanRaw,consumptionRaw,(loanRaw-loan).coerceAtLeast(0L),(consumptionRaw-consumption).coerceAtLeast(0L))
+        return NetBreakdown(gross,absence,early,loan,consumption,net,absenceCount,earlyMinutes,loanRaw,consumptionRaw)
     }
     /** Neto al pagar de la semana en curso, con su desglose. */
     fun payrollNet(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):NetBreakdown?{
@@ -391,14 +399,14 @@ object EmployeePayroll {
         // Tope por tiempo trabajado: el límite es el 50% de lo devengado
         // hasta ahora, no del sueldo semanal completo. Si aún no ha
         // generado nada, el límite es 0 y no se puede pedir nada.
-        // NOTA: un préstamo aprobado aquí ya no puede quedar recortado
-        // después en nómina por faltas que vengan luego, porque lo
-        // devengado solo crece con los días trabajados y el neto del
-        // periodo es lo devengado final menos lo tomado; solo el redondeo
-        // a centavos puede moverlo unos centavos. El orden de descuentos
-        // de la nómina (faltas, cierre anticipado, préstamo, consumo)
-        // no se cambia: las faltas y cierres ya están dentro de lo
-        // devengado antes de calcular este tope.
+        // NOTA: un préstamo aprobado aquí SÍ puede quedar recortado
+        // después en el neto: el tope del 50% es sobre el TOTAL de
+        // descuentos y las faltas van primero, así que faltas que
+        // vengan luego pueden comerse el espacio del préstamo. Lo
+        // que no quepa ya no se descuenta ni pasa a la siguiente
+        // semana (dueño 2026-12-01): queda fuera de la nómina,
+        // sin deuda pendiente. El orden de descuentos de la nómina
+        // (faltas, cierre anticipado, préstamo, consumo) no cambia.
         val earned=earnedSoFarCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,employeeId,attendance(c),periodStart(ts,cfg.payDay).timeInMillis,ts)
         val limit=earned/2;val key=periodKey(ts,cfg.payDay)
         val committed=entries(c,employeeId).filter{it.periodKey==key&&!it.settled&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)}.sumOf{it.amountCents}
@@ -435,29 +443,26 @@ object EmployeePayroll {
         return saveEntries(c,updated)
     }
     /**
-     * Cierra la semana al pagar (igual que markPaid + carryOverCapRemainder
-     * de SeneAdmin): marca liquidados los préstamos y consumos de la
-     * semana y crea el resto de préstamo o consumo que el tope del 50%
-     * no dejó descontar como movimiento pendiente de la siguiente
-     * semana, con su cantidad exacta y por separado. El identificador
-     * fijo evita duplicarlo si el pago se reintenta. Devuelve el
-     * desglose de la semana pagada, o null si no se pudo guardar.
+     * Cierra la semana al pagar (dueño 2026-12-01): marca liquidados
+     * los préstamos y consumos de la semana y NADA pasa a la siguiente
+     * semana: el resto de préstamo o consumo que el tope del 50% no
+     * dejó descontar queda fuera de la nómina, sin deuda pendiente,
+     * y el siguiente ciclo empieza en cero. El arrastre (carry-over
+     * F-14, espejo de markPaid + carryOverCapRemainder de SeneAdmin)
+     * se quitó 2026-12-01. Como limpieza, también borra cualquier
+     * resto "carry-*" guardado antes del cambio, para que no quede
+     * nada pendiente de la semana anterior. Devuelve el desglose
+     * de la semana pagada, o null si no se pudo guardar.
      */
     @Synchronized fun settlePayroll(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):NetBreakdown?{
         val cfg=config(c,employeeId)?:return null
         val weekEnd=payrollWeekEndMillis(ts,cfg.payDay);val weekStart=payrollWeekStartMillis(ts,cfg.payDay)
         val breakdown=payrollNet(c,employeeId,ts)?:return null
-        val all=entries(c).toMutableList()
-        val nextPayDay=Calendar.getInstance().apply{timeInMillis=weekEnd;add(Calendar.DAY_OF_YEAR,7)}.timeInMillis
-        val nextKey=dateKey(nextPayDay)
-        if(breakdown.carryLoanCents>0L){
-            val id="carry-$employeeId-"+dateKey(weekEnd)+"-LOAN"
-            if(all.none{it.id==id})all.add(Entry(id,cfg.employee,TYPE_LOAN,breakdown.carryLoanCents,"Resto pendiente","Resto pendiente de préstamo de la semana del "+dateKey(weekEnd),nextPayDay,nextKey,false,employeeId))
-        }
-        if(breakdown.carryConsumptionCents>0L){
-            val id="carry-$employeeId-"+dateKey(weekEnd)+"-CONSUMPTION"
-            if(all.none{it.id==id})all.add(Entry(id,cfg.employee,TYPE_CONSUMPTION,breakdown.carryConsumptionCents,"Resto pendiente","Resto pendiente de consumo de la semana del "+dateKey(weekEnd),nextPayDay,nextKey,false,employeeId))
-        }
+        // Sin arrastre: no se crea ningún resto para la siguiente
+        // semana. Se borran los restos "carry-*" guardados antes
+        // del cambio, si los hubiera, para que el siguiente ciclo
+        // empiece en cero.
+        val all=entries(c).filterNot{it.employeeId==employeeId&&it.id.startsWith("carry-")}
         val weekStartKey=dateKey(weekStart);val weekEndKey=dateKey(weekEnd)
         val updated=all.map{if(it.employeeId==employeeId&&!it.settled&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)&&dateKey(it.timestamp)>=weekStartKey&&dateKey(it.timestamp)<=weekEndKey)it.copy(settled=true)else it}
         if(!saveEntries(c,updated))return null
