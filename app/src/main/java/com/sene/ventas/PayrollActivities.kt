@@ -49,7 +49,7 @@ class PayrollRequestActivity:FragmentActivity(){
  private fun draw(){
   val root=payPage("SOLICITA");val cap=EmployeePayroll.capacity(this,workerId)
   root.addView(payText("TRABAJADOR: $workerName",16f,true))
-  root.addView(payText("LÍMITE TOTAL (50% DEL SUELDO)\nPréstamos y consumos juntos no pueden pasar la mitad de tu sueldo.\nSueldo ajustado por faltas: "+EmployeePayroll.money(cap.adjustedSalaryCents)+"\nDisponible: "+EmployeePayroll.money(cap.availableCents),18f,true))
+  root.addView(payText("LÍMITE TOTAL (50% DE LO QUE LLEVAS GANADO)\nPréstamos y consumos juntos no pueden pasar la mitad de lo que llevas ganado en este periodo.\nLo que llevas ganado: "+EmployeePayroll.money(cap.earnedCents)+"\nDisponible: "+EmployeePayroll.money(cap.availableCents),18f,true))
   root.addView(payButton("CONSUMO"){consumptionForm()});root.addView(payButton("PRÉSTAMO"){loanForm()})
   root.addView(payButton("MI NÓMINA"){startActivity(Intent(this,PayrollEmployeeActivity::class.java).putExtra("employee_id",workerId))})
   root.addView(payText("Los consumos y préstamos se descuentan de la nómina. Los préstamos también reducen la caja al entregarse.",13f));payShow(root)
@@ -65,12 +65,12 @@ class PayrollRequestActivity:FragmentActivity(){
    if(found==null){code.error="Producto no encontrado";return@setOnClickListener}
    if(q==null||q<=0||q>found.optInt("stock")){qty.error="Cantidad no disponible";return@setOnClickListener}
    val cents=moneyCents(found.optDouble("price")*q);val cap=EmployeePayroll.capacity(this,workerId)
-   if(cents>cap.availableCents){Toast.makeText(this,"Disponible: "+EmployeePayroll.money(cap.availableCents),Toast.LENGTH_LONG).show();return@setOnClickListener}
+   if(cents>cap.availableCents){Toast.makeText(this,if(cap.earnedCents<=0L)"Todavía no has ganado nada en este periodo. Trabaja primero y luego podrás pedir prestado o consumir." else "Disponible: "+EmployeePayroll.money(cap.availableCents),Toast.LENGTH_LONG).show();return@setOnClickListener}
    AlertDialog.Builder(this).setTitle("CONFIRMAR CONSUMO")
     .setMessage(found.optString("name")+"\nCantidad: $q\nImporte: "+EmployeePayroll.money(cents)+"\n\nSe descontará de tu nómina en el próximo pago.")
     .setPositiveButton("CONFIRMAR"){_,_->
      val entry=EmployeePayroll.addRequest(this,EmployeePayroll.TYPE_CONSUMPTION,cents,description=found.optString("name")+" x$q",employeeId=workerId,productCode=found.optString("code"),productQty=q)
-     if(entry==null){Toast.makeText(this,"No se pudo registrar. Revisa el límite.",Toast.LENGTH_LONG).show();return@setPositiveButton}
+     if(entry==null){val cap2=EmployeePayroll.capacity(this,workerId);Toast.makeText(this,if(cap2.earnedCents<=0L)"Todavía no has ganado nada en este periodo. Trabaja primero y luego podrás pedir prestado o consumir." else "No se pudo registrar. Revisa el límite.",Toast.LENGTH_LONG).show();return@setPositiveButton}
      val amount=found.optDouble("price")*q;found.put("stock",found.optInt("stock")-q);Store.saveProducts(this,products)
      Store.addMove(this,JSONObject().put("type","EMPLOYEE_CONSUMPTION").put("ts",System.currentTimeMillis()).put("time",stampPayroll()).put("amount",amount).put("worker",workerName).put("employeeId",workerId).put("text","CONSUMO DE EMPLEADO: $workerName | "+found.optString("name")+" x$q | "+Store.money(amount)+" | Descuento de nómina"))
      Toast.makeText(this,"Consumo registrado. No se agregó a caja.",Toast.LENGTH_LONG).show();draw()
@@ -87,12 +87,12 @@ class PayrollRequestActivity:FragmentActivity(){
    if(reason.text.isBlank()){reason.error="Indica el motivo";return@setOnClickListener}
    if(value==null||value<=0){amount.error="Cantidad inválida";return@setOnClickListener}
    val cents=moneyCents(value);val cap=EmployeePayroll.capacity(this,workerId)
-   if(cents>cap.availableCents){Toast.makeText(this,"Solo tienes "+EmployeePayroll.money(cap.availableCents)+" disponibles",Toast.LENGTH_LONG).show();return@setOnClickListener}
+   if(cents>cap.availableCents){Toast.makeText(this,if(cap.earnedCents<=0L)"Todavía no has ganado nada en este periodo. Trabaja primero y luego podrás pedir prestado o consumir." else "Solo tienes "+EmployeePayroll.money(cap.availableCents)+" disponibles",Toast.LENGTH_LONG).show();return@setOnClickListener}
    val cash=Store.cashBalance(this);if(value>cash){Toast.makeText(this,"La caja no alcanza para ese préstamo. Caja disponible: "+Store.money(cash),Toast.LENGTH_LONG).show();return@setOnClickListener}
    AlertDialog.Builder(this).setTitle("CONFIRMAR PRÉSTAMO").setMessage("Motivo: "+reason.text+"\nImporte: "+Store.money(value)+"\nDisponible después: "+EmployeePayroll.money(cap.availableCents-cents))
     .setPositiveButton("CONFIRMAR Y REGISTRAR"){_,_->
      val entry=EmployeePayroll.addRequest(this,EmployeePayroll.TYPE_LOAN,cents,reason.text.toString(),employeeId=workerId)
-     if(entry==null){Toast.makeText(this,"No se pudo registrar el préstamo",Toast.LENGTH_LONG).show();return@setPositiveButton}
+     if(entry==null){val cap2=EmployeePayroll.capacity(this,workerId);Toast.makeText(this,if(cap2.earnedCents<=0L)"Todavía no has ganado nada en este periodo. Trabaja primero y luego podrás pedir prestado o consumir." else "No se pudo registrar el préstamo",Toast.LENGTH_LONG).show();return@setPositiveButton}
      Store.addMove(this,JSONObject().put("type","LOAN_DISBURSEMENT").put("ts",System.currentTimeMillis()).put("time",stampPayroll()).put("amount",value).put("worker",workerName).put("employeeId",workerId).put("text","PRÉSTAMO ENTREGADO A $workerName | "+reason.text+" | "+Store.money(value)+" | Descuento de nómina"))
      Toast.makeText(this,"Préstamo registrado. Caja reducida en "+Store.money(value),Toast.LENGTH_LONG).show();draw()
     }.setNegativeButton("CANCELAR",null).show()
@@ -280,7 +280,7 @@ class PayrollAdminActivity:FragmentActivity(){
    val cap=EmployeePayroll.capacity(this,selectedId);val net=(adjusted-cons-loans).coerceAtLeast(0)
    root.addView(payText("RESUMEN DEL PERIODO · "+profile.name,17f,true))
    root.addView(payText("Sueldo semanal: "+EmployeePayroll.money(cfg.weeklySalaryCents)+"\nFaltas: $abs · Descuento: "+EmployeePayroll.money(absenceDeduction)+"\nSalidas anticipadas: $earlyMinutes minutos · Descuento: "+EmployeePayroll.money(earlyDeduction)+"\nConsumos: "+EmployeePayroll.money(cons)+"\nPréstamos: "+EmployeePayroll.money(loans)+"\nTotal descuentos: "+EmployeePayroll.money(absenceDeduction+earlyDeduction+cons+loans)+"\nNeto estimado: "+EmployeePayroll.money(net),17f,true))
-   root.addView(payText("LÍMITE DEL 50%\nComprometido: "+EmployeePayroll.money(cap.committedCents)+"\nDisponible: "+EmployeePayroll.money(cap.availableCents)))
+   root.addView(payText("LÍMITE DEL 50% (DE LO GANADO)\nGanado en el periodo: "+EmployeePayroll.money(cap.earnedCents)+"\nComprometido: "+EmployeePayroll.money(cap.committedCents)+"\nDisponible: "+EmployeePayroll.money(cap.availableCents)))
    root.addView(payText("HISTORIAL COMPLETO",17f,true))
    EmployeePayroll.entries(this,selectedId).sortedByDescending{it.timestamp}.forEach{e->root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+e.description+" · "+EmployeePayroll.money(e.amountCents)+"\n"+if(e.settled)"LIQUIDADO" else "PENDIENTE"))}
    root.addView(payButton("CONFIRMAR PAGO Y CERRAR PERIODO"){AlertDialog.Builder(this).setTitle("CONFIRMAR PAGO").setMessage("¿Ya se pagó a "+profile.name+"? Se marcarán como liquidados los consumos y préstamos de este periodo.").setPositiveButton("SÍ, YA SE PAGÓ"){_,_->val period=EmployeePayroll.periodKey(System.currentTimeMillis(),cfg.payDay);if(EmployeePayroll.markSettled(this,period,selectedId)){SeneSync.emitPayroll(this,selectedId,period,net);Toast.makeText(this,"Periodo liquidado.",Toast.LENGTH_LONG).show()}}.setNegativeButton("CANCELAR",null).show()})
