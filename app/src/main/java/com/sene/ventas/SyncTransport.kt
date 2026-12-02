@@ -23,6 +23,12 @@ import java.util.concurrent.TimeUnit
  * VENTAS lo ve en /sync/status y aplica el ACK local. Solo los eventos
  * confirmados dejan de reenviarse; sin duplicados (idempotente por ID).
  *
+ * Camino inverso (punto 6): después de cada envío, VENTAS también baja
+ * los cambios de perfil que el patrón hizo en SeneAdmin (POST
+ * /sync/pending-ventas), los aplica con SeneSyncCore.applyReverseProfile
+ * y confirma con POST /sync/ack (direction SENEADMIN). Así llegan solos
+ * el perfil, el PIN, el horario y las vacaciones/permisos aprobados.
+ *
  * Best-effort: todo corre en un hilo de fondo y cualquier fallo (sin
  * internet, servidor caído, licencia no vigente) nunca bloquea la pantalla
  * ni rompe la app: los eventos quedan pendientes y el siguiente paquete
@@ -144,9 +150,63 @@ object SyncTransport {
                 val batch = extractBatch(packageText)
                 SeneSync.applyAck(context.applicationContext, buildAckText(batch, result.acked))
             }
+            // Camino inverso (punto 6): después de cada envío, bajar los
+            // cambios de perfil de SeneAdmin. Best-effort: nunca bloquea
+            // el envío ni rompe la app si algo falla.
+            try { pullReverseProfiles(context.applicationContext, installationId) } catch (_: Exception) { }
             SendOutcome.SENT
         } catch (_: Exception) {
             outcomeOf(false, "", false, true)
+        }
+    }
+
+    /** Resultado de una bajada de cambios de SeneAdmin. */
+    data class ReversePull(val applied: Int, val errored: Int, val pulled: Boolean)
+
+    /**
+     * Pide los cambios pendientes de SeneAdmin (POST /sync/pending-ventas),
+     * aplica cada TR y confirma con POST /sync/ack (direction SENEADMIN).
+     * Best-effort: nunca lanza excepciones. Los eventos que no son TR o
+     * que no se pudieron aplicar van en ERROR para que el servidor no los
+     * vuelva a mandar (el servidor los marca y no los re-entrega).
+     */
+    fun pullReverseProfiles(context: Context, installationId: String): ReversePull {
+        val appContext = context.applicationContext
+        return try {
+            val resp = ActivationApi.post("/sync/pending-ventas", JSONObject().put("installation_id", installationId))
+            if (resp.optBoolean("ok") != true) return ReversePull(0, 0, false)
+            val packageText = resp.optString("package", "")
+            if (packageText.isBlank()) return ReversePull(0, 0, false)
+            val batch = resp.optString("batch", "")
+            val pkg = SeneSyncCore.parseSyncPackage(packageText) ?: return ReversePull(0, 0, false)
+            val ok = mutableListOf<String>()
+            val errors = mutableListOf<String>()
+            for (fields in pkg.events) {
+                val id = fields["ID"] ?: ""
+                if (id.isBlank()) continue
+                if (fields["T"] != SeneSyncCore.T_WORKER_PROFILE) {
+                    errors.add(id)
+                    continue
+                }
+                val applied = SeneSyncCore.applyReverseProfile(appContext, fields)
+                if (applied.ok) ok.add(id) else errors.add(id)
+            }
+            if ((ok.isNotEmpty() || errors.isNotEmpty()) && batch.isNotBlank()) {
+                try {
+                    ActivationApi.post("/sync/ack", JSONObject()
+                        .put("installation_id", installationId)
+                        .put("batch", batch)
+                        .put("ok", JSONArray(ok))
+                        .put("error", JSONArray(errors))
+                        .put("direction", "SENEADMIN"))
+                } catch (_: Exception) {
+                    // El ACK falló: los eventos siguen pendientes en el
+                    // servidor y vuelven a bajar. Nada se pierde.
+                }
+            }
+            ReversePull(ok.size, errors.size, true)
+        } catch (_: Exception) {
+            ReversePull(0, 0, false)
         }
     }
 
