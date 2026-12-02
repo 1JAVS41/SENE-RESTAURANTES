@@ -14,7 +14,15 @@ import java.util.Calendar
  * el neto hasta que el patrón la autorice; una RECHAZADA nunca
  * descuenta. En el consumo, el producto ya salió del inventario al
  * pedirlo: la autorización solo decide si se descuenta de la nómina
- * (ver NOTAS §10 del paquete). El préstamo de Mónica ($500) queda
+ * (ver NOTAS §10 del paquete). Si se rechaza, el producto VUELVE al
+ * inventario (decisión del dueño 2026-12-02 11:22 CST): se devuelve
+ * el mismo producto y la misma cantidad que salieron al pedirlo, y
+ * solo una vez (solo pasa de PENDIENTE a RECHAZADO). Lo que se
+ * prueba aquí es la lógica pura que decide qué devolver
+ * (consumptionReturn): el recorrido completo (pedir, rechazar, que
+ * el stock vuelva) se verifica a mano en el teléfono antes de la
+ * APK, porque necesita Context y no tiene pruebas JVM.
+ * El préstamo de Mónica ($500) queda
  * como está: es un préstamo viejo y se lee como APROBADO.
  *
  * Efectivo (corrección del dueño 2026-12-02 00:48 CST): el dinero NO
@@ -549,5 +557,42 @@ class LoanAuthorizationTest {
         val viejo = EmployeePayroll.Entry("e-viejo", "Mónica", EmployeePayroll.TYPE_LOAN, 50000L, "", "", 0L, "", false, employeeId, EmployeePayroll.STATUS_APPROVED)
         assertTrue(viejo.cashDelivered)
         assertEquals("APROBADA · El dinero ya se entregó.", EmployeePayroll.entryStateText(viejo))
+    }
+
+    @Test
+    fun consumoRechazadoDevuelveProductoYCantidad() {
+        // Devolución al inventario (decisión del dueño 2026-12-02
+        // 11:22 CST): un consumo rechazado devuelve el mismo
+        // producto y la misma cantidad que salieron al pedirlo.
+        val consumo = EmployeePayroll.Entry("c-1", "Mónica", EmployeePayroll.TYPE_CONSUMPTION, 30000L, "", "Producto x3", 0L, "", false, employeeId, EmployeePayroll.STATUS_PENDING, "", true, productCode = "P-1", productQty = 3)
+        assertEquals("P-1" to 3, EmployeePayroll.consumptionReturn(consumo))
+    }
+
+    @Test
+    fun consumoSinProductoGuardadoNoDevuelveNada() {
+        // Un consumo pedido antes de este cambio no guardó el
+        // producto: no se sabe qué devolver y no se devuelve nada
+        // (no se inventa ningún producto).
+        val viejo = EmployeePayroll.Entry("c-viejo", "Mónica", EmployeePayroll.TYPE_CONSUMPTION, 30000L, "", "", 0L, "", false, employeeId, EmployeePayroll.STATUS_PENDING)
+        assertNull(EmployeePayroll.consumptionReturn(viejo))
+        assertEquals("", viejo.productCode)
+        assertEquals(0, viejo.productQty)
+    }
+
+    @Test
+    fun consumoConCantidadCeroNoDevuelveNada() {
+        // Cantidad cero (o código vacío): no hay nada que devolver.
+        val sinCantidad = EmployeePayroll.Entry("c-0", "Mónica", EmployeePayroll.TYPE_CONSUMPTION, 30000L, "", "", 0L, "", false, employeeId, EmployeePayroll.STATUS_PENDING, "", true, productCode = "P-1", productQty = 0)
+        assertNull(EmployeePayroll.consumptionReturn(sinCantidad))
+        val sinCodigo = EmployeePayroll.Entry("c-1", "Mónica", EmployeePayroll.TYPE_CONSUMPTION, 30000L, "", "", 0L, "", false, employeeId, EmployeePayroll.STATUS_PENDING, "", true, productCode = "", productQty = 3)
+        assertNull(EmployeePayroll.consumptionReturn(sinCodigo))
+    }
+
+    @Test
+    fun prestamoNoDevuelveProducto() {
+        // El préstamo no tiene producto: aunque trajera código y
+        // cantidad guardados, nunca devuelve nada al inventario.
+        val prestamo = EmployeePayroll.Entry("p-1", "Mónica", EmployeePayroll.TYPE_LOAN, 50000L, "", "", 0L, "", false, employeeId, EmployeePayroll.STATUS_PENDING, "", false, productCode = "P-1", productQty = 3)
+        assertNull(EmployeePayroll.consumptionReturn(prestamo))
     }
 }

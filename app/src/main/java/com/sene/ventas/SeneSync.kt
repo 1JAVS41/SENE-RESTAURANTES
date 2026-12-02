@@ -450,8 +450,16 @@ object SeneSyncCore {
      * regla de caja (CAJ) NO aplica al consumo: un consumo es
      * producto, no dinero de caja, así que una decisión CO nunca
      * queda en espera por caja ni se difiere: se aplica siempre.
-     * Si se rechaza, el producto NO vuelve al inventario solo: el
-     * trabajador ya se lo llevó al pedirlo (ver NOTAS §10).
+     * Si se rechaza, el producto VUELVE al inventario (decisión del
+     * dueño 2026-12-02 11:22 CST): se devuelve la misma cantidad
+     * del mismo producto que salió al pedirlo (ver
+     * returnConsumptionStock). Solo se devuelve cuando el consumo
+     * pasa de PENDIENTE a RECHAZADO: si la misma decisión baja dos
+     * veces, la segunda no devuelve nada (ya no está en espera).
+     * Si el producto ya no está en el inventario, no se inventa
+     * nada: el rechazo queda guardado igual y no se crea el
+     * producto. Un consumo pedido antes de este cambio no guardó
+     * el producto, así que tampoco se puede devolver nada.
      *
      * El efectivo (corrección del dueño 2026-12-02 00:48 CST): al
      * pedir el préstamo el dinero NO salió de caja. Sale AHORA, al
@@ -515,10 +523,58 @@ object SeneSyncCore {
      * producto, no dinero de caja, así que la decisión CO nunca se
      * difiere. El producto ya salió del inventario al pedirlo: la
      * autorización solo decide el descuento en nómina (ver NOTAS
-     * §10) y si se rechaza el producto NO vuelve solo al inventario.
+     * §10) y si se rechaza el producto VUELVE al inventario
+     * (decisión del dueño 2026-12-02 11:22 CST, ver
+     * returnConsumptionStock).
      */
     fun applyConsumptionDecision(c: Context, fields: Map<String, String>): ReverseApply =
         applyRequestDecision(c, fields, EmployeePayroll.TYPE_CONSUMPTION)
+
+    /**
+     * Devuelve al inventario el producto de un consumo rechazado
+     * (decisión del dueño 2026-12-02 11:22 CST). Busca el producto
+     * por su código en el inventario y le suma exactamente la
+     * cantidad que salió al pedir el consumo (la que guardó el
+     * registro al pedirlo, ver EmployeePayroll.consumptionReturn:
+     * mismo producto, misma cantidad). Devuelve true si el producto
+     * volvió, false si no había nada que devolver o el producto ya
+     * no está en el inventario: en ese caso no se crea ningún
+     * producto ni se toca nada más. El movimiento que se anota es
+     * solo un renglón de historial, como el del consumo al pedirlo;
+     * no mueve caja ni nómina. Si algo falla al guardar, devuelve
+     * false sin romper nada: la decisión ya quedó guardada antes de
+     * llamar aquí (ver applyRequestDecision).
+     */
+    fun returnConsumptionStock(c: Context, entry: EmployeePayroll.Entry): Boolean {
+        val ret = EmployeePayroll.consumptionReturn(entry) ?: return false
+        val (code, qty) = ret
+        return try {
+            val app = c.applicationContext
+            val products = Store.products(app)
+            var found: JSONObject? = null
+            for (i in 0 until products.length()) {
+                val p = products.optJSONObject(i) ?: continue
+                if (p.optString("code") == code) { found = p; break }
+            }
+            if (found == null) return false
+            found.put("stock", found.optInt("stock") + qty)
+            Store.saveProducts(app, products)
+            try {
+                Store.addMove(app, JSONObject()
+                    .put("type", "EMPLOYEE_CONSUMPTION_RETURN")
+                    .put("ts", System.currentTimeMillis())
+                    .put("time", SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale("es", "MX")).format(Date()))
+                    .put("amount", entry.amountCents / 100.0)
+                    .put("worker", entry.employee)
+                    .put("employeeId", entry.employeeId)
+                    .put("text", "DEVOLUCIÓN DE CONSUMO RECHAZADO: " + entry.employee + " | " + found.optString("name") + " x$qty | " + EmployeePayroll.money(entry.amountCents) + " | El patrón lo rechazó"))
+            } catch (_: Exception) {
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     /**
      * Lógica común de la decisión del patrón sobre una solicitud en
@@ -549,12 +605,34 @@ object SeneSyncCore {
             else ReverseApply(false, "la solicitud ya tenía otra decisión")
         }
         if (!decision.approved) {
-            // R=N: rechazar no saca nada de caja (préstamo) y no
-            // devuelve el producto al inventario (consumo: el
-            // trabajador ya se lo llevó al pedirlo). Solo se guarda
-            // el RECHAZADO: no se descuenta nada en nómina.
+            // R=N: rechazar no saca nada de caja (préstamo) y no se
+            // descuenta nada en nómina. En un consumo, además, el
+            // producto VUELVE al inventario (decisión del dueño
+            // 2026-12-02 11:22 CST): lo que salió al pedirlo vuelve
+            // ahora, con el mismo código y la misma cantidad.
+            // Primero se guarda el RECHAZADO y luego se devuelve el
+            // producto: si el teléfono se apagara entre los dos, el
+            // consumo queda RECHAZADO sin devolver (resto de ese
+            // apagado, no un flujo). Al revés sería peor: si se
+            // devolviera primero y no se guardara el rechazo, la
+            // decisión volvería a bajar y el producto se devolvería
+            // dos veces. Solo un PENDIENTE llega aquí (ver arriba:
+            // volver a aplicar la misma decisión sale antes y la
+            // contraria es ERROR), así que la devolución pasa una
+            // sola vez aunque la decisión baje dos veces.
             if (!EmployeePayroll.updateRequestStatus(app, decision.entryId, EmployeePayroll.STATUS_REJECTED, decision.note)) {
                 return ReverseApply(false, "no se pudo guardar la decisión")
+            }
+            if (expectedType == EmployeePayroll.TYPE_CONSUMPTION) {
+                // Si el producto ya no está en el inventario (se
+                // borró después de pedir el consumo) no se inventa
+                // nada: no se crea el producto ni se rompe el resto.
+                // El rechazo queda guardado y la decisión se
+                // confirma igual; el stock queda como estaba. Lo
+                // mismo pasa con un consumo pedido antes de este
+                // cambio, que no guardó el producto: no se sabe qué
+                // devolver y no se devuelve nada.
+                returnConsumptionStock(app, entry)
             }
             return ReverseApply(true)
         }

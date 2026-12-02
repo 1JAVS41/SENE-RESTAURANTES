@@ -75,8 +75,9 @@ class PayrollRequestActivity:FragmentActivity(){
      // El producto sale del inventario AL PEDIRLO (decisión del dueño
      // 2026-12-02 11:09 CST, ver NOTAS §10): el trabajador ya se lo
      // lleva al confirmar. La autorización del patrón solo decide si
-     // se descuenta de la nómina; si se rechaza, el producto NO vuelve
-     // solo al inventario.
+     // se descuenta de la nómina; si se rechaza, el producto VUELVE
+     // al inventario (decisión del dueño 2026-12-02 11:22 CST, ver
+     // SeneSyncCore.returnConsumptionStock).
      val amount=found.optDouble("price")*q;found.put("stock",found.optInt("stock")-q);Store.saveProducts(this,products)
      Store.addMove(this,JSONObject().put("type","EMPLOYEE_CONSUMPTION").put("ts",System.currentTimeMillis()).put("time",stampPayroll()).put("amount",amount).put("worker",workerName).put("employeeId",workerId).put("text","CONSUMO DE EMPLEADO: $workerName | "+found.optString("name")+" x$q | "+Store.money(amount)+" | Descuento de nómina"))
      Toast.makeText(this,"Consumo registrado, en espera de autorización. Se descontará de tu nómina cuando el patrón lo autorice.",Toast.LENGTH_LONG).show();draw()

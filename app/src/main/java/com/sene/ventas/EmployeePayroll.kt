@@ -51,7 +51,16 @@ object EmployeePayroll {
         // se pueda anotar por error (decisión del dueño 2026-12-02
         // 00:56 CST: si la caja no alcanza al autorizar, el préstamo
         // sigue en espera y la decisión vuelve sola; ver NOTAS §5).
-        val cashDelivered:Boolean = true
+        val cashDelivered:Boolean = true,
+        // Producto del consumo (decisión del dueño 2026-12-02 11:22
+        // CST: si se rechaza un consumo, el producto vuelve al
+        // inventario): el código y la cantidad que salieron del
+        // inventario al pedirlo. Solo vale para TYPE_CONSUMPTION; en
+        // un préstamo siempre van vacíos. Un consumo guardado antes
+        // de este cambio no trae estos datos: se leen vacíos y no se
+        // puede devolver nada (ver consumptionReturn).
+        val productCode:String = "",
+        val productQty:Int = 0
     )
     data class Attendance(val employeeId:String,val date:String,val startedAt:Long,val closedAt:Long,val closureReason:String="",val closureSource:String="",val completedWorkday:Boolean=false)
 
@@ -217,7 +226,7 @@ object EmployeePayroll {
      * yyyy-MM-dd) tampoco son falta (decisión del dueño 2026-12-01):
      * esos días no cuentan en la nómina.
      */
-    fun countAbsences(periodStartMillis:Long,createdAtMillis:Long,todayMillis:Long,workDaysOfWeek:Set<Int>,attendedDates:Set<String>,timeOffDates:Set<String>=emptySet(),firstShiftMillis:Long=0L):Int{
+    fun countAbsences(periodStartMillis:Long,createdAtMillis:Long,todayMillis:Long,workDaysOfWeek:Set<Int>,attendedDates:Set<String>,timeOffDates:Set<String> = emptySet(),firstShiftMillis:Long=0L):Int{
         val start=absenceStartMillis(createdAtMillis,firstShiftMillis)
         if(start<=0L)return 0
         val begin=maxOf(periodStartMillis,start)
@@ -334,14 +343,19 @@ object EmployeePayroll {
                 // descontarse de golpe.
                 // Sin marcador de entrega guardado: entregado (true),
                 // porque con la regla vieja el dinero ya salió al pedirlo.
-                if(st.isBlank())STATUS_APPROVED else st,x.optString("statusNote"),x.optBoolean("cashDelivered",true))
+                if(st.isBlank())STATUS_APPROVED else st,x.optString("statusNote"),x.optBoolean("cashDelivered",true),
+                // Producto del consumo (decisión del dueño 2026-12-02
+                // 11:22 CST): sin estos datos guardados no se sabría
+                // qué devolver si se rechaza. Un consumo de antes de
+                // este cambio no los trae: se leen vacíos.
+                x.optString("productCode"),x.optInt("productQty"))
             if(employeeId.isNullOrBlank()||e.employeeId==employeeId)add(e)
         }}}catch(_:Exception){emptyList()}
     }
     private fun saveEntries(c:Context,items:List<Entry>):Boolean{
         val a=JSONArray();items.forEach{e->a.put(JSONObject().put("id",e.id).put("employeeId",e.employeeId).put("employee",e.employee).put("type",e.type)
             .put("amountCents",e.amountCents).put("reason",e.reason).put("description",e.description).put("timestamp",e.timestamp)
-            .put("periodKey",e.periodKey).put("settled",e.settled).put("status",e.status).put("statusNote",e.statusNote).put("cashDelivered",e.cashDelivered))}
+            .put("periodKey",e.periodKey).put("settled",e.settled).put("status",e.status).put("statusNote",e.statusNote).put("cashDelivered",e.cashDelivered).put("productCode",e.productCode).put("productQty",e.productQty))}
         return prefs(c).edit().putString(ENTRIES,a.toString()).commit()
     }
     /**
@@ -421,7 +435,9 @@ object EmployeePayroll {
      * (corrección del dueño 2026-12-02 00:48 CST); si se rechaza,
      * no sale nada. En el consumo el producto ya salió del
      * inventario al pedirlo (ver PayrollActivities.consumptionForm):
-     * la autorización solo decide si se descuenta de la nómina.
+     * la autorización solo decide si se descuenta de la nómina; si
+     * se rechaza, el producto vuelve al inventario (decisión del
+     * dueño 2026-12-02 11:22 CST, ver SeneSyncCore).
      * Lógica pura, sin teléfono: se prueba sin Context.
      */
     data class NetBreakdown(
@@ -436,7 +452,7 @@ object EmployeePayroll {
         // descuentan todavía (dueño 2026-12-02 11:09 CST).
         val pendingConsumptionCents:Long = 0L
     )
-    fun payrollNetCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,workDaysOfWeek:Set<Int>,employeeId:String,createdAtMillis:Long?,attendance:List<Attendance>,entries:List<Entry>,weekStartMillis:Long,weekEndMillis:Long,nowMillis:Long,timeOffDates:Set<String>=emptySet()):NetBreakdown{
+    fun payrollNetCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,workDaysOfWeek:Set<Int>,employeeId:String,createdAtMillis:Long?,attendance:List<Attendance>,entries:List<Entry>,weekStartMillis:Long,weekEndMillis:Long,nowMillis:Long,timeOffDates:Set<String> = emptySet()):NetBreakdown{
         val gross=earnedSoFarCents(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStartMillis,nowMillis)
         val weekStart=dateKey(weekStartMillis);val weekEnd=dateKey(weekEndMillis)
         val attended=attendance.filter{it.employeeId==employeeId&&it.startedAt>0L}.map{it.date}.toSet()
@@ -524,9 +540,13 @@ object EmployeePayroll {
         // y nace en true. El producto del consumo sí sale del
         // inventario al pedirlo (lo hace la pantalla, ver
         // PayrollActivities.consumptionForm): la autorización solo
-        // decide si se descuenta de la nómina.
+        // decide si se descuenta de la nómina; si se rechaza, el
+        // producto vuelve al inventario (decisión del dueño
+        // 2026-12-02 11:22 CST). Por eso el código y la cantidad del
+        // producto se guardan en el registro: sin ellos no se sabría
+        // qué devolver al rechazar (ver consumptionReturn).
         val entry=Entry(UUID.randomUUID().toString(),cfg.employee,type,amountCents,reason.trim(),description.trim(),timestamp,periodKey(timestamp,cfg.payDay),false,employeeId,
-            STATUS_PENDING,"",type!=TYPE_LOAN)
+            STATUS_PENDING,"",type!=TYPE_LOAN,productCode,productQty)
         if(!saveEntries(c,entries(c)+entry))return null
         // Evento compacto [EC] para SeneAdmin (protocolo SYNC v1).
         if(type==TYPE_LOAN)SeneSync.emitLoan(c,entry.id,employeeId,amountCents,reason)
@@ -624,7 +644,9 @@ object EmployeePayroll {
      * Consumo (dueño 2026-12-02 11:09 CST): igual que el préstamo,
      * pero sin hablar de dinero entregado: el producto ya se llevó
      * el trabajador al pedirlo y la autorización solo decide si se
-     * descuenta de la nómina (ver NOTAS §10).
+     * descuenta de la nómina (ver NOTAS §10); si se rechaza, el
+     * producto vuelve al inventario (decisión del dueño 2026-12-02
+     * 11:22 CST).
      * - En espera: EN ESPERA DE AUTORIZACIÓN.
      * - Aprobada: APROBADA (se descuenta de la nómina).
      * - Rechazada: RECHAZADA (no se descuenta nada).
@@ -660,6 +682,23 @@ object EmployeePayroll {
      */
     fun cashCovers(cashCents:Long,amountCents:Long):Boolean=
         amountCents>0L&&cashCents>=amountCents
+    /**
+     * Qué hay que devolver al inventario si se rechaza este consumo
+     * (decisión del dueño 2026-12-02 11:22 CST). Pura, sin teléfono:
+     * se prueba sin Context. Devuelve el código y la cantidad que
+     * salieron del inventario al pedirlo, o null si no hay nada que
+     * devolver: no es un consumo, no se guardó el producto (un
+     * consumo pedido antes de este cambio no trae código ni cantidad)
+     * o la cantidad no es mayor que cero. Con null no se inventa
+     * nada: no se crea el producto ni se toca el inventario (ver
+     * SeneSyncCore.returnConsumptionStock).
+     */
+    fun consumptionReturn(e:Entry):Pair<String,Int>?{
+        if(e.type!=TYPE_CONSUMPTION)return null
+        val code=e.productCode.trim()
+        if(code.isBlank()||e.productQty<=0)return null
+        return code to e.productQty
+    }
     /**
      * Aplica la decisión del patrón a una solicitud en espera (camino
      * de vuelta, evento PR con R=S/N para un préstamo o CO con R=S/N

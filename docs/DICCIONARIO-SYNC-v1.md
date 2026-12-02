@@ -421,9 +421,18 @@ El empleado consumió `Q` unidades del producto `P` por `IMP`.
   curso (si se pidió y se autorizó en la misma semana, no se mueve
   nada). SeneAdmin no autoriza si la semana ya se pagó: ese bloqueo
   vive del lado SeneAdmin.
-- Si se rechaza, el producto NO vuelve solo al inventario: el
-  trabajador ya se lo llevó al pedirlo. Solo no se descuenta nada
-  en nómina (ver NOTAS §10 del paquete de autorización).
+- Si se rechaza, el producto VUELVE al inventario (decisión del
+  dueño 2026-12-02 11:22 CST): VENTAS devuelve la misma cantidad
+  del mismo producto que salió al pedirlo (el código y la cantidad
+  quedan guardados en el registro del consumo al pedirlo). Solo se
+  devuelve cuando el consumo pasa de PENDIENTE a RECHAZADO: si la
+  misma decisión baja dos veces, la segunda no devuelve nada. Si el
+  producto ya no está en el inventario (se borró después de pedir
+  el consumo), no se crea ningún producto: el rechazo queda
+  guardado igual y el stock queda como estaba. Un consumo pedido
+  antes de este cambio no guardó el producto, así que tampoco se
+  puede devolver nada. Además de volver el producto, no se
+  descuenta nada en nómina.
 
 ### NP — Pago de nómina
 
@@ -772,7 +781,9 @@ confirmación y consulta local en vivo.
   consumo (es producto, no dinero) y su decisión nunca queda en
   espera por caja. El producto sale del inventario al pedirlo, no
   al autorizar: la autorización solo decide el descuento en nómina,
-  y si se rechaza el producto no vuelve solo al inventario. Un
+  y si se rechaza el producto vuelve al inventario (decisión del
+  dueño 2026-12-02 11:22 CST: misma cantidad del mismo producto;
+  si el producto ya no está, no se crea ninguno). Un
   consumo autorizado tarde se mueve al ciclo en curso, igual que
   un préstamo. OJO: la APK con este cambio debe estar instalada
   ANTES de que SeneAdmin empiece a mandar decisiones CO, igual que
