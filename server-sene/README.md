@@ -25,6 +25,12 @@ El código del Worker está en `server-sene/worker.js`. Está preparado para el 
 - `POST /requests`: registra activación o renovación, genera folio y código de un solo uso y notifica a Telegram.
 - `POST /redeem`: valida el código y activa 30 días.
 - `POST /subscription/status`: comprueba que la instalación tenga suscripción vigente.
+- `POST /sync/upload`: recibe un paquete [SYNC] (VENTAS→SeneAdmin o SeneAdmin→VENTAS) y lo guarda pendiente.
+- `POST /sync/pending`: SeneAdmin pide los pendientes VENTAS→SeneAdmin.
+- `POST /sync/pending-ventas`: SENE VENTAS pide los pendientes SENEADMIN→VENTAS (cambios de perfil).
+- `POST /sync/ack`: confirma los eventos guardados (o marca error).
+- `POST /sync/status`: VENTAS pregunta qué confirmó SeneAdmin de sus envíos.
+- `POST /sync/register-push`: registra el token FCM de una app (`app`: `SENEADMIN` o `VENTAS`) para el aviso instantáneo.
 
 ## Datos que espera la APK
 
