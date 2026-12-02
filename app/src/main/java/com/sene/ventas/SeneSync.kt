@@ -132,6 +132,222 @@ object SeneSyncCore {
      * fecha de creación en milisegundos epoch. TEL y PUE se omiten
      * si están vacíos (buildEvent no escribe campos vacíos).
      */
+
+    // ---------- Camino inverso: paquetes que bajan de SeneAdmin (punto 6) ----------
+
+    /** Paquete [SYNC] inverso interpretado (FROM=SENEADMIN, TO=VENTAS). */
+    data class ReversePackage(
+        val version: Int,
+        val installationId: String,
+        val batch: String,
+        val events: List<Map<String, String>>
+    )
+
+    /**
+     * Campos CLAVE=valor de una línea [EC]. Null si no es una línea
+     * [EC] válida (sin ID o sin T, o con un campo sin =). Pura.
+     */
+    fun parseEventFields(line: String): Map<String, String>? {
+        val t = line.trim()
+        if (!t.startsWith("[EC]")) return null
+        val out = mutableMapOf<String, String>()
+        for (part in t.removePrefix("[EC]").trim().split("|")) {
+            val eq = part.indexOf("=")
+            if (eq <= 0) return null
+            out[part.substring(0, eq).trim()] = part.substring(eq + 1)
+        }
+        if (out["ID"].isNullOrBlank() || out["T"].isNullOrBlank()) return null
+        return out
+    }
+
+    /**
+     * Interpreta un paquete [SYNC] que baja de SeneAdmin. Null si no
+     * es válido: debe empezar con [SYNC] y terminar con [/SYNC], traer
+     * V=1, FROM=SENEADMIN, TO=VENTAS, INST y BATCH, y N debe coincidir
+     * con la cantidad de eventos [EC] (cada uno con ID y T). Pura.
+     */
+    fun parseSyncPackage(text: String): ReversePackage? {
+        val lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        val first = lines.indexOfFirst { it.trim().isNotEmpty() }
+        if (first < 0 || lines[first].trim() != "[SYNC]") return null
+        var last = lines.size - 1
+        while (last > first && lines[last].trim().isEmpty()) last--
+        if (lines[last].trim() != "[/SYNC]") return null
+        var version = -1
+        var from = ""
+        var to = ""
+        var inst = ""
+        var batch = ""
+        var n = -1
+        val events = mutableListOf<Map<String, String>>()
+        for (i in first + 1 until last) {
+            val line = lines[i].trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("[EC]")) {
+                val fields = parseEventFields(line) ?: return null
+                events.add(fields)
+                continue
+            }
+            val eq = line.indexOf("=")
+            if (eq <= 0) return null
+            when (line.substring(0, eq).trim()) {
+                "V" -> version = line.substring(eq + 1).trim().toIntOrNull() ?: -1
+                "FROM" -> from = line.substring(eq + 1).trim()
+                "TO" -> to = line.substring(eq + 1).trim()
+                "INST" -> inst = line.substring(eq + 1).trim()
+                "BATCH" -> batch = line.substring(eq + 1).trim()
+                "N" -> n = line.substring(eq + 1).trim().toIntOrNull() ?: -1
+            }
+        }
+        if (version != DICT_VERSION) return null
+        if (from != "SENEADMIN" || to != "VENTAS") return null
+        if (inst.isBlank() || batch.isBlank()) return null
+        if (n != events.size) return null
+        return ReversePackage(version, inst, batch, events)
+    }
+
+    /**
+     * "4800.00" -> 480000, "4800" -> 480000, "48.5" -> 4850. Null si no
+     * es dinero válido (letras, más de 2 decimales, vacío). Pura.
+     */
+    fun parseMoneyCentsStrict(value: String): Long? {
+        val v = value.trim()
+        if (!Regex("^\\d+(\\.\\d{1,2})?$").matches(v)) return null
+        val parts = v.split(".")
+        val pesos = parts[0].toLongOrNull() ?: return null
+        if (pesos < 0L || pesos > 100000000L) return null
+        val cents = if (parts.size == 2) (parts[1] + "00").substring(0, 2).toLong() else 0L
+        return pesos * 100 + cents
+    }
+
+    /**
+     * "2,3,4,5,6" -> setOf(2,3,4,5,6). Null si hay un número fuera de
+     * 1..7 o no numérico. Pura.
+     */
+    fun parseDaySet(value: String): Set<Int>? {
+        if (value.isBlank()) return null
+        val out = mutableSetOf<Int>()
+        for (part in value.split(",")) {
+            val n = part.trim().toIntOrNull() ?: return null
+            if (n !in 1..7) return null
+            out.add(n)
+        }
+        return out
+    }
+
+    /** Resultado de aplicar un TR inverso. */
+    data class ReverseApply(val ok: Boolean, val reason: String = "")
+
+    /**
+     * Aplica un TR que llegó de SeneAdmin (camino inverso, punto 6).
+     *
+     * Reglas (diccionario v1 §6 TR, dirección inversa):
+     * - EMP es obligatorio y debe ser un perfil que ya existe en VENTAS:
+     *   un TR inverso NUNCA crea perfiles.
+     * - Lo que viene omitido se conserva: NOM, TEL, PUE, SUE, DIA, HOR,
+     *   DLAB, FCH, HE, HX, TOL, PSL/PPH y VAC/PER solo cambian si vienen.
+     * - FCH solo se pone si el perfil no tenía fecha (createdAt<=0):
+     *   nunca se reescribe la fecha original.
+     * - El PIN solo cambia si vienen PSL y PPH juntos y válidos (sal 32
+     *   hex, hash 64 hex): se guarda el par tal cual, sin conocer el PIN
+     *   en claro. Uno solo, o inválido, es ERROR.
+     * - VAC/PER: si viene al menos uno de los dos, la lista aprobada de
+     *   ese trabajador se reemplaza por la que trae el TR (lista
+     *   completa; lo que no viene deja de estar aprobado). Si no viene
+     *   ninguno, se conserva la lista guardada.
+     * - La nómina solo se toca si viene SUE, DIA, HOR o DLAB. Si no hay
+     *   configuración guardada y falta SUE o DLAB, es ERROR.
+     * - Todo se valida antes de aplicar nada; si algo no es válido, no
+     *   se aplica nada y el evento va en ERROR (el servidor no lo vuelve
+     *   a mandar). Reaplicar el mismo TR deja lo mismo (idempotente).
+     */
+    fun applyReverseProfile(c: Context, fields: Map<String, String>): ReverseApply {
+        val app = c.applicationContext
+        val emp = fields["EMP"]?.trim() ?: ""
+        if (emp.isBlank()) return ReverseApply(false, "sin EMP")
+        val profile = WorkerProfiles.all(app).firstOrNull { it.id == emp }
+            ?: return ReverseApply(false, "trabajador no existe en VENTAS")
+        // ---- Validar todo antes de aplicar nada ----
+        val sue = fields["SUE"]?.let { parseMoneyCentsStrict(it) }
+        if (fields.containsKey("SUE") && sue == null) return ReverseApply(false, "SUE inválido")
+        val dia = fields["DIA"]?.toIntOrNull()?.takeIf { it in 1..7 }
+        if (fields.containsKey("DIA") && dia == null) return ReverseApply(false, "DIA inválido")
+        val hor = fields["HOR"]?.toIntOrNull()?.takeIf { it in 1..24 }
+        if (fields.containsKey("HOR") && hor == null) return ReverseApply(false, "HOR inválido")
+        val dlab = fields["DLAB"]?.let { parseDaySet(it) }
+        if (fields.containsKey("DLAB") && (dlab == null || dlab.isEmpty())) return ReverseApply(false, "DLAB inválido")
+        val fch = fields["FCH"]?.toLongOrNull()?.takeIf { it > 0 }
+        if (fields.containsKey("FCH") && fch == null) return ReverseApply(false, "FCH inválido")
+        val he = fields["HE"]?.trim()?.takeIf { it.isNotBlank() }
+        val hx = fields["HX"]?.trim()?.takeIf { it.isNotBlank() }
+        val tol = fields["TOL"]?.toIntOrNull()
+        if (he != null && !WorkerScheduleStore.isHourMinute(he)) return ReverseApply(false, "HE inválida")
+        if (hx != null && !WorkerScheduleStore.isHourMinute(hx)) return ReverseApply(false, "HX inválida")
+        if (tol != null && tol !in 0..120) return ReverseApply(false, "TOL inválido")
+        if (he != null && hx != null && he >= hx) return ReverseApply(false, "HE debe ser antes que HX")
+        val pinSalt = fields["PSL"]?.trim()?.takeIf { it.isNotBlank() }
+        val pinHash = fields["PPH"]?.trim()?.takeIf { it.isNotBlank() }
+        val hasPin = pinSalt != null || pinHash != null
+        if (hasPin && !WorkerProfiles.isPinPairValid(pinSalt ?: "", pinHash ?: "")) {
+            return ReverseApply(false, "par PIN inválido")
+        }
+        // ---- Aplicar ----
+        val name = fields["NOM"]?.trim()?.takeIf { it.isNotBlank() }
+        val phone = fields["TEL"]?.trim()?.takeIf { it.isNotBlank() }
+        val role = fields["PUE"]?.trim()?.takeIf { it.isNotBlank() }
+        if (name != null || phone != null || fch != null) {
+            if (!WorkerProfiles.updateDetails(app, emp, name, phone, fch)) {
+                return ReverseApply(false, "no se pudo guardar el perfil")
+            }
+        }
+        if (role != null && !WorkerProfiles.updateRole(app, emp, role)) {
+            return ReverseApply(false, "no se pudo guardar el puesto")
+        }
+        if (hasPin && !WorkerProfiles.applyPinHash(app, emp, pinSalt!!, pinHash!!)) {
+            return ReverseApply(false, "no se pudo guardar el PIN")
+        }
+        if (sue != null || dia != null || hor != null || dlab != null) {
+            val oldCfg = EmployeePayroll.config(app, emp)
+            val cfg = if (oldCfg != null) {
+                oldCfg.copy(
+                    employee = name ?: oldCfg.employee,
+                    dailyHours = hor ?: oldCfg.dailyHours,
+                    weeklySalaryCents = sue ?: oldCfg.weeklySalaryCents,
+                    payDay = dia ?: oldCfg.payDay,
+                    workDaysOfWeek = dlab ?: oldCfg.workDaysOfWeek
+                )
+            } else {
+                if (sue == null || dlab == null) {
+                    return ReverseApply(false, "sin SUE o DLAB para crear la nómina")
+                }
+                EmployeePayroll.Config(
+                    employee = name ?: profile.name,
+                    dailyHours = hor ?: 8,
+                    weeklySalaryCents = sue,
+                    workDays = dlab.size,
+                    restDay = EmployeePayroll.restDaysOfWeek(dlab).firstOrNull() ?: java.util.Calendar.SUNDAY,
+                    payDay = dia ?: java.util.Calendar.SATURDAY,
+                    workDaysOfWeek = dlab,
+                    employeeId = emp,
+                    createdAt = fch ?: profile.createdAt
+                )
+            }
+            if (!EmployeePayroll.saveConfig(app, cfg)) {
+                return ReverseApply(false, "no se pudo guardar la nómina")
+            }
+        }
+        // El horario solo se guarda (VENTAS hoy no calcula retardos); si
+        // viene incompleto y no había nada guardado, se ignora sin fallar
+        // el TR: lo importante es el perfil.
+        if (he != null || hx != null || tol != null) {
+            WorkerScheduleStore.save(app, emp, he, hx, tol)
+        }
+        if (fields.containsKey("VAC") || fields.containsKey("PER")) {
+            WorkerTimeOff.replaceForWorker(app, emp, WorkerTimeOffCore.desdeCamposTr(fields))
+        }
+        return ReverseApply(true)
+    }
+
     fun workerProfileFields(
         employeeId: String, name: String, phone: String, salaryCents: Long,
         payDay: Int, dailyHours: Int, workDaysOfWeek: Set<Int>, createdAt: Long, role: String
