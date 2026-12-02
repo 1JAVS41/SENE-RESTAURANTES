@@ -1022,12 +1022,14 @@ async function syncUpload(request, env) {
   return json({ ok: true, batch: parsed.header.BATCH, received, stored, duplicates: received - stored });
 }
 
-// POST /sync/pending { installation_id, limit? }
-// Devuelve los pendientes de esa instalación ordenados por created_at ASC,
-// reconstruidos como paquete [SYNC]. BATCH = contador de pull de sync_state
-// (se incrementa por cada pull no vacío). Sin pendientes:
+// POST /sync/pending { installation_id, limit? } — SeneAdmin pide los
+// pendientes VENTAS→SeneAdmin. POST /sync/pending-ventas — VENTAS pide
+// los pendientes SENEADMIN→VENTAS. Devuelve los pendientes de esa
+// instalación ordenados por created_at ASC, reconstruidos como paquete
+// [SYNC]. BATCH = contador de pull de sync_state (se incrementa por cada
+// pull no vacío; lo comparten ambas direcciones). Sin pendientes:
 // { ok: true, batch: null, count: 0, package: null }.
-async function syncPending(request, env) {
+async function syncPending(request, env, direction = "VENTAS") {
   let body;
 
   try {
@@ -1050,11 +1052,13 @@ async function syncPending(request, env) {
   if (!Number.isSafeInteger(limit) || limit < 1) limit = 100;
   if (limit > 500) limit = 500;
 
-  // Solo la dirección VENTAS→SeneAdmin: las filas viejas (direction NULL)
-  // son todas de esa dirección. Los paquetes inversos los pide VENTAS
-  // con POST /sync/pending-ventas.
+  // Solo la dirección pedida: las filas viejas (direction NULL) son
+  // todas VENTAS→SeneAdmin, así que solo aparecen en /sync/pending.
+  const dirFilter = direction === "SENEADMIN"
+    ? "direction='SENEADMIN'"
+    : "(direction='VENTAS' OR direction IS NULL)";
   const rows = await env.DB.prepare(
-    "SELECT event_id, ec FROM sync_events WHERE installation_id=? AND status='pending' AND (direction='VENTAS' OR direction IS NULL) ORDER BY created_at ASC, event_id ASC LIMIT ?"
+    "SELECT event_id, ec FROM sync_events WHERE installation_id=? AND status='pending' AND " + dirFilter + " ORDER BY created_at ASC, event_id ASC LIMIT ?"
   ).bind(installationId, limit).all();
 
   const pending = rows?.results || [];
@@ -1074,7 +1078,9 @@ async function syncPending(request, env) {
   ).bind(installationId, next, nowIso()).run();
 
   const batch = String(next).padStart(6, "0");
-  const lines = ["[SYNC]", "V=1", "FROM=VENTAS", "TO=SENEADMIN",
+  const from = direction === "SENEADMIN" ? "SENEADMIN" : "VENTAS";
+  const to = direction === "SENEADMIN" ? "VENTAS" : "SENEADMIN";
+  const lines = ["[SYNC]", "V=1", "FROM=" + from, "TO=" + to,
     "INST=" + installationId, "BATCH=" + batch, "N=" + pending.length];
 
   for (const row of pending) lines.push(row.ec);
@@ -1401,6 +1407,7 @@ export default {
       if (request.method === "POST" && url.pathname === "/sync/upload") return await syncUpload(request, env);
       if (request.method === "POST" && url.pathname === "/sync/register-push") return await syncRegisterPush(request, env);
       if (request.method === "POST" && url.pathname === "/sync/pending") return await syncPending(request, env);
+      if (request.method === "POST" && url.pathname === "/sync/pending-ventas") return await syncPending(request, env, "SENEADMIN");
       if (request.method === "POST" && url.pathname === "/sync/ack") return await syncAck(request, env);
       if (request.method === "POST" && url.pathname === "/sync/status") return await syncStatus(request, env);
       return json({ ok: false, error: "RUTA_NO_ENCONTRADA" }, 404);
