@@ -700,6 +700,9 @@ async function transferAccountDevice(request, env) {
       "UPDATE push_tokens SET installation_id=? WHERE installation_id=?"
     ).bind(installationId, oldInstallationId).run();
     await db.prepare(
+      "UPDATE push_tokens_ventas SET installation_id=? WHERE installation_id=?"
+    ).bind(installationId, oldInstallationId).run();
+    await db.prepare(
       "UPDATE sync_state SET installation_id=? WHERE installation_id=?"
     ).bind(installationId, oldInstallationId).run();
   } catch (error) {
@@ -1131,8 +1134,12 @@ async function syncAck(request, env) {
     });
   }
 
+  // Si quien confirma indica su dirección (VENTAS lo hace con
+  // direction:"SENEADMIN"), el conteo solo cubre esa dirección.
+  const ackDir = typeof body.direction === "string" && body.direction === "SENEADMIN" ? "SENEADMIN" : null;
   const pendingRow = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM sync_events WHERE installation_id=? AND status='pending'"
+    "SELECT COUNT(*) AS n FROM sync_events WHERE installation_id=? AND status='pending'" +
+    (ackDir === "SENEADMIN" ? " AND direction='SENEADMIN'" : "")
   ).bind(installationId).first();
 
   return json({ ok: true, batch, acked, still_pending: Number(pendingRow?.n) || 0 });
@@ -1167,8 +1174,12 @@ const FCM_TOKEN_URL = "https://oauth2.googleapis.com/token";
 // Access token de FCM en memoria (módulo): se reutiliza hasta que caduca.
 let fcmAccess = null; // { token, expiresAtMs }
 
-// POST /sync/register-push { installation_id, fcm_token }
-// Guarda (o reemplaza) el token FCM de esa instalación. Responde { ok: true }.
+// POST /sync/register-push { installation_id, fcm_token, app? }
+// Guarda (o reemplaza) el token FCM de esa instalación para esa app
+// (app: "SENEADMIN" por omisión — la app vieja no lo manda — o "VENTAS").
+// Cada app tiene su propio token: el de VENTAS vive en push_tokens_ventas
+// para no pisar el de SeneAdmin (comparten installation_id).
+// Responde { ok: true }.
 async function syncRegisterPush(request, env) {
   let body;
 
@@ -1180,6 +1191,7 @@ async function syncRegisterPush(request, env) {
 
   let installationId = typeof body.installation_id === "string" ? body.installation_id.trim() : "";
   const fcmToken = typeof body.fcm_token === "string" ? body.fcm_token.trim() : "";
+  const app = typeof body.app === "string" && body.app.trim() === "VENTAS" ? "VENTAS" : "SENEADMIN";
 
   if (!validText(installationId, 20, 100) || fcmToken.length === 0 || fcmToken.length > 4096) {
     return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
@@ -1193,9 +1205,15 @@ async function syncRegisterPush(request, env) {
 
   if (auth.error) return auth.error;
 
-  await env.DB.prepare(
-    "INSERT INTO push_tokens (installation_id, fcm_token, updated_at) VALUES (?,?,?) ON CONFLICT(installation_id) DO UPDATE SET fcm_token=excluded.fcm_token, updated_at=excluded.updated_at"
-  ).bind(installationId, fcmToken, nowIso()).run();
+  if (app === "VENTAS") {
+    await env.DB.prepare(
+      "INSERT INTO push_tokens_ventas (installation_id, fcm_token, updated_at) VALUES (?,?,?) ON CONFLICT(installation_id) DO UPDATE SET fcm_token=excluded.fcm_token, updated_at=excluded.updated_at"
+    ).bind(installationId, fcmToken, nowIso()).run();
+  } else {
+    await env.DB.prepare(
+      "INSERT INTO push_tokens (installation_id, fcm_token, updated_at) VALUES (?,?,?) ON CONFLICT(installation_id) DO UPDATE SET fcm_token=excluded.fcm_token, updated_at=excluded.updated_at"
+    ).bind(installationId, fcmToken, nowIso()).run();
+  }
 
   return json({ ok: true });
 }
