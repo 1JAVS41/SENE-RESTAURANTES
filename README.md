@@ -2,6 +2,7 @@
 
 Página pública donde los clientes descargan la app **SENE VENTAS** y ven el video
 de cómo funciona. Vive en https://sene-ventas.pages.dev (Cloudflare Pages, plan gratis).
+Desplegada 2026-12-03.
 
 ## Archivos
 
