@@ -7,7 +7,9 @@ de cómo funciona. Vive en https://sene-ventas.pages.dev (Cloudflare Pages, plan
 
 - `index.html` — la página (diseño C "Llamativa", elegido por el dueño).
 - `build.sh` — el build de Cloudflare Pages descarga el APK y el video desde los
-  enlaces públicos de Muse y verifica que sean los archivos correctos por tamaño.
+  enlaces públicos de Muse, verifica que sean los archivos correctos por tamaño
+  y los deja junto con la página en `public/`. Eso es lo único que se publica;
+  el código de la app NO sale en el sitio.
 - `SENE-VENTAS.apk` y `sene-como-funciona-v4.mp4` — NO están en el repo (son
   binarios). El build los descarga y los publica junto con la página, así el botón
   de descarga y el video salen del mismo sitio.
