@@ -47,7 +47,7 @@ El código del Worker está en `server-sene/worker.js`. Está preparado para el 
 - El código es de un solo uso y se almacena como hash en D1.
 - La suscripción comienza al validar el código y dura 30 días.
 - La renovación del mismo dispositivo suma 30 días a la fecha de vencimiento vigente.
-- El responsable verifica el pago manualmente y comparte el código recibido por Telegram solo después de confirmar el depósito.
+- El pago se hace con tarjeta por el enlace de Stripe y se verifica en Stripe; el QR se entrega por WhatsApp solo después de confirmar el pago.
 - El nombre del negocio es único; cada negocio queda vinculado a una sola instalación y cada instalación solo puede registrar un negocio.
 - Una instalación no puede crear otra solicitud mientras tenga una solicitud pendiente dentro de las 48 horas.
 

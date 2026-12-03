@@ -100,7 +100,7 @@ class AccountLoginActivity : Activity() {
             text = "Con el QR no escribes nada: se transfiere tu licencia a este teléfono."
             textSize = 13f; gravity = Gravity.CENTER; setTextColor(SENE_MUTED); setPadding(0, dp(2), 0, dp(6))
         })
-        root.addView(action("YA REALICÉ EL PAGO", false) {
+        root.addView(action("PAGAR", false) {
             startActivity(android.content.Intent(this, PaymentInfoActivity::class.java)
                 .putExtra("folio", ActivationApi.pendingFolio(this))
                 .putExtra("amount_cents", ActivationApi.pendingAmount(this)))

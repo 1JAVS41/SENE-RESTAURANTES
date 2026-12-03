@@ -1,9 +1,6 @@
 package com.sene.ventas
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -25,6 +22,13 @@ class PaymentInfoActivity : Activity() {
             cornerRadius = dp(radius).toFloat()
             if (stroke != 0) setStroke(dp(1), stroke)
         }
+
+    // Enlaces de pago con tarjeta (Stripe): licencia nueva $299 y renovación $100.
+    private fun stripeLinkFor(amountCents: Int): String? = when (amountCents) {
+        29900 -> "https://buy.stripe.com/7sY14m23Rdl5abweJt0VO00"
+        10000 -> "https://buy.stripe.com/fZu7sK37VgxhcjE1WH0VO01"
+        else -> null
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,59 +53,12 @@ class PaymentInfoActivity : Activity() {
             setTextColor(Color.WHITE)
         })
         header.addView(TextView(this).apply {
-            text = "Instrucciones de pago"
+            text = "Paga con tarjeta"
             textSize = 19f
             setTextColor(Color.WHITE)
             setPadding(0, dp(5), 0, 0)
         })
         root.addView(header)
-        root.addView(TextView(this).apply {
-            text = "Realiza tu pago mediante transferencia bancaria o depósito con los siguientes datos:"
-            textSize = 16f
-            gravity = Gravity.CENTER
-            setTextColor(GREEN_DARK)
-            setPadding(dp(8), dp(18), dp(8), dp(14))
-        })
-
-        fun copyRow(label: String, value: String) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(10), dp(10), dp(10))
-                background = rounded(Color.WHITE, 14, SENE_BORDER)
-            }
-            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            texts.addView(TextView(this).apply {
-                text = label
-                textSize = 14f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(GREEN_DARK)
-            })
-            texts.addView(TextView(this).apply {
-                text = value
-                textSize = 16f
-                typeface = Typeface.create("sans-serif", Typeface.BOLD)
-                setTextColor(SENE_TEXT)
-            })
-            row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(Button(this).apply {
-                text = "COPIAR"
-                isAllCaps = false
-                textSize = 13f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.WHITE)
-                background = rounded(GREEN_MAIN, 12)
-                setPadding(dp(9), dp(5), dp(9), dp(5))
-                setOnClickListener {
-                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
-                    Toast.makeText(this@PaymentInfoActivity, "$label copiado", Toast.LENGTH_SHORT).show()
-                }
-            }, LinearLayout.LayoutParams(dp(104), dp(48)))
-            val params = LinearLayout.LayoutParams(-1, -2)
-            params.bottomMargin = dp(10)
-            root.addView(row, params)
-        }
 
         val folio = intent.getStringExtra("folio") ?: ActivationApi.pendingFolio(this)
         val amountCents = intent.getIntExtra("amount_cents", ActivationApi.pendingAmount(this))
@@ -114,41 +71,28 @@ class PaymentInfoActivity : Activity() {
                 setTextColor(GREEN_DARK)
                 setPadding(dp(12), dp(13), dp(12), dp(13))
                 background = rounded(Color.WHITE, 14, SENE_BORDER)
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) }
             })
         }
 
-        copyRow("Titular", "JUAN ANTONIO VAZQUEZ")
-        copyRow("Banco", "BBVA")
-        copyRow("CLABE", "012180015267857481")
-        copyRow("WhatsApp para comprobante", "3325142147")
-
-        root.addView(TextView(this).apply {
-            text = "Envía tu comprobante de pago por WhatsApp al número indicado."
-            textSize = 14f
-            gravity = Gravity.CENTER
-            setTextColor(SENE_TEXT)
-            setPadding(dp(8), dp(6), dp(8), dp(12))
-        })
-        val sendReceipt = Button(this).apply {
-            text = "ENVIAR COMPROBANTE POR WHATSAPP"
+        val payButton = Button(this).apply {
+            text = "PAGAR CON TARJETA"
             isAllCaps = false
-            textSize = 14f
+            textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             background = rounded(0xFF168B45.toInt(), 14)
             setOnClickListener {
-                val message = if (folio.isBlank()) {
-                    "Hola, envío mi comprobante de pago de SENE VENTAS."
-                } else {
-                    "Hola, envío mi comprobante de pago de SENE VENTAS. Folio: " + folio +
-                        ". Importe: $" + String.format(java.util.Locale.US, "%.2f", amountCents / 100.0) + " MXN."
+                val url = stripeLinkFor(amountCents)
+                if (url == null) {
+                    Toast.makeText(this@PaymentInfoActivity, "Importe no reconocido", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
                 }
-                val url = "https://wa.me/523325142147?text=" + Uri.encode(message)
                 try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                catch (_: Exception) { Toast.makeText(this@PaymentInfoActivity, "No se pudo abrir WhatsApp", Toast.LENGTH_LONG).show() }
+                catch (_: Exception) { Toast.makeText(this@PaymentInfoActivity, "No se pudo abrir el pago", Toast.LENGTH_LONG).show() }
             }
         }
-        root.addView(sendReceipt, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(8) })
+        root.addView(payButton, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(16); bottomMargin = dp(8) })
 
         root.addView(TextView(this).apply {
             text = "Cuando verifiquemos tu pago, te llegará tu QR por WhatsApp. Con ese QR activas tu licencia, sin escribir nada."

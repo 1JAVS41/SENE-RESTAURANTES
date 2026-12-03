@@ -109,7 +109,7 @@ class ActivationActivity : Activity() {
         root.addView(action("ACTIVAR CON CÓDIGO QR", false) {
             startActivity(Intent(this, QrConnectActivity::class.java))
         })
-        pending = action("YA REALICÉ EL PAGO", false) { openPayment() }
+        pending = action("PAGAR", false) { openPayment() }
         root.addView(pending)
         countdownLabel = TextView(this).apply {
             textSize = 14f
@@ -199,7 +199,7 @@ class ActivationActivity : Activity() {
         updateRequestFormLock()
         if (submit.isEnabled.not()) {
             AlertDialog.Builder(this).setTitle("SOLICITUD EN CURSO")
-                .setMessage("Ya tienes una solicitud activa. Para pedir otra tienes que esperar a que termine el contador de 48 horas. Usa YA REALICÉ EL PAGO para ver los datos de pago y enviar tu comprobante.")
+                .setMessage("Ya tienes una solicitud activa. Para pedir otra tienes que esperar a que termine el contador de 48 horas. Usa PAGAR para pagar con tarjeta.")
                 .setPositiveButton("ENTENDIDO", null).show()
             return
         }
@@ -231,7 +231,7 @@ class ActivationActivity : Activity() {
                     val amountText = String.format(java.util.Locale.US, "%.2f", amount / 100.0)
                     AlertDialog.Builder(this)
                         .setTitle("SOLICITUD REGISTRADA")
-                        .setMessage("Folio: $folio\nImporte: " + "$" + amountText + " MXN\n\nEnvía tu comprobante de pago. La administración SENE te hará llegar tus datos de acceso por WhatsApp una vez que envíes el comprobante de pago.")
+                        .setMessage("Folio: $folio\nImporte: " + "$" + amountText + " MXN\n\nPaga con tarjeta. Cuando verifiquemos tu pago, te llegará tu QR por WhatsApp.")
                         .setPositiveButton("CONTINUAR AL PAGO") { _, _ -> openPayment() }
                         .setNegativeButton("MÁS TARDE", null)
                         .show()
