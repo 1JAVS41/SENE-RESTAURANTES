@@ -11,23 +11,23 @@ set -euo pipefail
 # --- RELLENAR TRAS LAS COMPILACIONES (ver NOTAS.md) ---
 VENTAS_URL="https://muse.ai/files/1284051021449502/1175644301530757/os2xzk2hpgl26lk5gvl7ywyx/SENE-VENTAS-firmada.apk"
 ADMIN_URL="https://muse.ai/files/1284051021449502/2194941101908575/jtuhc98gha8y9c8pmxvhpm1h/SENE-ADMIN-firmada.apk"
-VIDEO_URL="https://muse.ai/files/1284051021449502/1194792562968987/tmms5n3q6xhkccnqsq56rq6r/sene-como-funciona-v5.mp4"
+VIDEO_URL="https://muse.ai/files/1284051021449502/1999353668110208/phmyygdkfi7mxrnp5i5s8q01/sene-como-funciona-v6.mp4"
 VENTAS_SIZE_EXPECTED=4523969
 ADMIN_SIZE_EXPECTED=5317415
-VIDEO_SIZE_EXPECTED=13279456
+VIDEO_SIZE_EXPECTED=13263820
 VENTAS_SHA256_EXPECTED="2f157e0b720a9f170acd5aeb550566862200624708dd188538d41f98646b4b86"
 ADMIN_SHA256_EXPECTED="b87b9812deed28f4ca4dbb61e6418d7e8d186de4a2ad3c68f382ef395c6503a5"
-VIDEO_SHA256_EXPECTED="bc782935ba6101807b15d1eca082985f52c279d5cd3383e6a5bcb36273c11d4b"
+VIDEO_SHA256_EXPECTED="316ace15b2c131ffe87144a79d853c7fa9d57811589973abadf3ab4273cc329f"
 
 mkdir -p public
 curl -sSL -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36" -o public/SENE-VENTAS.apk "$VENTAS_URL"
 curl -sSL -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36" -o public/SENE-ADMIN.apk "$ADMIN_URL"
-curl -sSL -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36" -o public/sene-como-funciona-v5.mp4 "$VIDEO_URL"
+curl -sSL -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36" -o public/sene-como-funciona-v6.mp4 "$VIDEO_URL"
 cp index.html public/index.html
 
 VENTAS_SIZE=$(stat -c%s public/SENE-VENTAS.apk)
 ADMIN_SIZE=$(stat -c%s public/SENE-ADMIN.apk)
-VIDEO_SIZE=$(stat -c%s public/sene-como-funciona-v5.mp4)
+VIDEO_SIZE=$(stat -c%s public/sene-como-funciona-v6.mp4)
 echo "VENTAS: $VENTAS_SIZE bytes (esperado $VENTAS_SIZE_EXPECTED)"
 echo "ADMIN: $ADMIN_SIZE bytes (esperado $ADMIN_SIZE_EXPECTED)"
 echo "Video: $VIDEO_SIZE bytes (esperado $VIDEO_SIZE_EXPECTED)"
@@ -37,7 +37,7 @@ echo "Video: $VIDEO_SIZE bytes (esperado $VIDEO_SIZE_EXPECTED)"
 
 VENTAS_SHA256=$(sha256sum public/SENE-VENTAS.apk | cut -d' ' -f1)
 ADMIN_SHA256=$(sha256sum public/SENE-ADMIN.apk | cut -d' ' -f1)
-VIDEO_SHA256=$(sha256sum public/sene-como-funciona-v5.mp4 | cut -d' ' -f1)
+VIDEO_SHA256=$(sha256sum public/sene-como-funciona-v6.mp4 | cut -d' ' -f1)
 echo "VENTAS sha256: $VENTAS_SHA256 (esperado $VENTAS_SHA256_EXPECTED)"
 echo "ADMIN sha256: $ADMIN_SHA256 (esperado $ADMIN_SHA256_EXPECTED)"
 echo "Video sha256: $VIDEO_SHA256 (esperado $VIDEO_SHA256_EXPECTED)"
@@ -59,5 +59,5 @@ names = zipfile.ZipFile('public/SENE.zip').namelist()
 assert names == ['SENE-VENTAS.apk', 'SENE-ADMIN.apk'], names
 print('SENE.zip creado con:', names)
 "
-file public/SENE.zip public/SENE-VENTAS.apk public/SENE-ADMIN.apk public/sene-como-funciona-v5.mp4
+file public/SENE.zip public/SENE-VENTAS.apk public/SENE-ADMIN.apk public/sene-como-funciona-v6.mp4
 ls -l public/
