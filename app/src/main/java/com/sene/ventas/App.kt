@@ -600,6 +600,7 @@ class InicioTurnoActivity:FragmentActivity(){
    if(savedTree!=null) saveTextBackup(this,savedTree,"SENE-VENTAS-INICIO",body,workerId,worker)
    else saveTextBackupLocal(this,"SENE-VENTAS-INICIO",body,workerId,worker)
    Store.saveShift(this,shift)
+   SeneNotifications.scheduleShiftEnd(this,shift)
    if(!EmployeePayroll.recordShiftStart(this,workerId,now))msg("Aviso: no se pudo guardar el registro de asistencia local.")
    // Apertura de caja [EC] CA: se envía luego luego al iniciar el turno.
    SeneSync.emitCashOpen(this,shift.optString("shiftId"),shift.optDouble("cash"),now)
@@ -763,7 +764,7 @@ class MainActivity:FragmentActivity(){
  private fun updateReportCountdown(){if(::lastSyncView.isInitialized)lastSyncView.text=SeneSync.lastSyncText(this);if(!::countdownView.isInitialized)return;val s=Store.shift(this)?:return;val remaining=(10800000L-(System.currentTimeMillis()-s.optLong("lastReport",System.currentTimeMillis()))).coerceAtLeast(0L);if(remaining==0L){countdownView.text="\u26A0 REPORTE PENDIENTE: GUARDA PARA CONTINUAR";countdownView.setTextColor(0xFFB3261E.toInt());sell.isEnabled=false;sell.alpha=0.45f}else{val total=remaining/1000;val hh=total/3600;val mm=(total%3600)/60;val ss=total%60;countdownView.text=String.format(Locale.US,"SIGUIENTE REPORTE EN: %02d:%02d:%02d",hh,mm,ss);countdownView.setTextColor(0xFF168B45.toInt())}}
  private fun due():Boolean{val s=Store.shift(this)?:return false;return System.currentTimeMillis()-s.optLong("lastReport",System.currentTimeMillis())>=10800000}
  override fun onCreate(b:Bundle?){super.onCreate(b);enforceLicenseGate(this){if(Store.shift(this)==null){startActivity(Intent(this,InicioTurnoActivity::class.java));finish();return@enforceLicenseGate};draw();h.post(lock);salesClockHandler.post(salesClockTick);refreshSalesInternetClock();if(intent.getBooleanExtra("admin_force_close",false))h.post{requestAdminForceClose()}}}
- override fun onResume(){super.onResume();if(::salesDeviceClock.isInitialized){enforceLicenseGate(this){};salesClockHandler.removeCallbacks(salesClockTick);salesClockHandler.post(salesClockTick)};if(::salesInternetClock.isInitialized)refreshSalesInternetClock();if(refreshAfterPatron){refreshAfterPatron=false;draw()}else if(::sell.isInitialized){if(due())h.post{showReportAlert()};h.post{checkScheduledWorkdayEnd()}}}
+ override fun onResume(){super.onResume();if(::salesDeviceClock.isInitialized){enforceLicenseGate(this){};salesClockHandler.removeCallbacks(salesClockTick);salesClockHandler.post(salesClockTick)};if(::salesInternetClock.isInitialized)refreshSalesInternetClock();if(refreshAfterPatron){refreshAfterPatron=false;draw()}else if(::sell.isInitialized){if(due())h.post{showReportAlert()};h.post{checkScheduledWorkdayEnd()};h.post{SeneNotifications.ensureShiftEndScheduled(this);SeneNotifications.flushPendingNotifications(this);SeneNotifications.maybeAskForNotificationPermission(this)}}}
  override fun onDestroy(){h.removeCallbacks(lock);salesClockHandler.removeCallbacks(salesClockTick);salesClockHandler.removeCallbacks(salesInternetClockTick);super.onDestroy()}
  private fun refreshSalesInternetClock(){
   salesInternetText="Consultando…"
@@ -906,6 +907,7 @@ class MainActivity:FragmentActivity(){
  override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
   super.onRequestPermissionsResult(requestCode,permissions,grantResults)
   if(requestCode==8201){if(grantResults.isNotEmpty()&&grantResults[0]==PackageManager.PERMISSION_GRANTED)showPrinterSetup()else msg("Se necesita permiso Bluetooth para mostrar impresoras vinculadas")}
+  if(requestCode==SeneNotifications.NOTIFICATION_PERMISSION_REQUEST){SeneNotifications.onNotificationPermissionResult(this,grantResults.isNotEmpty()&&grantResults[0]==PackageManager.PERMISSION_GRANTED)}
  }
  private fun beginTicketCorrection(){
   AlertDialog.Builder(this).setTitle("CORRECCIÓN DE VENTA")
@@ -1483,7 +1485,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
   val shift=Store.shift(this)
   if(final){
    // La salida de asistencia (AS) ya se registró en completeReport, antes de construir el paquete.
-   Store.saveShift(this,null);ticket.clear();startActivity(Intent(this,InicioTurnoActivity::class.java));finish()
+   SeneNotifications.cancelShiftEnd(this);Store.saveShift(this,null);ticket.clear();startActivity(Intent(this,InicioTurnoActivity::class.java));finish()
   } else if(shift!=null){
    shift.put("lastReport",System.currentTimeMillis()).put("reportCount",shift.optInt("reportCount",0)+1);Store.saveShift(this,shift);reportDialog?.dismiss();sell.isEnabled=true;sell.alpha=1f;updateReportCountdown();msg(if(packageSent)"Reporte guardado. Se envía solo al servidor." else "Reporte guardado en el teléfono. No había nada que enviar.")
   }

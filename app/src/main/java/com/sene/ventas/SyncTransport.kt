@@ -228,6 +228,22 @@ object SyncTransport {
                     SeneSyncCore.T_CONSUMPTION -> SeneSyncCore.applyConsumptionDecision(appContext, fields)
                     else -> SeneSyncCore.ReverseApply(false, "tipo no esperado en el camino inverso")
                 }
+                // Avisos (dueño 2026-12-03): si el patrón acaba de decidir
+                // sobre un préstamo o un consumo, avisarle al trabajador
+                // una sola vez. Sale cuando VENTAS se entera por este
+                // camino (al mandar un reporte o al abrir MIS SOLICITUDES);
+                // no es push: VENTAS no tiene FCM. Si la decisión llega
+                // en espera por caja (defer), no se avisa: sigue pendiente.
+                if (applied.ok) {
+                    val decisionType = fields["T"]
+                    if (decisionType == SeneSyncCore.T_LOAN || decisionType == SeneSyncCore.T_CONSUMPTION) {
+                        try {
+                            SeneSyncCore.parseDecision(fields)?.let { decision ->
+                                SeneNotifications.notifyDecision(appContext, decision.entryId, decisionType == SeneSyncCore.T_LOAN, decision.approved)
+                            }
+                        } catch (_: Exception) { }
+                    }
+                }
                 // Tres salidas: aplicado (OK), error (ERROR) o
                 // "todavía no" (en ninguna lista: el servidor lo
                 // vuelve a mandar solo en el próximo pull).
