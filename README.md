@@ -1,4 +1,4 @@
-# Página de descarga — SENE (descarga única)
+# Página de descarga — SENE (por separado y juntas)
 
 Página pública donde los clientes descargan las dos apps (**SENE VENTAS** y
 **SeneAdmin**) y ven el video de cómo funciona. Vive en
@@ -6,11 +6,13 @@ https://sene-ventas.pages.dev (Cloudflare Pages, plan gratis). Desplegada
 2026-12-03; SeneAdmin agregada 2026-12-03 (cada cliente lleva las dos APK
 para trabajar: VENTAS en la caja y SeneAdmin para el patrón).
 
-## Descarga única (orden del dueño 2026-12-03 20:55 CST)
+## Descarga por separado y juntas (orden del dueño 2026-12-04 23:35 CST: "Separado y ambas juntas")
 
-Los botones NO descargan las APK por separado: todos descargan **un solo
+La página ofrece las dos formas: el botón principal descarga **un solo
 archivo `SENE.zip`** que trae las dos APK adentro (`SENE-VENTAS.apk` y
-`SENE-ADMIN.apk`). El cliente abre el ZIP, saca las dos apps y las instala.
+`SENE-ADMIN.apk`), y además hay botones por separado para bajar solo
+**SENE VENTAS** (`SENE-VENTAS.apk`) o solo **SeneAdmin** (`SENE-ADMIN.apk`).
+El cliente elige: las dos juntas en el ZIP, o cada app por su lado.
 
 ## Archivos
 
@@ -18,8 +20,8 @@ archivo `SENE.zip`** que trae las dos APK adentro (`SENE-VENTAS.apk` y
 - `build.sh` — el build de Cloudflare Pages descarga las dos APK y el video
   desde los enlaces públicos de Muse, verifica que sean los archivos
   correctos por tamaño y por hash, crea `SENE.zip` con las dos APK y deja
-  todo junto con la página en `public/`. Eso es lo único que se publica; el
-  código de la app NO sale en el sitio.
+  las dos APK sueltas junto con la página en `public/`. Eso es lo único que
+  se publica; el código de la app NO sale en el sitio.
 - `SENE.zip`, `SENE-VENTAS.apk`, `SENE-ADMIN.apk` y
   `sene-como-funciona-v4.mp4` — NO están en el repo (son binarios). El build
   los descarga/crea y los publica junto con la página, así los botones de

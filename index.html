@@ -20,6 +20,9 @@ h1 .hl{color:#ffd400}
 .btn{display:inline-block;background:#ffd400;color:#0a4d24;font-weight:900;font-size:22px;padding:18px 40px;border-radius:999px;text-decoration:none;box-shadow:0 6px 0 #c79a00,0 10px 24px rgba(0,0,0,.35)}
 .btn:active{transform:translateY(3px);box-shadow:0 3px 0 #c79a00}
 .btn.small{font-size:17px;padding:12px 26px}
+.btn.ghost{background:#fff;color:#0a4d24;box-shadow:0 4px 0 #b9d9c0,0 8px 18px rgba(0,0,0,.25)}
+.sep-row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:12px}
+.sep-note{margin-top:16px;font-size:15px;color:#d8f0dd}
 .btnbar{position:fixed;left:0;right:0;bottom:0;z-index:50;background:#0a4d24;padding:10px 12px calc(10px + env(safe-area-inset-bottom));text-align:center;box-shadow:0 -4px 18px rgba(0,0,0,.3)}
 .btnbar .btn{display:block;max-width:480px;margin:0 auto}
 section{margin-top:38px;padding:0 16px}
@@ -78,6 +81,11 @@ footer .small{font-size:14px}
   <div class="badge">Primer mes <b>$299</b>, luego <b>$100</b> al mes. Paga con tarjeta.</div>
   <div><a class="btn" href="SENE.zip" download>DESCARGAR LAS DOS APK</a></div>
   <p class="small">La descarga incluye SENE VENTAS y SeneAdmin.</p>
+  <p class="sep-note">O descarga por separado:</p>
+  <div class="sep-row">
+    <a class="btn small ghost" href="SENE-VENTAS.apk" download>SENE VENTAS</a>
+    <a class="btn small ghost" href="SENE-ADMIN.apk" download>SeneAdmin</a>
+  </div>
 </header>
 <section>
   <h2>Antes y ahora</h2>

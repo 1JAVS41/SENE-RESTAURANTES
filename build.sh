@@ -1,21 +1,21 @@
 #!/bin/bash
 # Build de la página de descarga de SENE (Cloudflare Pages).
-# Descarga las dos APK NUEVAS (con avisos) y el video desde los enlaces
-# públicos de Muse, verifica que sean los archivos correctos por tamaño y
-# por hash, crea UN solo ZIP con las dos APK y lo deja junto con la página
+# Descarga las dos APK y el video desde los enlaces públicos de Muse,
+# verifica que sean los archivos correctos por tamaño y por hash, crea
+# UN ZIP con las dos APK y deja las dos APK sueltas junto con la página
 # en public/ (eso es lo único que se publica; el código de la app NO sale).
-# Los botones de la página descargan el ZIP, no las APK por separado
-# (orden del dueño 2026-12-03 20:55 CST).
+# La página ofrece las APK por separado Y juntas en un ZIP
+# (orden del dueño 2026-12-04 23:35 CST: "Separado y ambas juntas").
 set -euo pipefail
 
 # --- RELLENAR TRAS LAS COMPILACIONES (ver NOTAS.md) ---
-VENTAS_URL="https://muse.ai/files/1284051021449502/1175644301530757/os2xzk2hpgl26lk5gvl7ywyx/SENE-VENTAS-firmada.apk"
+VENTAS_URL="https://muse.ai/files/1284051021449502/2199070007672276/ivfr23d20mypbkklovbdltqx/SENE-VENTAS-nueva-2026-12-04.apk"
 ADMIN_URL="https://muse.ai/files/1284051021449502/2194941101908575/jtuhc98gha8y9c8pmxvhpm1h/SENE-ADMIN-firmada.apk"
 VIDEO_URL="https://muse.ai/files/1284051021449502/1999353668110208/phmyygdkfi7mxrnp5i5s8q01/sene-como-funciona-v6.mp4"
-VENTAS_SIZE_EXPECTED=4523969
+VENTAS_SIZE_EXPECTED=5279884
 ADMIN_SIZE_EXPECTED=5317415
 VIDEO_SIZE_EXPECTED=13263820
-VENTAS_SHA256_EXPECTED="2f157e0b720a9f170acd5aeb550566862200624708dd188538d41f98646b4b86"
+VENTAS_SHA256_EXPECTED="7633bfa1e71334d430771a74f271ba394d0f51e921e87f966780d8bc256c157d"
 ADMIN_SHA256_EXPECTED="b87b9812deed28f4ca4dbb61e6418d7e8d186de4a2ad3c68f382ef395c6503a5"
 VIDEO_SHA256_EXPECTED="316ace15b2c131ffe87144a79d853c7fa9d57811589973abadf3ab4273cc329f"
 
@@ -48,7 +48,9 @@ echo "Video sha256: $VIDEO_SHA256 (esperado $VIDEO_SHA256_EXPECTED)"
 python3 -c "import zipfile; zipfile.ZipFile('public/SENE-VENTAS.apk').testzip(); print('SENE-VENTAS.apk es un ZIP válido')"
 python3 -c "import zipfile; zipfile.ZipFile('public/SENE-ADMIN.apk').testzip(); print('SENE-ADMIN.apk es un ZIP válido')"
 
-# UN solo archivo con las dos APK (los botones descargan este ZIP).
+# UN archivo con las dos APK (el botón "DESCARGAR LAS DOS APK").
+# Las APK sueltas (SENE-VENTAS.apk y SENE-ADMIN.apk) ya quedaron en
+# public/ arriba, para los botones de descarga por separado.
 python3 -c "
 import zipfile
 z = zipfile.ZipFile('public/SENE.zip', 'w', zipfile.ZIP_DEFLATED)
