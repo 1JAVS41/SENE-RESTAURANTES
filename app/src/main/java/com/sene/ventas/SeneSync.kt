@@ -366,9 +366,10 @@ object SeneSyncCore {
                 return ReverseApply(false, "no se pudo guardar la nómina")
             }
         }
-        // El horario solo se guarda (VENTAS hoy no calcula retardos); si
-        // viene incompleto y no había nada guardado, se ignora sin fallar
-        // el TR: lo importante es el perfil.
+        // El horario se guarda y con él se calcula el retardo al iniciar
+        // el turno (WorkerScheduleStore.lateMinutes); si viene incompleto
+        // y no había nada guardado, se ignora sin fallar el TR: lo
+        // importante es el perfil.
         if (he != null || hx != null || tol != null) {
             WorkerScheduleStore.save(app, emp, he, hx, tol)
         }
@@ -895,10 +896,13 @@ object SeneSync {
             "D" to ticketId, "EMP" to employeeId))
     }
 
-    /** Apertura de caja: TUR=turno, INI=efectivo inicial contado. */
-    fun emitCashOpen(c: Context, shiftId: String, initial: Double, ts: Long): String? =
-        emit(c, SeneSyncCore.T_CASH_OPEN, ts, listOf(
-            "TUR" to shiftId, "INI" to SeneSyncCore.money(initial)))
+    /** Apertura de caja: TUR=turno, INI=efectivo inicial contado.
+     * TAR=minutos de retardo al iniciar el turno (solo si llegó tarde:
+     * lo que la hora real pasa de la hora de entrada más la tolerancia). */
+    fun emitCashOpen(c: Context, shiftId: String, initial: Double, ts: Long, lateMinutes: Int = 0): String? =
+        emit(c, SeneSyncCore.T_CASH_OPEN, ts, listOfNotNull(
+            "TUR" to shiftId, "INI" to SeneSyncCore.money(initial),
+            if (lateMinutes > 0) "TAR" to lateMinutes.toString() else null))
 
     /** Cierre de caja: TUR=turno, ESP=efectivo esperado, CON=efectivo contado (si se capturó). */
     fun emitCashClose(c: Context, shiftId: String, expected: Double, ts: Long, counted: Double? = null): String? =
@@ -906,10 +910,13 @@ object SeneSync {
             "TUR" to shiftId, "ESP" to SeneSyncCore.money(expected),
             counted?.let { "CON" to SeneSyncCore.money(it) }))
 
-    /** Entrada de asistencia: EMP, H=HH:mm, TUR=turno. */
-    fun emitAttendanceIn(c: Context, employeeId: String, shiftId: String, ts: Long): String? =
-        emit(c, SeneSyncCore.T_ATTENDANCE_IN, ts, listOf(
-            "EMP" to employeeId, "H" to SeneSyncCore.hourMinute(ts), "TUR" to shiftId))
+    /** Entrada de asistencia: EMP, H=HH:mm, TUR=turno.
+     * TAR=minutos de retardo al iniciar el turno (solo si llegó tarde:
+     * lo que la hora real pasa de la hora de entrada más la tolerancia). */
+    fun emitAttendanceIn(c: Context, employeeId: String, shiftId: String, ts: Long, lateMinutes: Int = 0): String? =
+        emit(c, SeneSyncCore.T_ATTENDANCE_IN, ts, listOfNotNull(
+            "EMP" to employeeId, "H" to SeneSyncCore.hourMinute(ts), "TUR" to shiftId,
+            if (lateMinutes > 0) "TAR" to lateMinutes.toString() else null))
 
     /** Salida de asistencia: EMP, H=HH:mm, TUR=turno, MOT=motivo de cierre. */
     fun emitAttendanceOut(c: Context, employeeId: String, shiftId: String, ts: Long, reason: String = ""): String? =

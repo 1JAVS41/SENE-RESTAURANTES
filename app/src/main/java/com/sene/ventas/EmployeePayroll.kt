@@ -144,18 +144,26 @@ object EmployeePayroll {
         val a=JSONArray();items.forEach{x->a.put(JSONObject().put("employeeId",x.employeeId).put("date",x.date).put("startedAt",x.startedAt).put("closedAt",x.closedAt).put("closureReason",x.closureReason).put("closureSource",x.closureSource).put("completedWorkday",x.completedWorkday))}
         return prefs(c).edit().putString(ATTENDANCE,a.toString()).commit()
     }
-    @Synchronized fun recordShiftStart(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):Boolean{
-        if(employeeId.isBlank())return false
+    /** Registra el inicio del turno y manda el marcaje de entrada (AE).
+     * Devuelve los minutos de retardo (>=0) o -1 si no se pudo guardar.
+     * El retardo se calcula con el horario fijo del trabajador (si lo
+     * tiene): lo que la hora real pasa de la hora de entrada más la
+     * tolerancia. Sin horario no hay retardo: 0. El retardo viaja en el
+     * AE (campo TAR) para que SeneAdmin lo muestre en el aviso de
+     * inicio de turno. */
+    @Synchronized fun recordShiftStart(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):Int{
+        if(employeeId.isBlank())return -1
+        val late=WorkerScheduleStore.get(c,employeeId)?.let{WorkerScheduleStore.lateMinutes(it,ts)}?:0
         val key=dateKey(ts);val all=attendance(c).toMutableList()
         // Si ya hay un turno abierto ese día, no se crea otro ni se manda
         // otro marcaje de entrada: es el mismo turno (por ejemplo, si se
         // tocó dos veces INICIAR TURNO). El segundo turno del día solo se
         // guarda cuando el anterior ya se cerró.
-        if(all.any{it.employeeId==employeeId&&it.date==key&&it.startedAt>0L&&it.closedAt==0L})return true
+        if(all.any{it.employeeId==employeeId&&it.date==key&&it.startedAt>0L&&it.closedAt==0L})return late
         all.add(Attendance(employeeId,key,ts,0L))
         val ok=saveAttendance(c,all)
-        if(ok)SeneSync.emitAttendanceIn(c,employeeId,Store.shift(c)?.optString("shiftId").orEmpty(),ts)
-        return ok
+        if(ok)SeneSync.emitAttendanceIn(c,employeeId,Store.shift(c)?.optString("shiftId").orEmpty(),ts,late)
+        return if(ok)late else -1
     }
     @Synchronized fun recordShiftEnd(c:Context,employeeId:String,ts:Long=System.currentTimeMillis(),reason:String="",source:String="",completedWorkday:Boolean=false):Boolean{
         if(employeeId.isBlank())return false

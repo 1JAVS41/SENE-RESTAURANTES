@@ -240,6 +240,12 @@ actuales. El nombre no cambia en VENTAS, por eso no viaja aquí.
 
 Apertura del turno `TUR` con `INI` de efectivo inicial contado.
 
+- `TAR`: minutos de retardo al iniciar el turno (opcional, solo si llegó
+  tarde). Se calcula en VENTAS con el horario fijo del trabajador (HE/TOL
+  del TR): lo que la hora real de inicio pasa de la hora de entrada más
+  la tolerancia. 0 o ausente = a tiempo. SeneAdmin lo muestra en el aviso
+  de inicio de turno. Sin horario no hay retardo: no se manda `TAR`.
+
 ### CC — Cierre de caja
 
 ```
@@ -264,6 +270,11 @@ Apertura del turno `TUR` con `INI` de efectivo inicial contado.
 ```
 
 - `H`: hora local `HH:mm` de la entrada (la hora real, nunca inventada).
+- `TAR`: minutos de retardo al iniciar el turno (opcional, solo si llegó
+  tarde). Mismo cálculo que en `CA`: hora real menos hora de entrada
+  (HE) menos tolerancia (TOL). 0 o ausente = a tiempo. SeneAdmin lo
+  muestra en el aviso de inicio de turno ("Mónica inició su turno 15
+  minutos tarde") y en su registro de asistencia.
 - El módulo de asistencias de SeneAdmin usa `AE`/`AS` para sus registros.
 
 ### AS — Asistencia: salida
@@ -480,7 +491,9 @@ El empleado consumió `Q` unidades del producto `P` por `IMP`.
 - `HE` / `HX` / `TOL`: horario del trabajador, solo lo manda SeneAdmin
   a VENTAS (opcional). `HE` = hora de entrada (HH:mm), `HX` = hora de
   salida (HH:mm), `TOL` = tolerancia en minutos (0 a 120). VENTAS lo
-  guarda; hoy no calcula retardos con él.
+  guarda y calcula con él el retardo al iniciar el turno: los minutos
+  que la hora real pasa de `HE` más `TOL` viajan en el `AE` y en el `CA`
+  (campo `TAR`, solo si llegó tarde).
 - `PSL` / `PPH`: cambio de PIN, solo lo manda SeneAdmin a VENTAS
   (opcional, siempre juntos). `PSL` = sal (32 hex), `PPH` = hash
   PBKDF2-HmacSHA256 del PIN (64 hex), el formato en que VENTAS guarda

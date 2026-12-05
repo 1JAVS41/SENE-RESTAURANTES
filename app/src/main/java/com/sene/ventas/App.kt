@@ -601,9 +601,11 @@ class InicioTurnoActivity:FragmentActivity(){
    else saveTextBackupLocal(this,"SENE-VENTAS-INICIO",body,workerId,worker)
    Store.saveShift(this,shift)
    SeneNotifications.scheduleShiftEnd(this,shift)
-   if(!EmployeePayroll.recordShiftStart(this,workerId,now))msg("Aviso: no se pudo guardar el registro de asistencia local.")
+   val lateMinutes=EmployeePayroll.recordShiftStart(this,workerId,now)
+   if(lateMinutes<0)msg("Aviso: no se pudo guardar el registro de asistencia local.")
    // Apertura de caja [EC] CA: se envía luego luego al iniciar el turno.
-   SeneSync.emitCashOpen(this,shift.optString("shiftId"),shift.optDouble("cash"),now)
+   // TAR: si llegó tarde, los minutos de retardo (0 = a tiempo).
+   SeneSync.emitCashOpen(this,shift.optString("shiftId"),shift.optDouble("cash"),now,lateMinutes.coerceAtLeast(0))
    // Perfiles registrados antes del evento TR: se reenvían al iniciar el turno
    // para que viajen sin tener que guardarlos uno por uno. SeneAdmin actualiza
    // por EMP, así que repetirlo no duplica nada.
@@ -617,7 +619,7 @@ class InicioTurnoActivity:FragmentActivity(){
     if(startSyncPackage!=null)SyncTransport.sendPackageBestEffort(this,startSyncPackage,startSyncInstallationId)
    }catch(_:Exception){}
    shiftStartReady=true
-   msg("Turno iniciado. Reporte guardado en el teléfono.")
+   msg(when{lateMinutes==1->"Turno iniciado. Llegaste 1 minuto tarde.";lateMinutes>1->"Turno iniciado. Llegaste $lateMinutes minutos tarde.";else->"Turno iniciado. Reporte guardado en el teléfono."})
    // Ir luego luego a la pantalla de trabajo: al cerrar el diálogo la
    // pantalla no vuelve a pasar por onResume, así que sin esto se quedaba
    // en INICIAR TURNO hasta minimizar la app.
