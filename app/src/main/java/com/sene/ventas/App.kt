@@ -753,7 +753,7 @@ class MainActivity:FragmentActivity(){
   }
   salesClockHandler.postDelayed(this,1000L)
  }}
- private val ticket=linkedMapOf<String,Int>();private var scanningTicketCorrection=false;private var correctionStage=0;private var correctionTicketId="";private var correctionAction="";private var correctionOriginalCode="";private lateinit var code:EditText;private lateinit var paid:EditText;private lateinit var ticketView:LinearLayout;private lateinit var totalView:TextView;private lateinit var sell:Button;private var searchQuery="";private var selectedCategory="Todos";private lateinit var gridContainer:LinearLayout;private lateinit var cartTitle:TextView;private lateinit var chipsRow:LinearLayout;private val h=Handler(Looper.getMainLooper())
+ private val ticket=linkedMapOf<String,Int>();private var scanningTicketCorrection=false;private var scanningLocateProduct=false;private var correctionStage=0;private var correctionTicketId="";private var correctionAction="";private var correctionOriginalCode="";private lateinit var code:EditText;private lateinit var paid:EditText;private lateinit var ticketView:LinearLayout;private lateinit var totalView:TextView;private lateinit var sell:Button;private var searchQuery="";private var selectedCategory="Todos";private lateinit var gridContainer:LinearLayout;private lateinit var cartTitle:TextView;private lateinit var chipsRow:LinearLayout;private val h=Handler(Looper.getMainLooper())
  private var reportDialog:AlertDialog?=null
  private lateinit var countdownView:TextView
  private lateinit var lastSyncView:TextView
@@ -958,6 +958,28 @@ class MainActivity:FragmentActivity(){
     correctionAction=if(which==0)"REPLACE" else "DELETE";correctionStage=1
     msg("Escanea el producto original que aparece en el ticket");openScanner()
    }.setNegativeButton("CANCELAR",null).show()
+ }
+ private fun beginLocateProduct(){
+  val codeBox=input("Escribe el código si el escáner no lo lee")
+  val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8));addView(TextView(this@MainActivity).apply{text="Escanea el código del producto para ver en qué pasillo y estante está.";textSize=14f;setTextColor(SENE_TEXT)});addView(codeBox)}
+  AlertDialog.Builder(this).setTitle("LOCALIZA UN PRODUCTO").setView(content)
+   .setPositiveButton("ESCANEAR"){_,_->scanningLocateProduct=true;openScanner()}
+   .setNeutralButton("BUSCAR"){_,_->val c=codeBox.text.toString().trim();if(c.isBlank())msg("Escribe o escanea un código") else handleLocateProductScan(c)}
+   .setNegativeButton("CANCELAR",null).show()
+ }
+ private fun handleLocateProductScan(codeValue:String){
+  val products=Store.products(this);var found:JSONObject?=null
+  for(i in 0 until products.length()){val item=products.optJSONObject(i);if(item?.optString("code")==codeValue){found=item;break}}
+  if(found==null){msg("Producto no encontrado");return}
+  val item=found!!
+  val aisle=item.optString("aisle");val shelf=item.optString("shelf")
+  val location=if(aisle.isBlank()&&shelf.isBlank())"Este producto no tiene estante o pasillo asignado."
+   else listOf(aisle.takeIf{it.isNotBlank()}?.let{"Pasillo: $it"},shelf.takeIf{it.isNotBlank()}?.let{"Estante: $it"}).joinToString("\n")
+  AlertDialog.Builder(this).setTitle(item.optString("name"))
+   .setMessage("Código: "+codeValue+"\nPrecio: "+Store.money(item.optDouble("price"))+"\nExistencia: "+item.optInt("stock")+"\n\n"+location)
+   .setPositiveButton("ESCANEAR OTRO"){_,_->scanningLocateProduct=true;openScanner()}
+   .setNeutralButton("ASIGNAR UBICACIÓN"){_,_->changeProductLocation(codeValue,item)}
+   .setNegativeButton("CERRAR",null).show()
  }
  private fun handleCorrectionProductScan(value:String){
   if(correctionStage==1){
@@ -1167,6 +1189,7 @@ class MainActivity:FragmentActivity(){
    Triple("AGREGAR INVENTARIO","Registrar mercancía recibida del proveedor",1),
    Triple("GASTOS A PROVEEDORES","Consultar pagos y salidas de caja",2),
    Triple("VER STOCK","Consultar existencias, precios y alertas",3),
+   Triple("LOCALIZA UN PRODUCTO","Escanea un producto para ver en qué pasillo y estante está",13),
    Triple("PRODUCTOS DAÑADOS","Revisar devoluciones que no pueden volver a venderse",12),
    Triple("SOY PATRÓN / ADMINISTRADOR","Administrar inventario y configuración",4),
    Triple("GUARDAR REPORTE TXT","Exportar el reporte organizado",6)
@@ -1186,6 +1209,7 @@ class MainActivity:FragmentActivity(){
     10->showPrinterSetup()
     11->beginTicketCorrection()
     12->showDamagedProducts()
+    13->beginLocateProduct()
    }}
   }
   dialog.show()
@@ -1558,19 +1582,19 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
   panel.addView(TextView(this).apply{text="PRODUCTOS: "+total+"     •     STOCK BAJO: "+low;textSize=13f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(GREEN_DARK);setPadding(dp(5),dp(5),dp(5),dp(10))},0)
   AlertDialog.Builder(this).setTitle("INVENTARIO · EXISTENCIAS").setView(scroll).setPositiveButton("CERRAR",null).show()
  }
- override fun onActivityResult(r:Int,c:Int,d:Intent?){super.onActivityResult(r,c,d);if(r==TREE_REPORT_REQUEST&&c==RESULT_OK){val tree=d?.data?:return;try{contentResolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION);getSharedPreferences("sene_ventas_local",0).edit().putString("report_tree_uri",tree.toString()).apply();WorkerProfiles.all(this).forEach{WorkerArchive.ensureProfileFolders(this,it.id,it.name)};completeReport(pendingFinalReport,tree)}catch(e:Exception){msg("No se pudo guardar el acceso a la carpeta: "+(e.message?:"error"))};return};if(r==SAVE_REPORT_REQUEST&&c==RESULT_OK){val uri=d?.data?:return;try{val file=ReportFile.update(this);contentResolver.openOutputStream(uri)?.use{out->file.inputStream().use{it.copyTo(out)}};msg("Reporte TXT guardado en la ubicación que elegiste")}catch(e:Exception){msg("No se pudo guardar el TXT: "+(e.message?:"error"))};return};if(r==SCAN_REQUEST&&c==RESULT_OK){val codes=d?.getStringArrayListExtra(SCAN_CODES);if(!codes.isNullOrEmpty()){val scanned=codes.last();when{scanningTicketCorrection->{scanningTicketCorrection=false;handleTicketCorrectionScan(scanned)};correctionStage>0->handleCorrectionProductScan(scanned);else->reviewScannedCodes(codes)}};return};val x=IntentIntegrator.parseActivityResult(r,c,d);if(x?.contents!=null)addCode(x.contents)}
+ override fun onActivityResult(r:Int,c:Int,d:Intent?){super.onActivityResult(r,c,d);if(r==TREE_REPORT_REQUEST&&c==RESULT_OK){val tree=d?.data?:return;try{contentResolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION);getSharedPreferences("sene_ventas_local",0).edit().putString("report_tree_uri",tree.toString()).apply();WorkerProfiles.all(this).forEach{WorkerArchive.ensureProfileFolders(this,it.id,it.name)};completeReport(pendingFinalReport,tree)}catch(e:Exception){msg("No se pudo guardar el acceso a la carpeta: "+(e.message?:"error"))};return};if(r==SAVE_REPORT_REQUEST&&c==RESULT_OK){val uri=d?.data?:return;try{val file=ReportFile.update(this);contentResolver.openOutputStream(uri)?.use{out->file.inputStream().use{it.copyTo(out)}};msg("Reporte TXT guardado en la ubicación que elegiste")}catch(e:Exception){msg("No se pudo guardar el TXT: "+(e.message?:"error"))};return};if(r==SCAN_REQUEST&&c==RESULT_OK){val codes=d?.getStringArrayListExtra(SCAN_CODES);if(!codes.isNullOrEmpty()){val scanned=codes.last();when{scanningLocateProduct->{scanningLocateProduct=false;handleLocateProductScan(scanned)};scanningTicketCorrection->{scanningTicketCorrection=false;handleTicketCorrectionScan(scanned)};correctionStage>0->handleCorrectionProductScan(scanned);else->reviewScannedCodes(codes)}};return};val x=IntentIntegrator.parseActivityResult(r,c,d);if(x?.contents!=null)addCode(x.contents)}
 }
 
 class AgregarInventarioActivity:Activity(){
- private lateinit var code:EditText;private lateinit var name:EditText;private lateinit var price:EditText;private lateinit var qty:EditText;private lateinit var providerPayment:EditText;private lateinit var category:EditText;private var existing:JSONObject?=null
+ private lateinit var code:EditText;private lateinit var name:EditText;private lateinit var price:EditText;private lateinit var qty:EditText;private lateinit var providerPayment:EditText;private lateinit var category:EditText;private lateinit var aisle:EditText;private lateinit var shelf:EditText;private var existing:JSONObject?=null
  override fun onCreate(b:Bundle?){super.onCreate(b);draw();intent.getStringExtra("prefill_code")?.takeIf{it.isNotBlank()}?.let{code.setText(it);find()}}
  private lateinit var deviceClock:TextView;private lateinit var internetClock:TextView;private val clockHandler=Handler(Looper.getMainLooper());private val clockTick=object:Runnable{override fun run(){if(::deviceClock.isInitialized)deviceClock.text="Hora del celular: "+stamp();clockHandler.postDelayed(this,1000)}}
  override fun onResume(){super.onResume();if(::deviceClock.isInitialized)clockHandler.post(clockTick)}
  override fun onPause(){clockHandler.removeCallbacks(clockTick);super.onPause()}
  private fun consultProviderInternetTime(forceRefresh:Boolean=false){internetClock.text="Hora de Internet: consultando…";Thread{val value=if(forceRefresh)InternetTimeCache.refreshNow(this){internetTimeMillis()}else InternetTimeCache.currentTimeMillis(this){internetTimeMillis()};val text=value?.let{SimpleDateFormat("dd/MM/yyyy HH:mm:ss",Locale("es","MX")).format(Date(it))}?: "No disponible";runOnUiThread{if(::internetClock.isInitialized)internetClock.text="Hora de Internet: "+text}}.start()}
- private fun draw(){val v=page("Agregar Inventario - Llegó proveedor");deviceClock=txt("Hora del celular: "+stamp(),14f);internetClock=txt("Hora de Internet: consultando…",14f);v.addView(deviceClock);v.addView(internetClock);v.addView(txt("CAJA DISPONIBLE: "+Store.money(Store.cashBalance(this)),17f));v.addView(button("ACTUALIZAR HORA DE INTERNET",false){consultProviderInternetTime(true)});code=input("Escanea o escribe código");name=input("Descripción del producto");price=input("Precio de venta $",true);qty=input("¿Cuántos llegaron del proveedor?",true);providerPayment=input("¿Cuánto pagarás al proveedor? $",true);category=input("Categoría (opcional, ej. Bebidas)");v.addView(code);v.addView(button("ESCANEAR CÓDIGO"){openScanner()});v.addView(button("Buscar producto",false){find()});v.addView(name);v.addView(price);v.addView(qty);v.addView(providerPayment);v.addView(category);v.addView(txt("El pago se descontará de la caja al guardar. Si no pagarás ahora, escribe 0.",13f));v.addView(button("Continuar y confirmar"){confirm()});v.addView(button("Volver",false){finish()});display(v);consultProviderInternetTime()}
- private fun find(){existing=null;val p=Store.products(this);for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==code.text.toString())existing=x};if(existing!=null){name.setText(existing!!.optString("name"));price.setText(existing!!.optDouble("price").toString());category.setText(existing!!.optString("category"));price.isEnabled=false;msg("Producto existente. El precio no se puede cambiar.")}else{price.isEnabled=true;name.setText("");price.setText("");category.setText("");msg("Producto nuevo. Captura descripción y precio.")}}
- private fun confirm(){val q=qty.text.toString().toIntOrNull();val payment=if(providerPayment.text.isBlank())0.0 else parseAmount(providerPayment.text.toString());val cash=Store.cashBalance(this);if(code.text.isBlank()||q==null||q<1){msg("Revisa código y cantidad");return};if(payment==null||payment<0){msg("Captura un pago válido");return};if(payment>cash){msg("El pago supera la caja disponible ("+Store.money(cash)+"). No se puede registrar.");return};val priceValue=if(existing==null)parseAmount(price.text.toString()) else null;if(existing==null&&(name.text.isBlank()||priceValue==null)){msg("Captura descripción y precio");return};val old=existing?.optInt("stock")?:0;val summary="Código: "+code.text+"\nDescripción: "+name.text+"\nPrecio: "+price.text+"\nStock actual: "+old+"\nCantidad que llegó: "+q+"\nStock nuevo: "+(old+q)+"\n\nPago al proveedor: "+Store.money(payment)+"\nCaja antes del pago: "+Store.money(cash)+"\nCaja después del pago: "+Store.money(cash-payment)+"\n\nASEGÚRATE DE QUE LA CANTIDAD Y EL PAGO SEAN CORRECTOS. ESTA ACCIÓN NO SE PUEDE DESHACER."
+ private fun draw(){val v=page("Agregar Inventario - Llegó proveedor");deviceClock=txt("Hora del celular: "+stamp(),14f);internetClock=txt("Hora de Internet: consultando…",14f);v.addView(deviceClock);v.addView(internetClock);v.addView(txt("CAJA DISPONIBLE: "+Store.money(Store.cashBalance(this)),17f));v.addView(button("ACTUALIZAR HORA DE INTERNET",false){consultProviderInternetTime(true)});code=input("Escanea o escribe código");name=input("Descripción del producto");price=input("Precio de venta $",true);qty=input("¿Cuántos llegaron del proveedor?",true);providerPayment=input("¿Cuánto pagarás al proveedor? $",true);category=input("Categoría (opcional, ej. Bebidas)");aisle=input("Pasillo (opcional)");shelf=input("Número de estante (opcional)",true);v.addView(code);v.addView(button("ESCANEAR CÓDIGO"){openScanner()});v.addView(button("Buscar producto",false){find()});v.addView(name);v.addView(price);v.addView(qty);v.addView(providerPayment);v.addView(category);v.addView(aisle);v.addView(shelf);v.addView(txt("El pago se descontará de la caja al guardar. Si no pagarás ahora, escribe 0.",13f));v.addView(button("Continuar y confirmar"){confirm()});v.addView(button("Volver",false){finish()});display(v);consultProviderInternetTime()}
+ private fun find(){existing=null;val p=Store.products(this);for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==code.text.toString())existing=x};if(existing!=null){name.setText(existing!!.optString("name"));price.setText(existing!!.optDouble("price").toString());category.setText(existing!!.optString("category"));aisle.setText(existing!!.optString("aisle"));shelf.setText(existing!!.optString("shelf"));price.isEnabled=false;msg("Producto existente. El precio no se puede cambiar.")}else{price.isEnabled=true;name.setText("");price.setText("");category.setText("");aisle.setText("");shelf.setText("");msg("Producto nuevo. Captura descripción y precio.")}}
+ private fun confirm(){val q=qty.text.toString().toIntOrNull();val payment=if(providerPayment.text.isBlank())0.0 else parseAmount(providerPayment.text.toString());val cash=Store.cashBalance(this);if(code.text.isBlank()||q==null||q<1){msg("Revisa código y cantidad");return};if(payment==null||payment<0){msg("Captura un pago válido");return};if(payment>cash){msg("El pago supera la caja disponible ("+Store.money(cash)+"). No se puede registrar.");return};val priceValue=if(existing==null)parseAmount(price.text.toString()) else null;if(existing==null&&(name.text.isBlank()||priceValue==null)){msg("Captura descripción y precio");return};val old=existing?.optInt("stock")?:0;val summary="Código: "+code.text+"\nDescripción: "+name.text+"\nPrecio: "+price.text+"\nPasillo: "+aisle.text+"\nEstante: "+shelf.text+"\nStock actual: "+old+"\nCantidad que llegó: "+q+"\nStock nuevo: "+(old+q)+"\n\nPago al proveedor: "+Store.money(payment)+"\nCaja antes del pago: "+Store.money(cash)+"\nCaja después del pago: "+Store.money(cash-payment)+"\n\nASEGÚRATE DE QUE LA CANTIDAD Y EL PAGO SEAN CORRECTOS. ESTA ACCIÓN NO SE PUEDE DESHACER."
  AlertDialog.Builder(this).setTitle("Confirmación 1 de 2").setMessage(summary).setPositiveButton("Sí, la cantidad es correcta"){_,_->AlertDialog.Builder(this).setTitle("¿Estás 100% seguro?").setMessage("Última oportunidad para revisar. Si guardas, ya no se puede deshacer.").setPositiveButton("SÍ, GUARDAR - YA REVISÉ"){_,_->save(q,payment,priceValue)}.setNegativeButton("NO, ME EQUIVOQUÉ - REVISAR",null).show()}.setNegativeButton("No, revisar cantidad",null).show()}
  private fun presentCode(products:JSONArray,codeValue:String):Boolean{for(i in 0 until products.length())if(products.optJSONObject(i)?.optString("code")==codeValue)return true;return false}
  private fun save(q:Int,payment:Double,priceValue:Double?){
@@ -1580,13 +1604,13 @@ class AgregarInventarioActivity:Activity(){
   val label=name.text.toString().trim()
   if(existing!=null){
    val index=(0 until p.length()).firstOrNull{p.optJSONObject(it)?.optString("code")==existing!!.optString("code")}?:run{msg("El producto ya no existe. No se guardó.");return}
-   p.optJSONObject(index)!!.put("stock",p.optJSONObject(index)!!.optInt("stock")+q)
+   p.optJSONObject(index)!!.put("stock",p.optJSONObject(index)!!.optInt("stock")+q).put("aisle",aisle.text.toString().trim()).put("shelf",shelf.text.toString().trim())
   }else{
    if(presentCode(p,code.text.toString().trim())){msg("Ese código ya existe. Busca el producto antes de agregar.");return}
    // F-03: se guarda el precio ya validado por parseAmount en confirm(),
    // nunca toDouble() sobre el texto ("100,50" reventaba aquí).
    val price=priceValue?:run{msg("El precio no es válido. No se guardó.");return}
-   p.put(JSONObject().put("code",code.text.toString().trim()).put("name",label).put("price",price).put("stock",q).put("category",category.text.toString().trim()))
+   p.put(JSONObject().put("code",code.text.toString().trim()).put("name",label).put("price",price).put("stock",q).put("aisle",aisle.text.toString().trim()).put("shelf",shelf.text.toString().trim()).put("category",category.text.toString().trim()))
   }
   // El permiso de la carpeta INVENTARIO SENE pertenece al teléfono del patrón.
   // El trabajador debe poder registrar la recepción en su propio dispositivo sin bloquearse por ese permiso.
