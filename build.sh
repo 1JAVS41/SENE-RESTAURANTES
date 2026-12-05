@@ -9,6 +9,7 @@
 set -euo pipefail
 
 # --- RELLENAR TRAS LAS COMPILACIONES (ver NOTAS.md) ---
+# re-deploy 2026-12-05 11:00 CST (la pagina no actualizo tras el push anterior)
 VENTAS_URL="https://muse.ai/files/1284051021449502/4248508058781899/t3mxip3mnujknt8gkofrc3yx/SENE-VENTAS-nueva-2026-12-05.apk"
 ADMIN_URL="https://muse.ai/files/1284051021449502/1176504628154577/6u44yida2s4e2ve59tbvt1kn/SENE-ADMIN-nueva-2026-12-05.apk"
 VIDEO_URL="https://muse.ai/files/1284051021449502/1999353668110208/phmyygdkfi7mxrnp5i5s8q01/sene-como-funciona-v6.mp4"
