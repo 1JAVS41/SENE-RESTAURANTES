@@ -3,6 +3,9 @@ import android.app.*
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.provider.Settings
 import android.content.*
 import android.graphics.Typeface
@@ -794,12 +797,15 @@ class MainActivity:FragmentActivity(){
  private fun showReportAlert(){if(reportDialog?.isShowing==true)return;reportDialog=AlertDialog.Builder(this).setTitle("REPORTE CADA 3 HORAS").setMessage("Guarda el reporte de movimientos para continuar trabajando. Al guardarlo, se envía al servidor.").setCancelable(false).setPositiveButton("GUARDAR REPORTE"){_,_->sendReport(false)}.create().also{it.setCanceledOnTouchOutside(false);it.show();it.window?.setLayout(-1,-2)}}
  private var selectedPrinterAddress:String?=null
  private var printerSocket:BluetoothSocket?=null
+ private var blePrinter:CatBlePrinter?=null
+ private var bleScanCallback:ScanCallback?=null
+ private var bleScanHandler=Handler(Looper.getMainLooper())
  private val printerSppUuid=UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
  private fun isFunprintName(name:String?):Boolean{
   if(name==null)return false
   val n=name.trim().uppercase()
   if(n.contains("FUNPRINT")||n.contains("FUN PRINT"))return true
-  val models=listOf("MX06","MXW01","C9","C15","C17","C20","C23","C31","M2","M3","M5")
+  val models=listOf("MX05","MX06","MX07","MX08","MX09","MX10","MX11","MX12","MX13","MXW01","GB01","GB02","GB03","GT01","C9","C15","C17","C18","C20","C23","C31","X6","X5","PD01","M2","M3","M5")
   return models.any{n==it||n.startsWith(it+"-")||n.startsWith(it+"_")||n.startsWith(it+" ")}
  }
  private fun openPrinterSocket(device:BluetoothDevice):BluetoothSocket?{
@@ -822,6 +828,7 @@ class MainActivity:FragmentActivity(){
  private fun printReceiptIfConfigured(ticketId:String,total:Double,items:List<JSONObject>){
   val prefs=getSharedPreferences("sene_ventas_local",0)
   val address=prefs.getString("printer_address",null)?:return
+  if(prefs.getString("printer_kind",null)=="ble"){printBleReceipt(ticketId,total,items);return}
   val isFunprint=isFunprintName(prefs.getString("printer_name",null))
   if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)return
   Thread{
@@ -864,6 +871,48 @@ class MainActivity:FragmentActivity(){
    }catch(e:Exception){try{socket?.close()}catch(_:Exception){};printerSocket=null;runOnUiThread{msg("Venta guardada. No se pudo imprimir; revisa la conexión de la impresora.")}}
   }.start()
  }
+ private fun buildBleTicketLines(ticketId:String,total:Double,items:List<JSONObject>):List<String>{
+  val lines=ArrayList<String>()
+  lines.add("SENE VENTAS");lines.add("COMPROBANTE DE VENTA");lines.add("FECHA: "+stamp())
+  for(item in items){
+   val name=item.optString("name").take(26)
+   val qty=item.optInt("qty",1)
+   val amount=Store.money(item.optDouble("subtotal"))
+   lines.add("$name x$qty  $amount")
+  }
+  lines.add("");lines.add("TOTAL: "+Store.money(total));lines.add("ESCANEA PARA CORREGIR ESTA VENTA")
+  return lines
+ }
+ private fun printBleReceipt(ticketId:String,total:Double,items:List<JSONObject>){
+  val prefs=getSharedPreferences("sene_ventas_local",0)
+  val address=prefs.getString("printer_address",null)?:return
+  if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)return
+  Thread{
+   try{
+    val bitmap=CatProtocol.renderTicketBitmap(buildBleTicketLines(ticketId,total,items),ticketId)
+    val ok=printBleBitmapBlocking(address,bitmap)
+    runOnUiThread{if(ok)msg("Ticket enviado a la impresora Bluetooth") else msg("Venta guardada. No se pudo imprimir; revisa la conexión de la impresora.")}
+   }catch(e:Exception){runOnUiThread{msg("Venta guardada. No se pudo imprimir; revisa la conexión de la impresora.")}}
+  }.start()
+ }
+ private fun printBleBitmapBlocking(address:String,bitmap:Bitmap):Boolean{
+  var printer=blePrinter
+  if(printer==null||printer.address!=address){printer?.disconnect();printer=CatBlePrinter(this,address);blePrinter=printer}
+  if(!printer.isConnected&&!printer.connectBlocking())return false
+  return printer.printBitmapBlocking(bitmap)
+ }
+ private fun printBleTest(){
+  val prefs=getSharedPreferences("sene_ventas_local",0)
+  val address=prefs.getString("printer_address",null)
+  if(address.isNullOrBlank()){msg("Primero selecciona y conecta una impresora compatible");return}
+  Thread{
+   try{
+    val bitmap=CatProtocol.renderTicketBitmap(listOf("SENE VENTAS","PRUEBA DE IMPRESION","Bluetooth BLE / Funprint","","Conexion correcta"),null)
+    val ok=printBleBitmapBlocking(address,bitmap)
+    runOnUiThread{if(ok)msg("Ticket de prueba enviado a la impresora") else msg("Falló la impresión. Comprueba papel, conexión y que la impresora esté encendida.")}
+   }catch(e:Exception){runOnUiThread{msg("Falló la impresión. Comprueba papel, conexión y que la impresora esté encendida.")}}
+  }.start()
+ }
  private fun showPrinterSetup(){
   val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(12));setBackgroundColor(SENE_BG)}
   panel.addView(TextView(this).apply{text="IMPRESORAS BLUETOOTH COMPATIBLES";textSize=16f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);setPadding(0,dp(4),0,dp(8))})
@@ -874,18 +923,20 @@ class MainActivity:FragmentActivity(){
    val lp=LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);panel.addView(card,lp)
   }
   legend("COMPATIBLE","Térmicas ESC/POS Bluetooth clásico SPP; formatos de 57 mm, 58 mm y 80 mm. Incluye Funprint (MX06, C9 y similares).",0xFF168B45.toInt())
+  legend("FUNPRINT POR BLUETOOTH (BLE)","Las Funprint MX10, MX06, C9 y similares se buscan con el botón BUSCAR FUNPRINT POR BLUETOOTH. No necesitan vincularse en los ajustes de Android; solo enciende la impresora y búscala aquí.",0xFF168B45.toInt())
   legend("COMPATIBLE POR FORMATO","Papel térmico de 57 mm, 58 mm y 80 mm en equipos que acepten comandos ESC/POS.",0xFF168B45.toInt())
-  legend("NO GARANTIZADA","Bluetooth BLE y protocolos propietarios no se conectan directamente en esta versión; requieren compatibilidad específica del fabricante.",0xFFB3261E.toInt())
-  panel.addView(TextView(this).apply{text="Primero vincula la impresora desde los ajustes Bluetooth de Android (si te pide PIN, prueba 0000). Si es Funprint, cierra la app Fun Print antes de conectar, porque la impresora solo se conecta a una app a la vez. Después vuelve aquí y selecciona el dispositivo vinculado.";textSize=12f;setTextColor(SENE_MUTED);setPadding(0,dp(8),0,dp(8))})
+  panel.addView(TextView(this).apply{text="Para las clásicas: primero vincula la impresora desde los ajustes Bluetooth de Android (si te pide PIN, prueba 0000). Si es Funprint, cierra la app Fun Print antes de conectar, porque la impresora solo se conecta a una app a la vez. Después vuelve aquí y selecciona el dispositivo vinculado. Para Funprint MX10 usa el botón BUSCAR FUNPRINT POR BLUETOOTH: no necesita estar vinculada.";textSize=12f;setTextColor(SENE_MUTED);setPadding(0,dp(8),0,dp(8))})
   val status=TextView(this).apply{text="Impresora: "+(getSharedPreferences("sene_ventas_local",0).getString("printer_name",null)?: "Sin configurar");textSize=13f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);setPadding(dp(12),dp(10),dp(12),dp(10));background=rounded(SENE_TINT,12)}
   panel.addView(status)
   val dialog=AlertDialog.Builder(this).setTitle("CONECTE SU IMPRESORA").setView(ScrollView(this).apply{addView(panel)}).setNegativeButton("CERRAR",null).create()
   panel.addView(button("ABRIR AJUSTES BLUETOOTH",false){try{startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))}catch(_:Exception){msg("No se pudieron abrir los ajustes Bluetooth")}})
   panel.addView(button("BUSCAR IMPRESORAS VINCULADAS"){loadPairedPrinters(panel,status)})
+  panel.addView(button("BUSCAR FUNPRINT POR BLUETOOTH"){scanBlePrinters(panel,status)})
   panel.addView(button("IMPRIMIR TICKET DE PRUEBA",false){printPrinterTest()})
   panel.addView(button("DESVINCULAR DE SENE",false){
    printerSocket?.close();printerSocket=null
-   getSharedPreferences("sene_ventas_local",0).edit().remove("printer_address").remove("printer_name").apply()
+   blePrinter?.disconnect();blePrinter=null
+   getSharedPreferences("sene_ventas_local",0).edit().remove("printer_address").remove("printer_name").remove("printer_kind").apply()
    status.text="Impresora: Sin configurar";msg("Impresora quitada de SENE")
   })
   dialog.show()
@@ -907,6 +958,55 @@ class MainActivity:FragmentActivity(){
    }.setNegativeButton("Cancelar",null).show()
   }catch(e:SecurityException){msg("Android no concedió permiso para consultar dispositivos Bluetooth")}
  }
+ private fun scanBlePrinters(panel:LinearLayout,status:TextView){
+  if(Build.VERSION.SDK_INT>=31){
+   val needScan=checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN)!=PackageManager.PERMISSION_GRANTED
+   val needConnect=checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED
+   if(needScan||needConnect){requestPermissions(arrayOf(android.Manifest.permission.BLUETOOTH_SCAN,android.Manifest.permission.BLUETOOTH_CONNECT),8202);return}
+  }
+  val adapter=BluetoothAdapter.getDefaultAdapter()
+  if(adapter==null){msg("Este dispositivo no admite Bluetooth");return}
+  if(!adapter.isEnabled){try{startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))}catch(_:Exception){};msg("Activa Bluetooth y vuelve a buscar");return}
+  val scanner=try{adapter.bluetoothLeScanner}catch(_:Exception){null}
+  if(scanner==null){msg("Este teléfono no puede buscar por Bluetooth BLE");return}
+  val found=LinkedHashMap<String,BluetoothDevice>()
+  val callback=object:ScanCallback(){
+   override fun onScanResult(callbackType:Int,result:ScanResult){
+    try{
+     val device=result.device?:return
+     val name=try{device.name}catch(_:Exception){null}?:result.scanRecord?.deviceName
+     val services=result.scanRecord?.serviceUuids?.map{it.uuid.toString().lowercase()}?:emptyList()
+     val isPrinterService=services.any{it in CatBlePrinter.PRINTER_SERVICE_UUIDS}
+     if(CatBlePrinter.isCatPrinterName(name)||isPrinterService)found[device.address]=device
+    }catch(_:Exception){}
+   }
+   override fun onScanFailed(errorCode:Int){runOnUiThread{msg("No se pudo buscar por Bluetooth. Intenta de nuevo.")}}
+  }
+  bleScanCallback=callback
+  msg("Buscando impresoras Funprint cerca...")
+  try{scanner.startScan(null,ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),callback)}catch(e:SecurityException){msg("Android no concedió permiso para buscar por Bluetooth");return}
+  bleScanHandler.postDelayed({
+   try{scanner.stopScan(callback)}catch(_:Exception){}
+   bleScanCallback=null
+   if(found.isEmpty()){msg("No se encontró ninguna impresora Funprint cerca. Enciéndela y vuelve a buscar.");return@postDelayed}
+   val devices=found.values.sortedBy{try{it.name}catch(_:Exception){null}?:it.address}
+   val names=devices.map{val n=try{it.name}catch(_:Exception){null}?: "Impresora sin nombre";n+" (Funprint)\n"+it.address}.toTypedArray()
+   AlertDialog.Builder(this).setTitle("FUNPRINT CERCA").setItems(names){_,which->connectBlePrinter(devices[which],status)}.setNegativeButton("Cancelar",null).show()
+  },8000)
+ }
+ private fun connectBlePrinter(device:BluetoothDevice,status:TextView){
+  Thread{
+   try{
+    val name=try{device.name?:device.address}catch(_:Exception){device.address}
+    val printer=CatBlePrinter(this,device.address)
+    if(!printer.connectBlocking()){runOnUiThread{msg("No se pudo conectar a la Funprint. Enciéndela, acércala y vuelve a intentar.")};return@Thread}
+    blePrinter?.disconnect()
+    blePrinter=printer
+    getSharedPreferences("sene_ventas_local",0).edit().putString("printer_address",device.address).putString("printer_name",name).putString("printer_kind","ble").apply()
+    runOnUiThread{status.text="IMPRESORA CONECTADA: "+name+" (Funprint)";msg("Impresora conectada. Ya puedes imprimir el ticket de prueba.")}
+   }catch(e:Exception){runOnUiThread{msg("No se pudo conectar a la Funprint. Enciéndela, acércala y vuelve a intentar.")}}
+  }.start()
+ }
  private fun connectPrinter(device:BluetoothDevice,status:TextView){
   Thread{
    try{
@@ -921,6 +1021,8 @@ class MainActivity:FragmentActivity(){
   }.start()
  }
  private fun printPrinterTest(){
+  val prefs=getSharedPreferences("sene_ventas_local",0)
+  if(prefs.getString("printer_kind",null)=="ble"){printBleTest();return}
   val activeSocket=printerSocket
   if(activeSocket==null||!activeSocket.isConnected){msg("Primero selecciona y conecta una impresora compatible");return}
   Thread{
@@ -939,6 +1041,7 @@ class MainActivity:FragmentActivity(){
  override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
   super.onRequestPermissionsResult(requestCode,permissions,grantResults)
   if(requestCode==8201){if(grantResults.isNotEmpty()&&grantResults[0]==PackageManager.PERMISSION_GRANTED)showPrinterSetup()else msg("Se necesita permiso Bluetooth para mostrar impresoras vinculadas")}
+  if(requestCode==8202){if(grantResults.isNotEmpty()&&grantResults.all{it==PackageManager.PERMISSION_GRANTED})showPrinterSetup()else msg("Se necesita permiso Bluetooth para buscar impresoras Funprint")}
   if(requestCode==SeneNotifications.NOTIFICATION_PERMISSION_REQUEST){SeneNotifications.onNotificationPermissionResult(this,grantResults.isNotEmpty()&&grantResults[0]==PackageManager.PERMISSION_GRANTED)}
  }
  private fun beginTicketCorrection(){
