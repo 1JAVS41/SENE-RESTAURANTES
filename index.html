@@ -6,61 +6,61 @@
 <title>SENE VENTAS — Descargar</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;background:#f4f8f4;color:#1c2b21;line-height:1.55;padding-bottom:78px}
+body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;background:#f7f8f9;color:#2a3a45;line-height:1.55;padding-bottom:78px}
 .wrap{max-width:960px;margin:0 auto}
-header.hero{background:linear-gradient(170deg,#0a4d24 0%,#0d7a37 70%,#0f8a3e 100%);color:#fff;text-align:center;padding:34px 18px 40px;border-radius:0 0 30px 30px}
-header.hero img{width:230px;height:230px;object-fit:cover;border-radius:50%;border:6px solid #ffd400;box-shadow:0 8px 30px rgba(0,0,0,.45)}
-header.hero .kicker{display:inline-block;background:#ffd400;color:#0a4d24;font-weight:800;font-size:14px;letter-spacing:2px;padding:6px 14px;border-radius:999px;margin-top:18px}
-h1{font-size:44px;line-height:1.12;margin-top:12px;text-transform:uppercase}
-h1 .hl{color:#ffd400}
-.hero .promise{font-size:21px;font-weight:700;margin:12px auto 0;max-width:560px}
-.hero .sub{font-size:16px;color:#d8f0dd;margin:10px auto 0;max-width:560px}
-.badge{display:inline-block;background:rgba(255,255,255,.14);border:2px dashed #ffd400;color:#fff;font-weight:700;font-size:18px;padding:10px 18px;border-radius:14px;margin:20px 0 16px}
-.badge b{color:#ffd400;font-size:21px}
-.btn{display:inline-block;background:#ffd400;color:#0a4d24;font-weight:900;font-size:22px;padding:18px 40px;border-radius:999px;text-decoration:none;box-shadow:0 6px 0 #c79a00,0 10px 24px rgba(0,0,0,.35)}
-.btn:active{transform:translateY(3px);box-shadow:0 3px 0 #c79a00}
+header.hero{background:#fff;color:#1a2b3c;text-align:center;padding:34px 18px 40px;border-bottom:1px solid #dde3e7}
+header.hero img{width:230px;height:230px;object-fit:cover;border-radius:8px;border:1px solid #dde3e7}
+header.hero .kicker{display:inline-block;color:#2e5d43;font-weight:700;font-size:13px;letter-spacing:3px;padding:6px 0;margin-top:18px;text-transform:uppercase}
+h1{font-size:40px;line-height:1.15;margin-top:12px;color:#1a2b3c}
+h1 .hl{color:#2e5d43}
+.hero .promise{font-size:21px;font-weight:700;margin:12px auto 0;max-width:560px;color:#1a2b3c}
+.hero .sub{font-size:16px;color:#4a5a63;margin:10px auto 0;max-width:560px}
+.badge{display:inline-block;background:#f2f6f4;border:1px solid #c2d4c9;color:#1a2b3c;font-weight:700;font-size:18px;padding:10px 18px;border-radius:6px;margin:20px 0 16px}
+.badge b{color:#2e5d43;font-size:21px}
+.btn{display:inline-block;background:#1a2b3c;color:#fff;font-weight:700;font-size:20px;padding:16px 36px;border-radius:6px;text-decoration:none;border:1px solid #1a2b3c}
+.btn:active{opacity:.85}
 .btn.small{font-size:17px;padding:12px 26px}
-.btn.ghost{background:#fff;color:#0a4d24;box-shadow:0 4px 0 #b9d9c0,0 8px 18px rgba(0,0,0,.25)}
+.btn.ghost{background:#fff;color:#1a2b3c;border:1px solid #b9c6cf}
 .sep-row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:12px}
-.sep-note{margin-top:16px;font-size:15px;color:#d8f0dd}
-.btnbar{position:fixed;left:0;right:0;bottom:0;z-index:50;background:#0a4d24;padding:10px 12px calc(10px + env(safe-area-inset-bottom));text-align:center;box-shadow:0 -4px 18px rgba(0,0,0,.3)}
+.sep-note{margin-top:16px;font-size:15px;color:#6b7a83}
+.btnbar{position:fixed;left:0;right:0;bottom:0;z-index:50;background:#fff;padding:10px 12px calc(10px + env(safe-area-inset-bottom));text-align:center;border-top:1px solid #dde3e7;box-shadow:0 -2px 12px rgba(0,0,0,.06)}
 .btnbar .btn{display:block;max-width:480px;margin:0 auto}
 section{margin-top:38px;padding:0 16px}
-h2{color:#0a4d24;font-size:29px;margin-bottom:14px;text-align:center;line-height:1.2}
+h2{color:#1a2b3c;font-size:29px;margin-bottom:14px;text-align:center;line-height:1.2}
 .antes{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.antes .col{border-radius:18px;padding:18px}
-.antes .mal{background:#fdecec;border:2px solid #f0b6b6}
-.antes .bien{background:#e3f6e8;border:2px solid #9ad8a8}
+.antes .col{border-radius:8px;padding:18px}
+.antes .mal{background:#faf7f7;border:1px solid #ddd2d2}
+.antes .bien{background:#f2f6f4;border:1px solid #c2d4c9}
 .antes h3{font-size:20px;margin-bottom:8px}
-.antes .mal h3{color:#b3261e}
-.antes .bien h3{color:#0a7a37}
+.antes .mal h3{color:#8a3a32}
+.antes .bien h3{color:#2e5d43}
 .antes li{margin-left:18px;margin-bottom:6px}
-.video video{width:100%;max-width:620px;display:block;margin:0 auto;border-radius:18px;box-shadow:0 8px 26px rgba(0,0,0,.3);background:#000;border:5px solid #ffd400}
-.videonota{text-align:center;color:#5a6f60;margin-top:10px;font-size:15px}
+.video video{width:100%;max-width:620px;display:block;margin:0 auto;border-radius:8px;background:#000;border:1px solid #d5dbe0}
+.videonota{text-align:center;color:#6b7a83;margin-top:10px;font-size:15px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
-.card{background:#fff;border-radius:20px;padding:16px;box-shadow:0 3px 14px rgba(0,0,0,.09);border-top:6px solid #0d7a37}
+.card{background:#fff;border-radius:8px;padding:16px;border:1px solid #dde3e7;border-top:3px solid #2e5d43}
 .card .shots{display:flex;gap:8px;justify-content:center}
-.card .shots img{width:48%;max-width:180px;border-radius:12px;border:1px solid #dfe8e1}
-.card h3{color:#0a4d24;font-size:21px;margin:12px 0 6px;text-align:center}
-.card p{text-align:center;color:#3c5244}
-.price{background:#0a4d24;color:#fff;border-radius:22px;padding:30px 20px;text-align:center;margin-left:16px;margin-right:16px}
-.price h2{color:#ffd400}
+.card .shots img{width:48%;max-width:180px;border-radius:6px;border:1px solid #dfe8e1}
+.card h3{color:#1a2b3c;font-size:21px;margin:12px 0 6px;text-align:center}
+.card p{text-align:center;color:#4a5a63}
+.price{background:#fff;color:#1a2b3c;border:1px solid #dde3e7;border-radius:8px;padding:30px 20px;text-align:center;margin-left:16px;margin-right:16px}
+.price h2{color:#1a2b3c}
 .price .big{font-size:30px;margin:10px 0}
-.price .big b{color:#ffd400}
+.price .big b{color:#2e5d43}
 .price p{font-size:18px}
 .steps ol{list-style:none;max-width:560px;margin:0 auto}
-.steps li{background:#fff;border-radius:12px;padding:14px 18px;margin-bottom:10px;font-size:18px;box-shadow:0 2px 8px rgba(0,0,0,.06)}
-.steps li b{color:#0d7a37}
-.final{background:linear-gradient(170deg,#0a4d24,#0d7a37);border-radius:24px;padding:34px 20px;text-align:center;margin-left:16px;margin-right:16px}
-.admin{background:#fff;border:3px solid #0d7a37;border-radius:24px;padding:30px 20px;text-align:center;margin-left:16px;margin-right:16px;box-shadow:0 3px 14px rgba(0,0,0,.09)}
-.admin h2{color:#0a4d24}
-.admin p{color:#3c5244;font-size:18px;margin-bottom:20px}
-.final h2{color:#fff}
-.final p{color:#d8f0dd;font-size:18px;margin-bottom:20px}
-footer{text-align:center;color:#5a6f60;margin-top:40px;padding:0 16px}
+.steps li{background:#fff;border-radius:8px;padding:14px 18px;margin-bottom:10px;font-size:18px;border:1px solid #dde3e7}
+.steps li b{color:#2e5d43}
+.final{background:#fff;border:1px solid #dde3e7;border-radius:8px;padding:34px 20px;text-align:center;margin-left:16px;margin-right:16px}
+.admin{background:#fff;border:1px solid #dde3e7;border-radius:8px;padding:30px 20px;text-align:center;margin-left:16px;margin-right:16px}
+.admin h2{color:#1a2b3c}
+.admin p{color:#4a5a63;font-size:18px;margin-bottom:20px}
+.final h2{color:#1a2b3c}
+.final p{color:#4a5a63;font-size:18px;margin-bottom:20px}
+footer{text-align:center;color:#6b7a83;margin-top:40px;padding:0 16px}
 footer .small{font-size:14px}
 @media (max-width:520px){
-  h1{font-size:32px}
+  h1{font-size:30px}
   header.hero img{width:190px;height:190px}
   .hero .promise{font-size:19px}
   .btn{font-size:19px;padding:16px 30px}
