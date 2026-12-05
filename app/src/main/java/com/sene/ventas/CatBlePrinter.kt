@@ -85,14 +85,27 @@ object CatProtocol {
         return out
     }
 
-    /** Trabajo completo para una lista de filas raster (48 bytes cada una). */
+    /**
+     * Trabajo completo para una lista de filas raster (48 bytes cada una).
+     * Oscuridad al MÁXIMO del preset de purrint para la MX10 (nivel 7, el más
+     * oscuro que ofrece la app del fabricante; valores de purrint
+     * protocol/v5g.py y catalog.py, no inventados):
+     * - densidad F2 = 150 (perfil por defecto V5G para MX10: bajo 90, medio
+     *   120, alto 150, tope 200; el nivel 7 da 150).
+     * - energía AF = 20000 (nivel 7 de ENERGY_LEVELS 5000..20000).
+     * - calidad A4 = 5 (0x35, máxima 1..5).
+     * La velocidad se deja en 10 (la de imágenes en purrint; el preset de
+     * oscuridad no la cambia). El umbral ya era máximo: en bitmapToRows todo
+     * píxel que no es blanco puro sale negro, y el texto se dibuja sin
+     * suavizado, así que lo tenue era falta de calor, no del umbral.
+     */
     fun buildJob(rows: List<ByteArray>): ByteArray {
         val out = java.io.ByteArrayOutputStream()
-        out.write(frame(CMD_DENSITY, b(0x01, 120)))
+        out.write(frame(CMD_DENSITY, b(0x01, 150))) // densidad máxima del preset (nivel 7)
         out.write(frame(CMD_GET_STATE, b(0x00)))
-        out.write(frame(CMD_QUALITY, b(0x33)))
+        out.write(frame(CMD_QUALITY, b(0x35))) // calidad 5, máxima (1..5)
         out.write(frame(CMD_LATTICE, LATTICE_START))
-        out.write(frame(CMD_ENERGY, b(0xE0, 0x2E))) // 12000, 2 bytes, el bajo primero
+        out.write(frame(CMD_ENERGY, b(0x20, 0x4E))) // 20000, nivel 7 (el más oscuro), 2 bytes, el bajo primero
         out.write(frame(CMD_MODE, b(0x00))) // 0 = imagen
         out.write(frame(CMD_SPEED, b(0x0A)))
         for (row in rows) out.write(frame(CMD_LINE, row))
