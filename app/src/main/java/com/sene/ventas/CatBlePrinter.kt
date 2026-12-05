@@ -14,7 +14,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
 import com.google.zxing.MultiFormatWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -147,9 +149,34 @@ object CatProtocol {
         }
         val qr = qrText?.takeIf { it.isNotBlank() }
         val hasQr = qr != null
-        val qrSize = if (hasQr) 220 else 0
+        // QR GRANDE para que la cámara lo lea: 320 de 384 puntos (83% del
+        // ancho). El folio "SENE-TICKET:<uuid>" tiene 48 caracteres = QR
+        // versión 4 (33x33 módulos); con la zona tranquila de 4 módulos son
+        // 41 módulos en total. A 220 px cada módulo era de 5 puntos
+        // (0.6 mm) y el escáner no lo leía (no pasaba nada); a 320 px cada
+        // módulo es de 7 puntos (0.9 mm).
+        val qrSize = if (hasQr) 320 else 0
+        // El folio en líneas que sí caben en los 384 puntos: antes se
+        // dibujaba en una sola línea de ~690 px y salía cortado.
+        val folioPaint = Paint().apply {
+            color = Color.BLACK
+            typeface = Typeface.MONOSPACE
+            textSize = 20f
+            isAntiAlias = false
+        }
+        val folioLines = ArrayList<String>()
+        if (qr != null) {
+            var rest = "FOLIO: $qr"
+            while (folioPaint.measureText(rest) > width) {
+                var cut = rest.length
+                while (cut > 1 && folioPaint.measureText(rest.substring(0, cut)) > width) cut--
+                folioLines.add(rest.substring(0, cut))
+                rest = rest.substring(cut)
+            }
+            folioLines.add(rest)
+        }
         val height = wrapped.size * lineHeight +
-            (if (hasQr) qrSize + lineHeight + lineHeight else 0) + 8
+            (if (hasQr) qrSize + folioLines.size * lineHeight + lineHeight else 0) + 8
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         canvas.drawColor(Color.WHITE)
@@ -160,15 +187,25 @@ object CatProtocol {
         }
         if (qr != null) {
             try {
-                val matrix = MultiFormatWriter().encode(qr, BarcodeFormat.QR_CODE, qrSize, qrSize)
+                // Corrección de errores M (15%): el folio de 48 caracteres
+                // sigue siendo versión 4 (33x33, mismo tamaño), pero el QR
+                // aguanta más daño del papel. Margen 4 = zona tranquila
+                // estándar alrededor del QR.
+                val hints = mapOf(
+                    EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+                    EncodeHintType.MARGIN to 4
+                )
+                val matrix = MultiFormatWriter().encode(qr, BarcodeFormat.QR_CODE, qrSize, qrSize, hints)
                 val qrBmp = Bitmap.createBitmap(qrSize, qrSize, Bitmap.Config.ARGB_8888)
                 for (yy in 0 until qrSize) for (xx in 0 until qrSize) {
                     qrBmp.setPixel(xx, yy, if (matrix.get(xx, yy)) Color.BLACK else Color.WHITE)
                 }
                 canvas.drawBitmap(qrBmp, ((width - qrSize) / 2).toFloat(), y.toFloat(), null)
                 y += qrSize
-                val folio = "FOLIO: $qr"
-                canvas.drawText(folio, (width - paint.measureText(folio)) / 2, (y + 24).toFloat(), paint)
+                for (fl in folioLines) {
+                    canvas.drawText(fl, (width - folioPaint.measureText(fl)) / 2, (y + 24).toFloat(), folioPaint)
+                    y += lineHeight
+                }
             } catch (_: Exception) {
                 // Sin QR: el folio ya viene como texto en las líneas del ticket.
             }
