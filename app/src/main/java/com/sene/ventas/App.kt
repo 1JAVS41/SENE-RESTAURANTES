@@ -795,17 +795,42 @@ class MainActivity:FragmentActivity(){
  private var selectedPrinterAddress:String?=null
  private var printerSocket:BluetoothSocket?=null
  private val printerSppUuid=UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+ private fun isFunprintName(name:String?):Boolean{
+  if(name==null)return false
+  val n=name.trim().uppercase()
+  if(n.contains("FUNPRINT")||n.contains("FUN PRINT"))return true
+  val models=listOf("MX06","MXW01","C9","C15","C17","C20","C23","C31","M2","M3","M5")
+  return models.any{n==it||n.startsWith(it+"-")||n.startsWith(it+"_")||n.startsWith(it+" ")}
+ }
+ private fun openPrinterSocket(device:BluetoothDevice):BluetoothSocket?{
+  try{BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery()}catch(_:Exception){}
+  try{
+   val s=device.createRfcommSocketToServiceRecord(printerSppUuid)
+   try{s.connect();return s}catch(_:Exception){try{s.close()}catch(_:Exception){}}
+  }catch(_:Exception){}
+  try{
+   val s=device.createInsecureRfcommSocketToServiceRecord(printerSppUuid)
+   try{s.connect();return s}catch(_:Exception){try{s.close()}catch(_:Exception){}}
+  }catch(_:Exception){}
+  try{
+   val m=device.javaClass.getMethod("createRfcommSocket",Int::class.javaPrimitiveType)
+   val s=m.invoke(device,1) as BluetoothSocket
+   try{s.connect();return s}catch(_:Exception){try{s.close()}catch(_:Exception){}}
+  }catch(_:Exception){}
+  return null
+ }
  private fun printReceiptIfConfigured(ticketId:String,total:Double,items:List<JSONObject>){
   val prefs=getSharedPreferences("sene_ventas_local",0)
   val address=prefs.getString("printer_address",null)?:return
+  val isFunprint=isFunprintName(prefs.getString("printer_name",null))
   if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)return
   Thread{
    var socket:BluetoothSocket?=printerSocket
    try{
     if(socket==null||!socket.isConnected){
      val adapter=BluetoothAdapter.getDefaultAdapter()?:return@Thread
-     val connected=adapter.getRemoteDevice(address).createRfcommSocketToServiceRecord(printerSppUuid)
-     adapter.cancelDiscovery();connected.connect();socket=connected;printerSocket=connected
+     val connected=openPrinterSocket(adapter.getRemoteDevice(address))?:return@Thread
+     socket=connected;printerSocket=connected
     }
     val activeSocket=socket?:return@Thread
     val out=java.io.ByteArrayOutputStream()
@@ -819,15 +844,19 @@ class MainActivity:FragmentActivity(){
      out.write(("$name x$qty  $amount\n").toByteArray(Charsets.UTF_8))
     }
     out.write(("\nTOTAL: "+Store.money(total)+"\n").toByteArray(Charsets.UTF_8))
-    out.write("ESCANEA PARA CORREGIR ESTA VENTA\n".toByteArray(Charsets.UTF_8))
-    val qr=ticketId.toByteArray(Charsets.UTF_8)
-    val qrLen=qr.size+3
-    out.write(byteArrayOf(0x1D,0x28,0x6B,0x04,0x00,0x31,0x41,0x32,0x00))
-    out.write(byteArrayOf(0x1D,0x28,0x6B,0x03,0x00,0x31,0x43,0x06))
-    out.write(byteArrayOf(0x1D,0x28,0x6B,0x03,0x00,0x31,0x45,0x31))
-    out.write(byteArrayOf(0x1D,0x28,0x6B,(qrLen and 0xFF).toByte(),((qrLen shr 8) and 0xFF).toByte(),0x31,0x50,0x30))
-    out.write(qr)
-    out.write(byteArrayOf(0x1D,0x28,0x6B,0x03,0x00,0x31,0x51,0x30))
+    if(isFunprint){
+     out.write(("FOLIO: "+ticketId+"\n").toByteArray(Charsets.UTF_8))
+    }else{
+     out.write("ESCANEA PARA CORREGIR ESTA VENTA\n".toByteArray(Charsets.UTF_8))
+     val qr=ticketId.toByteArray(Charsets.UTF_8)
+     val qrLen=qr.size+3
+     out.write(byteArrayOf(0x1D,0x28,0x6B,0x04,0x00,0x31,0x41,0x32,0x00))
+     out.write(byteArrayOf(0x1D,0x28,0x6B,0x03,0x00,0x31,0x43,0x06))
+     out.write(byteArrayOf(0x1D,0x28,0x6B,0x03,0x00,0x31,0x45,0x31))
+     out.write(byteArrayOf(0x1D,0x28,0x6B,(qrLen and 0xFF).toByte(),((qrLen shr 8) and 0xFF).toByte(),0x31,0x50,0x30))
+     out.write(qr)
+     out.write(byteArrayOf(0x1D,0x28,0x6B,0x03,0x00,0x31,0x51,0x30))
+    }
     out.write("\n\n\n".toByteArray(Charsets.UTF_8))
     out.write(byteArrayOf(0x1D,0x56,0x00))
     activeSocket.outputStream.write(out.toByteArray());activeSocket.outputStream.flush()
@@ -844,10 +873,10 @@ class MainActivity:FragmentActivity(){
    card.addView(TextView(this).apply{text=detail;textSize=12f;setTextColor(SENE_MUTED);setPadding(0,dp(3),0,0)})
    val lp=LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);panel.addView(card,lp)
   }
-  legend("COMPATIBLE","Térmicas ESC/POS Bluetooth clásico SPP; formatos de 58 mm y 80 mm.",0xFF168B45.toInt())
-  legend("COMPATIBLE POR FORMATO","Papel térmico de 58 mm y 80 mm en equipos que acepten comandos ESC/POS.",0xFF168B45.toInt())
+  legend("COMPATIBLE","Térmicas ESC/POS Bluetooth clásico SPP; formatos de 57 mm, 58 mm y 80 mm. Incluye Funprint (MX06, C9 y similares).",0xFF168B45.toInt())
+  legend("COMPATIBLE POR FORMATO","Papel térmico de 57 mm, 58 mm y 80 mm en equipos que acepten comandos ESC/POS.",0xFF168B45.toInt())
   legend("NO GARANTIZADA","Bluetooth BLE y protocolos propietarios no se conectan directamente en esta versión; requieren compatibilidad específica del fabricante.",0xFFB3261E.toInt())
-  panel.addView(TextView(this).apply{text="Primero vincula la impresora desde los ajustes Bluetooth de Android. Después vuelve aquí y selecciona el dispositivo vinculado.";textSize=12f;setTextColor(SENE_MUTED);setPadding(0,dp(8),0,dp(8))})
+  panel.addView(TextView(this).apply{text="Primero vincula la impresora desde los ajustes Bluetooth de Android (si te pide PIN, prueba 0000). Si es Funprint, cierra la app Fun Print antes de conectar, porque la impresora solo se conecta a una app a la vez. Después vuelve aquí y selecciona el dispositivo vinculado.";textSize=12f;setTextColor(SENE_MUTED);setPadding(0,dp(8),0,dp(8))})
   val status=TextView(this).apply{text="Impresora: "+(getSharedPreferences("sene_ventas_local",0).getString("printer_name",null)?: "Sin configurar");textSize=13f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);setPadding(dp(12),dp(10),dp(12),dp(10));background=rounded(SENE_TINT,12)}
   panel.addView(status)
   val dialog=AlertDialog.Builder(this).setTitle("CONECTE SU IMPRESORA").setView(ScrollView(this).apply{addView(panel)}).setNegativeButton("CERRAR",null).create()
@@ -871,7 +900,7 @@ class MainActivity:FragmentActivity(){
   try{
    val devices=adapter.bondedDevices?.toList()?.sortedBy{it.name?:it.address}?:emptyList()
    if(devices.isEmpty()){msg("No hay impresoras vinculadas. Vincula primero la impresora en los ajustes Bluetooth de Android.");return}
-   val names=devices.map{(it.name?: "Dispositivo sin nombre")+"\\n"+it.address}.toTypedArray()
+   val names=devices.map{val n=it.name?: "Dispositivo sin nombre";val shown=if(isFunprintName(n))n+" (Funprint)" else n;shown+"\\n"+it.address}.toTypedArray()
    AlertDialog.Builder(this).setTitle("DISPOSITIVOS VINCULADOS").setItems(names){_,which->
     val device=devices[which]
     connectPrinter(device,status)
@@ -880,18 +909,14 @@ class MainActivity:FragmentActivity(){
  }
  private fun connectPrinter(device:BluetoothDevice,status:TextView){
   Thread{
-   var socket:BluetoothSocket?=null
    try{
-    val adapter=BluetoothAdapter.getDefaultAdapter();adapter?.cancelDiscovery()
-    val connected=device.createRfcommSocketToServiceRecord(printerSppUuid)
-    connected.connect()
+    val connected=openPrinterSocket(device)?:throw Exception("sin conexion")
     printerSocket?.close();printerSocket=connected
     val name=try{device.name?:device.address}catch(_:Exception){device.address}
     getSharedPreferences("sene_ventas_local",0).edit().putString("printer_address",device.address).putString("printer_name",name).apply()
     runOnUiThread{status.text="IMPRESORA CONECTADA: "+name;msg("Impresora conectada. Ya puedes imprimir el ticket de prueba.")}
    }catch(e:Exception){
-    try{socket?.close()}catch(_:Exception){}
-    runOnUiThread{msg("No se pudo conectar. Verifica que sea Bluetooth SPP/ESC-POS y que no esté conectada a otro equipo.")}
+    runOnUiThread{msg("No se pudo conectar. Si es Funprint, cierra la app Fun Print y vuelve a intentar; verifica que no esté conectada a otro equipo.")}
    }
   }.start()
  }
