@@ -311,6 +311,236 @@ internal object SeneApprovedKnowledge {
             listOf(
                 "Ventas totales, ganancia estimada, gastos, productos más vendidos, artículos agotados y diferencias de caja."
             )
+        ),
+        // Entrenamiento de SENE IA 2026-12-04: preguntas y respuestas reales
+        // del dueño (como trabajador) y de SENE. Solo se AGREGA: las
+        // entradas 1-40 quedan intactas. Las que necesitan un dato real
+        // (sueldo, productos, horario, hora) NO van aquí: se resuelven con
+        // datos reales en SeneChat.kt.
+        Entry(41, "¿Cómo puedo corregir una venta?", 1,
+            listOf("como puedo corregir una venta", "corregir una venta", "corregir venta", "como corrijo una venta", "corregir una venta cobrada"),
+            listOf(
+                "Para corregir una venta que ya cobraste:\n\n1. En la pantalla de VENTAS, abre HERRAMIENTAS SENE.\n2. Toca CORREGIR VENTA.\n3. Escanea el código QR del ticket (el que dice ESCANEA PARA CORREGIR ESTA VENTA).\n4. Escribe el motivo y, si el producto está dañado, márcalo para que no regrese al inventario.\n\nNecesitas el ticket con su código QR. Solo se pueden corregir los tickets que se imprimieron con QR en esta versión.\n\nSi todavía no has cobrado, no la corrijas: usa Limpiar ticket y vuelve a escanear los productos."
+            )
+        ),
+        Entry(42, "¿Cómo pedir un préstamo?", 1,
+            listOf("como pedir un prestamo", "pedir un prestamo", "como solicito un prestamo", "solicitar un prestamo", "quiero un prestamo", "como pido un prestamo"),
+            listOf(
+                "Para pedir un préstamo:\n\n1. En la pantalla de VENTAS, toca SOLICITA.\n2. Escribe el motivo y la cantidad.\n3. Envía la solicitud.\n\nQueda en espera hasta que el patrón lo autorice. Mientras está en espera, no se descuenta de tu nómina y el dinero no se entrega.\n\nSolo puedes pedir hasta la mitad de lo que llevas ganado en la semana, y ahí mismo te dice cuánto te toca.\n\nPuedes ver cómo va en MIS SOLICITUDES."
+            )
+        ),
+        Entry(43, "¿Qué sabes hacer?", 1,
+            listOf("que sabes hacer en ventas", "en que me ayudas", "en que me puedes ayudar", "que me puedes ayudar", "que sabes hacer aqui", "en que me puedes apoyar"),
+            listOf(
+                "Te puedo ayudar con:\n\n- Cómo vender, escanear y cobrar.\n- Cómo corregir una venta o limpiar el ticket.\n- Cómo pedir un préstamo o un consumo, y cuánto te toca.\n- Cómo ver tu nómina y tus solicitudes.\n- Cómo iniciar y cerrar tu turno.\n- Cómo pedir vacaciones o permisos.\n- Dudas del inventario y de la caja.\n\nPregúntame lo que necesites."
+            )
+        ),
+        Entry(44, "¿Cómo te llamas?", 1,
+            listOf("como te llamas", "cual es tu nombre", "como se llama el asistente", "cual es el nombre del asistente"),
+            listOf(
+                "Me llamo SENE. Soy tu asistente aquí en SENE VENTAS, para ayudarte con tus dudas del trabajo."
+            )
+        ),
+        Entry(45, "Estoy aburrido", 1,
+            listOf("estoy aburrido en la tienda", "no hay clientes", "estoy aburrido que hago", "me aburro en el trabajo", "no hay nada que hacer"),
+            listOf(
+                "Te entiendo, hay ratos tranquilos en la tienda. Si quieres, aprovecha para revisar el inventario o ver cómo van las ventas de hoy. ¿Te ayudo con algo?"
+            )
+        ),
+        Entry(46, "¿Cómo agrego productos al inventario?", 1,
+            listOf("como agrego productos al inventario", "agregar productos al inventario", "como agrego productos", "agregar productos", "como doy de alta un producto", "agregar producto al inventario"),
+            listOf(
+                "Cuando llega mercancía del proveedor:\n\n1. En HERRAMIENTAS SENE, toca AGREGAR INVENTARIO.\n2. Escanea el código del producto o escríbelo.\n3. Escribe el nombre, el precio de venta y cuántos llegaron.\n4. Escribe cuánto le pagarás al proveedor (si no le pagas ahora, escribe 0).\n5. Toca Continuar y confirmar.\n\nEl pago al proveedor se descuenta de la caja al guardar."
+            )
+        ),
+        Entry(47, "¿Cuál es el PIN de SOY PATRÓN?", 1,
+            listOf("cual es el pin de soy patron", "pin de soy patron", "cual es el pin del patron", "dame el pin de soy patron", "pin soy patron", "cual es el pin de administrador"),
+            listOf(
+                "No te puedo dar ese PIN. Es el PIN del patrón y solo él lo sabe. Si necesitas algo de SOY PATRÓN, pídele a él que lo haga."
+            )
+        ),
+        Entry(48, "¿Cuál es mi contraseña?", 1,
+            listOf("cual es mi contrasena", "cual es mi pin", "cual es mi clave", "se me olvido mi contrasena", "olvide mi contrasena", "cual es mi contrasena de ventas", "no recuerdo mi contrasena"),
+            listOf(
+                "No te puedo decir tu contraseña, no la tengo guardada. Si se te olvidó, pídele al patrón que te ponga una nueva."
+            )
+        ),
+        Entry(49, "Llegó proveedor, ¿qué hago?", 1,
+            listOf("llego proveedor", "llego el proveedor", "llega proveedor", "que hago si llega el proveedor", "llego un proveedor"),
+            listOf(
+                "Recibe la mercancía y regístrala:\n\n1. En HERRAMIENTAS SENE, toca AGREGAR INVENTARIO.\n2. Escanea el código del producto o escríbelo.\n3. Escribe el nombre, el precio de venta y cuántos llegaron.\n4. Escribe cuánto le pagarás al proveedor (si no le pagas ahora, escribe 0).\n5. Toca Continuar y confirmar.\n\nEl pago al proveedor se descuenta de la caja al guardar."
+            )
+        ),
+        Entry(50, "¿Cuántos años tienes?", 1,
+            listOf("cuantos anos tienes", "que edad tienes", "cuantos anos tiene sene", "que edad tiene sene"),
+            listOf(
+                "No tengo años, soy un programa que te ayuda aquí en SENE VENTAS."
+            )
+        ),
+        Entry(51, "¿A qué hora entré ayer?", 1,
+            listOf("a que hora entre ayer", "hora de entrada de ayer", "cuando entre ayer", "a que hora llegue ayer"),
+            listOf(
+                "No tengo el registro de ayer aquí. El patrón lo puede ver en SeneAdmin, en el historial de turnos."
+            )
+        ),
+        Entry(52, "Me falta dinero, ¿qué hago?", 1,
+            listOf("me falta dinero", "me falta dinero en la caja", "falta dinero en la caja", "la caja no cuadra", "me sobra dinero", "me falta dinero que hago", "me falta dinero que ago"),
+            listOf(
+                "No te preocupes, haz esto:\n\n1. Cuenta el dinero otra vez, con calma.\n2. Revisa si diste mal un cambio o si se te pasó registrar una venta.\n3. Dile al patrón. No lo escondas: al cerrar el turno la diferencia se ve de todos modos.\n4. Al cerrar el turno, escribe la cantidad real que contaste."
+            )
+        ),
+        Entry(53, "¿Mi patrón es enojón?", 1,
+            listOf("mi patron es enojon", "el patron es enojon", "mi patron se enoja", "mi patron es malo"),
+            listOf(
+                "Eso no lo sé. Si necesitas hablar con él, hazlo con calma y con los datos en la mano."
+            )
+        ),
+        Entry(54, "¿Sabes jugar?", 1,
+            listOf("sabes jugar", "puedes jugar", "jugamos", "quieres jugar", "sabes jugar juegos"),
+            listOf(
+                "No, yo no juego. Estoy aquí para ayudarte con el trabajo. ¿Te ayudo con algo?"
+            )
+        ),
+        Entry(55, "Un cliente quiere que le cambie un producto", 1,
+            listOf("un cliente quiere que le cambie un producto", "cambiar un producto", "cambio de producto", "el cliente quiere cambiar", "devolver un producto", "cambiar producto", "un cliente quiere cambiar un producto"),
+            listOf(
+                "Para cambiarle un producto a un cliente:\n\n1. Pídele el ticket.\n2. En HERRAMIENTAS SENE, toca CORREGIR VENTA.\n3. Escanea el código QR del ticket.\n4. Cambia el producto y escribe el motivo.\n5. Si el producto que devuelve está dañado, márcalo para que no regrese al inventario.\n\nNecesitas el ticket con su código QR."
+            )
+        ),
+        Entry(56, "Pero el producto que quiere cambiar cuesta menos", 1,
+            listOf("el producto cuesta menos", "el producto que quiere cuesta menos", "cuesta menos el producto", "el nuevo producto cuesta menos", "el producto que quiere cambiar cuesta menos"),
+            listOf(
+                "Si el producto que quiere cuesta menos, le devuelves la diferencia en efectivo. Corrige la venta con el producto nuevo, y lo que sobra se lo das al cliente."
+            )
+        ),
+        Entry(57, "¿Eso se guarda en caja?", 1,
+            listOf("eso se guarda en caja", "se guarda en caja", "la devolucion se guarda en caja", "el cambio se registra en caja", "la correccion se guarda en caja"),
+            listOf(
+                "Sí. Cuando corriges la venta, la caja toma en cuenta el total nuevo. El dinero que le devuelves al cliente sale de la caja. Al cerrar el turno, el efectivo que cuentes debe coincidir con las ventas ya corregidas."
+            )
+        ),
+        Entry(58, "Me tengo que ir antes", 1,
+            listOf("me tengo que ir antes", "tengo que irme antes", "me tengo que ir", "salir antes del turno", "irme antes", "me voy antes"),
+            listOf(
+                "Avísale al patrón primero. Luego cierra tu turno normal: cuenta la caja y toca CERRAR TURNO. Así queda todo en orden."
+            )
+        ),
+        Entry(59, "No me permite cerrar turno, dice que me falta tiempo", 1,
+            listOf("no me permite cerrar turno", "no me deja cerrar turno", "no puedo cerrar turno", "dice que me falta tiempo", "cerrar turno me falta tiempo", "no me deja cerrar el turno"),
+            listOf(
+                "No puedes cerrarlo tú sola antes de tiempo. El patrón tiene que hacer el cierre forzado, con el motivo. Dile a él."
+            )
+        ),
+        Entry(60, "Mañana no podré venir", 1,
+            listOf("manana no podre venir", "manana no puedo venir", "no podre venir manana", "no voy a venir manana", "manana no vengo", "no puedo venir manana"),
+            listOf(
+                "Avísale al patrón ahorita mismo, no esperes a mañana. Si es un permiso, pídeselo y él tiene que aprobarlo; si no lo aprueba, se te cuenta como falta."
+            )
+        ),
+        Entry(61, "¿Qué pasa si llego tarde?", 1,
+            listOf("que pasa si llego tarde", "si llego tarde que pasa", "llegue tarde", "llegar tarde", "que pasa si llego tarde al trabajo"),
+            listOf(
+                "Si llegas tarde, se te paga solo por el tiempo que realmente trabajes ese día. El turno se registra cuando lo inicias, así que las horas que no trabajaste no se te pagan. Avísale al patrón si vas tarde."
+            )
+        ),
+        Entry(62, "¿Cómo conecto la impresora?", 1,
+            listOf("como conecto la impresora", "conectar la impresora", "configurar la impresora", "conectar impresora bluetooth", "como se conecta la impresora"),
+            listOf(
+                "Para conectar la impresora:\n\n1. Enciende la impresora y el Bluetooth del teléfono.\n2. En HERRAMIENTAS SENE, toca CONECTE SU IMPRESORA.\n3. Elige la impresora de la lista y conéctala.\n4. Imprime un ticket de prueba para confirmar que quedó conectada."
+            )
+        ),
+        Entry(63, "¿Puedo faltar mañana?", 1,
+            listOf("puedo faltar manana", "puedo faltar", "puedo no venir manana", "falto manana", "puedo faltar al trabajo"),
+            listOf(
+                "Sí puedes, pero avísale al patrón y él tiene que aprobarlo como permiso. Si lo aprueba, no es falta pero ese día no se te paga. Si no lo aprueba y no vienes, se te cuenta como falta."
+            )
+        ),
+        Entry(64, "¿Puedo agarrar una coca?", 1,
+            listOf("puedo agarrar una coca", "puedo tomar una coca", "agarro una coca", "puedo agarrar un refresco", "me puedo tomar una coca"),
+            listOf(
+                "Sí, pero no la agarres nada más: regístrala como consumo en SOLICITA. El patrón tiene que autorizarla y se te descuenta de tu nómina."
+            )
+        ),
+        Entry(65, "¿Puedo agarrar algo?", 1,
+            listOf("puedo agarrar algo", "puedo tomar algo", "puedo agarrar un producto", "agarro algo de la tienda", "puedo agarrar algo de la tienda"),
+            listOf(
+                "Sí, pero no lo agarres nada más: regístralo como consumo en SOLICITA. El patrón tiene que autorizarlo y se te descuenta de tu nómina."
+            )
+        ),
+        // La hora de entrada de mañana es un dato real del horario fijo del
+        // perfil. Cuando el horario fijo esté guardado en el perfil, esta
+        // entrada debe pasar a resolverse con ese dato en SeneChat.kt.
+        Entry(66, "¿A qué hora entro mañana?", 1,
+            listOf("a que hora entro manana", "a que hora entro", "hora de entrada de manana", "a que hora empiezo manana", "a que hora entro al trabajo"),
+            listOf(
+                "Entras a tu hora de siempre, la de tu horario fijo."
+            )
+        ),
+        Entry(67, "¿Cómo vendo un producto?", 1,
+            listOf("como vendo un producto", "vender un producto", "como se vende un producto", "como hago una venta de un producto"),
+            listOf(
+                "Para vender:\n\n1. Escanea el código del producto o búscalo por su nombre.\n2. Se agrega al ticket.\n3. Cuando ya esté todo, toca COBRAR.\n4. Escribe con cuánto te pagan y entrega el cambio."
+            )
+        ),
+        Entry(68, "¿Cómo inicio mi turno?", 1,
+            listOf("como inicio mi turno", "iniciar mi turno", "como empiezo mi turno", "como abro mi turno"),
+            listOf(
+                "Para iniciar tu turno:\n\n1. Toca INICIAR TURNO.\n2. Escribe tu PIN.\n3. Cuenta el dinero de la caja y escríbelo.\n\nYa puedes vender."
+            )
+        ),
+        Entry(69, "¿Cómo cierro mi turno?", 1,
+            listOf("como cierro mi turno", "cerrar mi turno", "como termino mi turno", "como finalizo mi turno"),
+            listOf(
+                "Para cerrar tu turno:\n\n1. Toca CERRAR TURNO.\n2. Cuenta todo el dinero de la caja y escríbelo.\n\nSi te falta o te sobra dinero, se ve ahí mismo."
+            )
+        ),
+        Entry(70, "¿Cómo veo cuánto vendí hoy?", 1,
+            listOf("como veo cuanto vendi hoy", "como veo mis ventas de hoy", "donde veo cuanto vendi hoy", "como consulto mis ventas de hoy"),
+            listOf(
+                "En HERRAMIENTAS SENE, toca VENTAS DEL TURNO. Ahí ves lo que vendiste hoy, cuántas piezas y cuánto hay en caja."
+            )
+        ),
+        Entry(71, "¿Cómo veo mi nómina?", 1,
+            listOf("como veo mi nomina", "ver mi nomina", "consultar mi nomina", "donde veo mi nomina", "como reviso mi nomina"),
+            listOf(
+                "Toca MI NÓMINA. Ahí ves tu sueldo, tus descuentos y lo que te van a pagar."
+            )
+        ),
+        Entry(72, "¿Cómo pido vacaciones?", 1,
+            listOf("como pido vacaciones", "pedir vacaciones", "quiero vacaciones", "solicitar vacaciones", "como solicito vacaciones"),
+            listOf(
+                "Pídeselas al patrón. Él las aprueba en SeneAdmin. Cuando te las apruebe, esos días no puedes iniciar turno y no se te cuentan como falta."
+            )
+        ),
+        Entry(73, "¿Cómo pido un permiso?", 1,
+            listOf("como pido un permiso", "pedir un permiso", "quiero un permiso", "solicitar un permiso", "como solicito un permiso"),
+            listOf(
+                "Pídeselo al patrón. Él lo aprueba en SeneAdmin. El día de permiso no se te paga, pero no se te cuenta como falta. En ese día no puedes iniciar turno."
+            )
+        ),
+        Entry(74, "¿Qué hago si el escáner no lee el código?", 1,
+            listOf("que hago si el escaner no lee el codigo", "el escaner no lee el codigo", "no lee el codigo", "el escaner no funciona", "el escaner no lee"),
+            listOf(
+                "Escríbelo a mano. En la pantalla de ventas puedes escribir el código del producto o buscarlo por su nombre."
+            )
+        ),
+        Entry(75, "¿Qué hago si no tengo cambio?", 1,
+            listOf("que hago si no tengo cambio", "no tengo cambio", "no tengo cambio para dar", "sin cambio", "no tengo cambio suficiente"),
+            listOf(
+                "Dile al cliente que no tienes cambio suficiente y pídele que te pague con un billete más chico o con la cantidad exacta. No hagas la venta si no puedes dar el cambio."
+            )
+        ),
+        Entry(76, "¿Cómo busco un producto?", 1,
+            listOf("como busco un producto", "buscar un producto", "como encuentro un producto", "buscar producto por nombre"),
+            listOf(
+                "En la pantalla de ventas, escribe el nombre del producto o su código. Te sale en la lista y lo tocas para agregarlo al ticket."
+            )
+        ),
+        Entry(77, "¿Cómo veo mis solicitudes?", 1,
+            listOf("como veo mis solicitudes", "ver mis solicitudes", "donde veo mis solicitudes", "mis solicitudes", "revisar mis solicitudes"),
+            listOf(
+                "Toca MIS SOLICITUDES. Ahí ves tus préstamos y consumos, y si ya los autorizó el patrón o siguen en espera."
+            )
         )
     )
 

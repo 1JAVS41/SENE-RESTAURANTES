@@ -176,11 +176,89 @@ private object SeneLocalAssistant {
         }
         return c.time
     }
+    // Datos reales del trabajador y del turno (entrenamiento SENE IA
+    // 2026-12-04): se leen del perfil y del turno activo, nunca se inventan.
+    private fun dayName(calDay: Int): String = when (calDay) {
+        Calendar.SUNDAY -> "domingo"
+        Calendar.MONDAY -> "lunes"
+        Calendar.TUESDAY -> "martes"
+        Calendar.WEDNESDAY -> "miércoles"
+        Calendar.THURSDAY -> "jueves"
+        Calendar.FRIDAY -> "viernes"
+        else -> "sábado"
+    }
+    private fun workDaysText(days: Set<Int>): String {
+        val ordered = listOf(Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY, Calendar.FRIDAY, Calendar.SATURDAY, Calendar.SUNDAY).filter { it in days }
+        if (ordered == listOf(Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY, Calendar.FRIDAY, Calendar.SATURDAY)) return "de lunes a sábado"
+        if (ordered == listOf(Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY, Calendar.FRIDAY)) return "de lunes a viernes"
+        if (ordered.isEmpty()) return ""
+        return "los días " + ordered.joinToString(", ") { dayName(it) }
+    }
+    private fun moneyWhole(cents: Long): String =
+        if (cents % 100L == 0L) "$" + String.format(Locale.US, "%,d", cents / 100L) else Store.moneyCents(cents)
+    private fun paydayText(payDay: Int): String {
+        val todayDow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+        val ahead = (payDay - todayDow + 7) % 7
+        val date = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, ahead) }.time
+        val whenText = SimpleDateFormat("EEEE d 'de' MMMM", locale).format(date)
+        return when (ahead) {
+            0 -> "Te pagan el " + dayName(payDay) + ". Hoy es tu día de pago: " + whenText + "."
+            1 -> "Te pagan el " + dayName(payDay) + ". Esta semana, mañana " + whenText + "."
+            else -> "Te pagan el " + dayName(payDay) + ". Esta semana, el " + whenText + "."
+        }
+    }
+    private fun timeNowText(): String {
+        val c = Calendar.getInstance()
+        val h24 = c.get(Calendar.HOUR_OF_DAY)
+        val h12 = c.get(Calendar.HOUR).let { if (it == 0) 12 else it }
+        val m = c.get(Calendar.MINUTE)
+        val period = when (h24) { in 5..11 -> "de la mañana"; in 12..19 -> "de la tarde"; else -> "de la noche" }
+        val hm = h12.toString() + ":" + String.format(Locale.US, "%02d", m)
+        return (if (h12 == 1) "Es la " else "Son las ") + hm + " " + period + "."
+    }
     fun answer(a: Activity, raw: String): String {
         val q = raw.lowercase(locale)
         val shiftExitQuery = listOf("a que hora salgo", "a qué hora salgo", "hora de salida", "cuando termina mi jornada", "cuándo termina mi jornada").any { it in q }
         if (shiftExitQuery) return SeneApprovedKnowledge.shiftExitAnswer(a)
             ?: "No hay un turno activo para consultar un horario de salida."
+        // Preguntas con datos reales (entrenamiento SENE IA 2026-12-04): se
+        // contestan con el perfil y el turno reales, nunca con cifras fijas.
+        if (listOf("que hora es", "qué hora es", "que hora son", "qué hora son", "dime la hora").any { it in q }) return timeNowText()
+        val cfg = try { EmployeePayroll.config(a) } catch (_: Exception) { null }
+        if ("al mes" !in q && listOf("cual es mi sueldo", "cuál es mi sueldo", "cuanto es mi sueldo", "cuánto es mi sueldo", "cual es mi salario", "cuánto gano", "cuanto gano").any { it in q }) {
+            val cents = cfg?.weeklySalaryCents ?: return "No encuentro tu sueldo registrado. Pregúntale al patrón."
+            if (cents <= 0L) return "No encuentro tu sueldo registrado. Pregúntale al patrón."
+            return "Tu sueldo es de " + moneyWhole(cents) + " a la semana."
+        }
+        if (listOf("cuando descanso", "cuándo descanso", "que dia descanso", "qué día descanso", "cual es mi dia de descanso", "mi dia de descanso", "cuando es mi descanso").any { it in q }) {
+            if (cfg == null) return "No encuentro tu horario registrado. Pregúntale al patrón."
+            return "Descansas el " + dayName(cfg.restDay) + ". Trabajas " + workDaysText(cfg.workDaysOfWeek) + "."
+        }
+        if (listOf("cuando me pagan", "cuándo me pagan", "que dia me pagan", "qué día me pagan", "cuando es el dia de pago", "dia de pago", "cuando pagan la nomina", "cuando cobro mi sueldo", "cuando cobro mi nomina").any { it in q }) {
+            if (cfg == null) return "No encuentro tu día de pago registrado. Pregúntale al patrón."
+            return paydayText(cfg.payDay)
+        }
+        val shiftNow = Store.shift(a)
+        if (listOf("cuanto me falta para salir", "cuánto me falta para salir", "cuanto falta para salir", "cuánto falta para salir", "cuanto tiempo me falta para salir", "me falta para salir").any { it in q }) {
+            if (shiftNow == null) return "No hay un turno activo. Inicia tu turno para ver a qué hora sales."
+            val end = shiftNow.optLong("expectedEndTs", 0L)
+            if (end <= 0L) return "No encuentro la hora de salida de este turno. Pregúntale al patrón."
+            val left = end - System.currentTimeMillis()
+            if (left <= 0L) return "Ya es tu hora de salida."
+            val h = left / 3600000L; val m = (left % 3600000L) / 60000L
+            val endText = SimpleDateFormat("HH:mm", locale).format(Date(end))
+            val parts = mutableListOf<String>()
+            if (h > 0L) parts.add(h.toString() + if (h == 1L) " hora" else " horas")
+            if (m > 0L) parts.add(m.toString() + if (m == 1L) " minuto" else " minutos")
+            if (parts.isEmpty()) return "Te falta menos de un minuto para salir. Tu turno termina a las " + endText + "."
+            return "Te faltan " + parts.joinToString(" y ") + " para salir. Tu turno termina a las " + endText + "."
+        }
+        if ("ayer" !in q && listOf("a que hora entre hoy", "a qué hora entré hoy", "a que hora entre", "a qué hora entré", "cuando entre hoy", "a que hora empece hoy", "a que hora empece el turno").any { it in q }) {
+            if (shiftNow == null) return "Hoy no iniciaste turno."
+            val start = shiftNow.optLong("startTs", 0L)
+            if (start <= 0L) return "No encuentro la hora de entrada de hoy."
+            return "Entraste hoy a las " + SimpleDateFormat("HH:mm", locale).format(Date(start)) + "."
+        }
         SeneApprovedKnowledge.answer(a, raw)?.let { return it }
 
         val today = fmt().format(Date())
