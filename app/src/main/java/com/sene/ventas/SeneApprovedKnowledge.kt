@@ -64,16 +64,7 @@ internal object SeneApprovedKnowledge {
                 "Puedes dar seguimiento a las operaciones de venta y revisar el desempeño de cada día."
             )
         ),
-        Entry(5, "Estoy aburrido", 4,
-            listOf("estoy aburrido", "estoy aburrida", "me aburro"),
-            listOf(
-                "¡Ánimo! Siempre hay algo interesante que hacer. ¿Quieres que conversemos un rato?",
-                "¡Eso tiene solución! 😁 ¿Te cuento un chiste o te pongo un acertijo?",
-                "Aquí estoy para conversar contigo. ¿Cómo va tu jornada?",
-                "¡Vamos a cambiar ese ánimo! Podemos hablar de cualquier tema, jugar o descubrir algo interesante.",
-                "Si ya terminaste tus tareas pendientes, puedes revisar cómo va tu día, tus ventas o el inventario."
-            )
-        ),
+
         Entry(6, "¿Cómo elimino una venta?", 4,
             listOf("como elimino una venta", "quiero eliminar una venta", "borrar una venta"),
             listOf(
@@ -84,16 +75,7 @@ internal object SeneApprovedKnowledge {
                 "SENE VENTAS organiza las operaciones comerciales. Para corregir una venta, revisa las herramientas administrativas y los permisos correspondientes."
             )
         ),
-        Entry(7, "¿Qué sabes hacer?", 4,
-            listOf("que sabes hacer", "que sabes hacer tu", "que puedes hacer tu"),
-            listOf(
-                "Puedo ayudarte con ventas, inventario, caja, movimientos y consultas sobre el funcionamiento de SENE VENTAS.",
-                "¡Muchas cosas! Puedo responder tus preguntas, ayudarte a encontrar información y orientarte cuando tengas alguna duda sobre tu trabajo.",
-                "Puedo ayudarte a consultar ventas, revisar existencias, conocer movimientos de caja, buscar productos y resolver dudas sobre la aplicación.",
-                "¡Soy SENE IA! Puedo conversar contigo, entender tus preguntas y ayudarte a utilizar SENE VENTAS. También puedo consultar información de los registros locales y orientarte en tus actividades.",
-                "Soy tu asistente inteligente integrado en SENE VENTAS. Estoy diseñado para facilitar las operaciones diarias, ayudarte a consultar información y hacer más sencillo el control de tu trabajo."
-            )
-        ),
+
         Entry(8, "¿Qué haces?", 5,
             listOf("que haces", "que haces tu", "quien eres"),
             listOf(
