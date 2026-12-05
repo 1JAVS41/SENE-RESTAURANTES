@@ -981,6 +981,16 @@ class MainActivity:FragmentActivity(){
    .setNeutralButton("ASIGNAR UBICACIÓN"){_,_->changeProductLocation(codeValue,item)}
    .setNegativeButton("CERRAR",null).show()
  }
+ private fun changeProductLocation(codeValue:String,item:JSONObject){
+  val aisle=input("Pasillo (opcional)").apply{setText(item.optString("aisle"))}
+  val shelf=input("Número de estante (opcional)",true).apply{setText(item.optString("shelf"))}
+  val box=LinearLayout(this).apply{orientation=1;setPadding(dp(18),dp(8),dp(18),dp(8));addView(aisle);addView(shelf)}
+  AlertDialog.Builder(this).setTitle("Ubicación del producto").setView(box).setPositiveButton("GUARDAR"){_,_->
+   val products=Store.products(this)
+   for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;if(p.optString("code")==codeValue){p.put("aisle",aisle.text.toString().trim()).put("shelf",shelf.text.toString().trim());break}}
+   Store.saveProducts(this,products);InventoryArchive.save(this,Store.products(this));msg("Ubicación actualizada")
+  }.setNegativeButton("Cancelar",null).show()
+ }
  private fun handleCorrectionProductScan(value:String){
   if(correctionStage==1){
    val sales=Store.sales(this);var available=false
