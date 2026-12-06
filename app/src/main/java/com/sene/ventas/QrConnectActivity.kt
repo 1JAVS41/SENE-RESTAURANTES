@@ -627,6 +627,7 @@ class QrConnectActivity : Activity() {
             putExtra("ingest_token", conn.ingestToken)
             putExtra("shared_key", conn.sharedKey)
             putExtra("businessName", conn.business)
+            putExtra("activation_code", conn.code)
         }
         try {
             startActivityForResult(intent, SENEADMIN_REQUEST)
