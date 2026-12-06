@@ -58,8 +58,10 @@ object Store {
  fun providerExpenses(c:Context,since:Long=0L,employeeId:String?=null):Double=providerExpensesCents(c,since,employeeId)/100.0
  // F-21: préstamos entregados en el turno, en centavos enteros, para que el
  // consejero pueda mostrar el renglón sin volver a calcular la caja a mano.
- private fun loanDisbursementsCents(c:Context,since:Long=0L):Long{val movements=moves(c);var total=0L;for(i in 0 until movements.length()){val x=movements.optJSONObject(i)?:continue;if(x.optString("type")=="LOAN_DISBURSEMENT"&&x.optLong("ts",0L)>=since)total+=moneyToCents(x.optDouble("amount",0.0))};return total}
- fun loanDisbursements(c:Context,since:Long=0L):Double=loanDisbursementsCents(c,since)/100.0
+ // Filtra por trabajador igual que los gastos a proveedor: un movimiento
+ // viejo sin trabajador cuenta para todos, como antes.
+ private fun loanDisbursementsCents(c:Context,since:Long=0L,employeeId:String?=null):Long{val movements=moves(c);var total=0L;for(i in 0 until movements.length()){val x=movements.optJSONObject(i)?:continue;if(x.optString("type")=="LOAN_DISBURSEMENT"&&x.optLong("ts",0L)>=since&&(employeeId.isNullOrBlank()||x.optString("employeeId")==employeeId||x.optString("employeeId").isBlank()))total+=moneyToCents(x.optDouble("amount",0.0))};return total}
+ fun loanDisbursements(c:Context,since:Long=0L,employeeId:String?=null):Double=loanDisbursementsCents(c,since,employeeId)/100.0
  // F-11: la caja se suma en centavos enteros (apertura + ventas - proveedor
  // - préstamos) para que el ESP del cierre no pierda ni un centavo.
  // F-21: esta es LA fórmula de la caja esperada; el consejero y las

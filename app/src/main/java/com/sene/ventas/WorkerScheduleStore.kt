@@ -87,7 +87,11 @@ object WorkerScheduleStore {
         val exit = exitHour?.trim() ?: old?.exitHour ?: return false
         val tol = toleranceMin ?: old?.toleranceMin ?: return false
         if (!isHourMinute(entry) || !isHourMinute(exit) || tol !in 0..120) return false
-        if (entry >= exit) return false
+        // Un horario puede cruzar la medianoche (por ejemplo 22:00 a
+        // 06:00): la salida menor que la entrada es un turno nocturno,
+        // no un error. Solo se rechaza que entrada y salida sean la
+        // misma hora (un horario de cero horas).
+        if (entry == exit) return false
         val resto = all(c).filter { it.employeeId != employeeId }
         val a = JSONArray()
         (resto + Schedule(employeeId, entry, exit, tol)).forEach {

@@ -95,7 +95,6 @@ class PayrollRequestActivity:FragmentActivity(){
    if(value==null||value<=0){amount.error="Cantidad inválida";return@setOnClickListener}
    val cents=moneyCents(value);val cap=EmployeePayroll.capacity(this,workerId)
    if(cents>cap.availableCents){Toast.makeText(this,if(cap.earnedCents<=0L)"Todavía no has ganado nada en este periodo. Trabaja primero y luego podrás pedir prestado o consumir." else "Solo tienes "+EmployeePayroll.money(cap.availableCents)+" disponibles",Toast.LENGTH_LONG).show();return@setOnClickListener}
-   val cash=Store.cashBalance(this);if(value>cash){Toast.makeText(this,"La caja no alcanza para ese préstamo. Caja disponible: "+Store.money(cash),Toast.LENGTH_LONG).show();return@setOnClickListener}
    AlertDialog.Builder(this).setTitle("CONFIRMAR PRÉSTAMO").setMessage("Motivo: "+reason.text+"\nImporte: "+Store.money(value)+"\nDisponible después: "+EmployeePayroll.money(cap.availableCents-cents)+"\n\nQueda en espera de autorización del patrón. El dinero se entrega solo cuando él lo autorice.")
     .setPositiveButton("CONFIRMAR Y REGISTRAR"){_,_->
      val entry=EmployeePayroll.addRequest(this,EmployeePayroll.TYPE_LOAN,cents,reason.text.toString(),employeeId=workerId)
@@ -104,9 +103,11 @@ class PayrollRequestActivity:FragmentActivity(){
      // el dinero NO sale de caja. Sale solo cuando el patrón lo
      // autoriza (SeneSyncCore.applyLoanDecision anota el movimiento
      // LOAN_DISBURSEMENT en ese momento). Si se rechaza, no sale nada.
-     // La revisión de caja de arriba (F-04) se queda: no se puede
-     // pedir más de lo que hay en caja, solo se movió el momento en
-     // que el dinero sale.
+     // Por eso al pedir ya NO se revisa la caja: la revisión de caja
+     // que vale es la de al autorizar. Pedir más de lo que hay en caja
+     // no se bloquea aquí; si al autorizar la caja no alcanza, la
+     // decisión queda en espera y el dinero se entrega cuando haya
+     // efectivo.
      Toast.makeText(this,"Préstamo registrado, en espera de autorización. El dinero se entrega cuando el patrón lo autorice.",Toast.LENGTH_LONG).show();draw()
     }.setNegativeButton("CANCELAR",null).show()
    d.dismiss()
@@ -134,7 +135,18 @@ class PayrollLoanRequestsActivity:FragmentActivity(){
   solicitudes.forEach{e->
    val motivo=(e.reason.ifBlank{e.description}).ifBlank{"Sin motivo"}
    val note=if(e.status==EmployeePayroll.STATUS_REJECTED&&e.statusNote.isNotBlank())"\nMotivo del patrón: "+e.statusNote else ""
-   root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+motivo+" · "+EmployeePayroll.money(e.amountCents)+"\n"+EmployeePayroll.entryStateText(e)+note))
+   // Aviso cuando el patrón ya autorizó pero el dinero aún no se
+   // entregó en VENTAS: la decisión llegó aprobada y la entrega quedó
+   // en espera (por ejemplo, la caja no alcanzaba o no había turno
+   // abierto). El aviso guardado lo pone quien recibe la decisión;
+   // el caso de aprobado sin entregar también se avisa aquí.
+   val deferredNote=EmployeePayroll.decisionDeferredNote(this,e.id)
+   val warning=when{
+    deferredNote.isNotBlank()->"\nAviso: "+deferredNote
+    e.type==EmployeePayroll.TYPE_LOAN&&e.status==EmployeePayroll.STATUS_APPROVED&&!e.cashDelivered->"\nAviso: el patrón ya autorizó este préstamo, pero el dinero aún no se entregó. Se entrega en cuanto haya efectivo en caja."
+    else->""
+   }
+   root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+motivo+" · "+EmployeePayroll.money(e.amountCents)+"\n"+EmployeePayroll.entryStateText(e)+note+warning))
   }
   payShow(root)
  }
@@ -345,7 +357,11 @@ class PayrollAdminActivity:FragmentActivity(){
    EmployeePayroll.entries(this,selectedId).sortedByDescending{it.timestamp}.forEach{e->root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+(e.reason.ifBlank{e.description})+" · "+EmployeePayroll.money(e.amountCents)+"\n"+EmployeePayroll.entryStateText(e)))}
    val pendingToPay=pendingPayrolls.firstOrNull()
    val payPeriodText=if(pendingToPay!=null)"\nPeriodo: "+pendingToPay.periodKey+"\nTotal: "+EmployeePayroll.money(pendingToPay.breakdown.netCents) else ""
-   root.addView(payButton("CONFIRMAR PAGO Y CERRAR PERIODO"){AlertDialog.Builder(this).setTitle("CONFIRMAR PAGO").setMessage("¿Ya se pagó a "+profile.name+"?"+payPeriodText+"\nSe marcarán como liquidados los consumos y préstamos autorizados de este periodo. Los préstamos y consumos en espera no se liquidan.").setPositiveButton("SÍ, YA SE PAGÓ"){_,_->val settleTs=pendingToPay?.settleTs?:System.currentTimeMillis();val paid=EmployeePayroll.settlePayroll(this,selectedId,settleTs);if(paid!=null){val period=EmployeePayroll.payrollWeekEndKey(settleTs,cfg.payDay);SeneSync.emitPayroll(this,selectedId,period,paid.netCents);Toast.makeText(this,"Periodo liquidado.",Toast.LENGTH_LONG).show()}}.setNegativeButton("CANCELAR",null).show()})
+   // El botón solo sale cuando hay una nómina pendiente de pago: sin
+   // pendiente no se puede liquidar la semana en curso por error.
+   if(pendingToPay!=null){
+    root.addView(payButton("CONFIRMAR PAGO Y CERRAR PERIODO"){AlertDialog.Builder(this).setTitle("CONFIRMAR PAGO").setMessage("¿Ya se pagó a "+profile.name+"?"+payPeriodText+"\nSe marcarán como liquidados los consumos y préstamos autorizados de este periodo. Los préstamos y consumos en espera no se liquidan.").setPositiveButton("SÍ, YA SE PAGÓ"){_,_->val settleTs=pendingToPay.settleTs;val paid=EmployeePayroll.settlePayroll(this,selectedId,settleTs);if(paid!=null){val period=EmployeePayroll.payrollWeekEndKey(settleTs,cfg.payDay);SeneSync.emitPayroll(this,selectedId,period,paid.netCents);Toast.makeText(this,"Periodo liquidado.",Toast.LENGTH_LONG).show()}}.setNegativeButton("CANCELAR",null).show()})
+   }
    }
   }
  }

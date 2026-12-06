@@ -42,15 +42,17 @@ object EmployeePayroll {
         // 2026-12-02 00:48 CST: el efectivo NO sale de caja al pedir
         // el préstamo; sale solo cuando SeneAdmin lo autoriza. Un
         // préstamo nuevo nace sin entregar (false) y se marca true al
-        // autorizar, cuando se anota el movimiento de caja. Los
-        // préstamos viejos (sin este campo guardado) se leen como
-        // entregados (true): con la regla vieja el dinero ya salió.
-        // Un APROBADO con false ya NO es un flujo: es solo el resto
-        // de que el teléfono se apague justo entre guardar APROBADO
-        // y anotar el movimiento de caja, o de que ese movimiento no
-        // se pueda anotar por error (decisión del dueño 2026-12-02
-        // 00:56 CST: si la caja no alcanza al autorizar, el préstamo
-        // sigue en espera y la decisión vuelve sola; ver NOTAS §5).
+        // autorizar, cuando se anota el movimiento de caja. Un
+        // préstamo viejo sin estado ni marcador (de antes de este
+        // cambio) se lee SIN entregar y PENDIENTE: sin evidencia de
+        // que el dinero salió, no se da por entregado ni por
+        // autorizado (ver entries). Un APROBADO con false ya NO es
+        // un flujo: es solo el resto de que el teléfono se apague
+        // justo entre guardar APROBADO y anotar el movimiento de
+        // caja, o de que ese movimiento no se pueda anotar por error
+        // (decisión del dueño 2026-12-02 00:56 CST: si la caja no
+        // alcanza al autorizar, el préstamo sigue en espera y la
+        // decisión vuelve sola; ver NOTAS §5).
         val cashDelivered:Boolean = true,
         // Producto del consumo (decisión del dueño 2026-12-02 11:22
         // CST: si se rechaza un consumo, el producto vuelve al
@@ -135,7 +137,6 @@ object EmployeePayroll {
         cal.add(Calendar.DAY_OF_YEAR,-delta)
         return dateKey(cal.timeInMillis)
     }
-    private fun periodStart(ts:Long,payDay:Int):Calendar=Calendar.getInstance().apply{timeInMillis=parseDate(periodKey(ts,payDay))}
     fun attendance(c:Context):List<Attendance>{
         val raw=prefs(c).getString(ATTENDANCE,"[]")?: "[]"
         return try{val a=JSONArray(raw);buildList{for(i in 0 until a.length()){val x=a.optJSONObject(i)?:continue;add(Attendance(x.optString("employeeId"),x.optString("date"),x.optLong("startedAt"),x.optLong("closedAt"),x.optString("closureReason"),x.optString("closureSource"),x.optBoolean("completedWorkday",false)))}}}catch(_:Exception){emptyList()}
@@ -168,10 +169,12 @@ object EmployeePayroll {
     @Synchronized fun recordShiftEnd(c:Context,employeeId:String,ts:Long=System.currentTimeMillis(),reason:String="",source:String="",completedWorkday:Boolean=false):Boolean{
         if(employeeId.isBlank())return false
         val key=dateKey(ts);val all=attendance(c).toMutableList()
-        // Se cierra el turno abierto de ese día; si hay varios renglones,
-        // el abierto es el último. Sin turno abierto, se cierra el primero
-        // que haya ese día (o se agrega el registro si no hay ninguno).
-        val i=all.indexOfLast{it.employeeId==employeeId&&it.date==key&&it.startedAt>0L&&it.closedAt==0L}.takeIf{it>=0}?:all.indexOfFirst{it.employeeId==employeeId&&it.date==key}
+        // Se cierra el turno abierto más reciente, sin importar la
+        // fecha: un turno que cruza la medianoche empezó ayer y se
+        // cierra hoy (igual que SeneAdmin). Solo si no hay ningún
+        // turno abierto se cierra el primero que haya ese día (o se
+        // agrega el registro si no hay ninguno).
+        val i=all.indexOfLast{it.employeeId==employeeId&&it.startedAt>0L&&it.closedAt==0L}.takeIf{it>=0}?:all.indexOfFirst{it.employeeId==employeeId&&it.date==key}
         // Si el turno de ese día ya está cerrado, no se vuelve a cerrar ni
         // se emite otra salida: es el mismo cierre (por ejemplo, si se
         // reintentó guardar el reporte después de un error).
@@ -347,11 +350,21 @@ object EmployeePayroll {
             val e=Entry(x.optString("id"),x.optString("employee"),x.optString("type"),x.optLong("amountCents").coerceAtLeast(0),
                 x.optString("reason"),x.optString("description"),x.optLong("timestamp"),x.optString("periodKey"),x.optBoolean("settled"),x.optString("employeeId"),
                 // Sin estado guardado (préstamo o consumo de antes de
-                // este cambio): APROBADO, para que no deje de
-                // descontarse de golpe.
-                // Sin marcador de entrega guardado: entregado (true),
-                // porque con la regla vieja el dinero ya salió al pedirlo.
-                if(st.isBlank())STATUS_APPROVED else st,x.optString("statusNote"),x.optBoolean("cashDelivered",true),
+                // este cambio, cuando el campo "status" no existía):
+                // PENDIENTE, para que el patrón decida. Nunca se da
+                // por autorizado un préstamo solo porque su registro
+                // viejo no trae estado: ese fue el mecanismo del
+                // préstamo de $500 que se leía APROBADO sin haberse
+                // autorizado. Al guardar de nuevo, el estado
+                // PENDIENTE queda escrito en el registro.
+                // Sin marcador de entrega guardado: sin entregar
+                // (false) cuando tampoco hay estado, porque no hay
+                // evidencia de que el dinero salió; con estado
+                // explícito se mantiene la regla vieja (entregado),
+                // y en un consumo el marcador no se usa (siempre
+                // true). En MIS SOLICITUDES ya no se ve como
+                // "APROBADA · El dinero ya se entregó".
+                if(st.isBlank())STATUS_PENDING else st,x.optString("statusNote"),x.optBoolean("cashDelivered",!(st.isBlank()&&x.optString("type")==TYPE_LOAN)),
                 // Producto del consumo (decisión del dueño 2026-12-02
                 // 11:22 CST): sin estos datos guardados no se sabría
                 // qué devolver si se rechaza. Un consumo de antes de
@@ -366,6 +379,14 @@ object EmployeePayroll {
             .put("periodKey",e.periodKey).put("settled",e.settled).put("status",e.status).put("statusNote",e.statusNote).put("cashDelivered",e.cashDelivered).put("productCode",e.productCode).put("productQty",e.productQty))}
         return prefs(c).edit().putString(ENTRIES,a.toString()).commit()
     }
+    /**
+     * Días de VACACIONES aprobadas de un trabajador (solo
+     * vacaciones, no permisos): el permiso no se paga, las
+     * vacaciones sí (decisión del dueño 2026-12-06, ley federal).
+     * Se distingue por el tipo guardado en WorkerTimeOff.
+     */
+    fun vacationDates(c:Context,employeeId:String):Set<String> =
+        WorkerTimeOffCore.diasCubiertos(WorkerTimeOff.forWorker(c,employeeId).filter{it.tipo==WorkerTimeOffCore.Tipo.VACACIONES})
     /**
      * Tope de préstamos y consumos según tiempo trabajado (dueño 2026-12-01):
      * lo devengado hasta ahora es el sueldo por el tiempo realmente
@@ -383,9 +404,17 @@ object EmployeePayroll {
      * (sin cierre) cuenta hasta el valor de un día, nunca más. Un
      * registro solo con cierre y sin entrada no aporta nada, porque
      * no se sabe cuánto se trabajó.
-     * Lógica pura, sin teléfono: se prueba sin Context.
+     * Las VACACIONES aprobadas se pagan a tarifa diaria (decisión
+     * del dueño 2026-12-06, ley federal): cada día de vacaciones
+     * dentro del periodo vale un día completo, salvo que ese día ya
+     * tenga registro de turno (entonces ya vale por sus minutos y no
+     * se cuenta dos veces). El PERMISO no se paga: no viene en
+     * vacationDates y vale $0, como antes. Solo cuentan los días
+     * laborables de la semana (workDaysOfWeek); si no se pasa la
+     * semana laboral, se cuentan todos los días de vacaciones del
+     * periodo. Lógica pura, sin teléfono: se prueba sin Context.
      */
-    fun earnedSoFarCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,employeeId:String,attendance:List<Attendance>,periodStartMillis:Long,nowMillis:Long):Long{
+    fun earnedSoFarCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,employeeId:String,attendance:List<Attendance>,periodStartMillis:Long,nowMillis:Long,vacationDates:Set<String> = emptySet(),workDaysOfWeek:Set<Int> = emptySet()):Long{
         if(weeklySalaryCents<=0L||workDays<=0||dailyHours<=0||employeeId.isBlank())return 0L
         val first=dateKey(periodStartMillis);val today=dateKey(nowMillis)
         val dayMillis=dailyHours*3600000L;val weekMillis=workDays.toLong()*dayMillis
@@ -403,12 +432,26 @@ object EmployeePayroll {
             millis=millis.coerceAtMost(dayMillis)
             total+=((weeklySalaryCents*millis+weekMillis/2)/weekMillis)
         }
+        // Días de vacaciones aprobadas: un día completo cada uno.
+        val fullDay=((weeklySalaryCents*dayMillis+weekMillis/2)/weekMillis)
+        for(d in vacationDates){
+            if(d<first||d>today)continue
+            if(d in byDate)continue
+            if(workDaysOfWeek.isNotEmpty()){
+                val dow=Calendar.getInstance().apply{timeInMillis=parseDate(d)}.get(Calendar.DAY_OF_WEEK)
+                if(dow !in workDaysOfWeek)continue
+            }
+            total+=fullDay
+        }
         return total.coerceAtMost(weeklySalaryCents)
     }
     /** Lo devengado hasta ahora por un trabajador en el periodo en curso. */
     fun earnedSoFar(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):Long{
         val cfg=config(c,employeeId)?:return 0L
-        return earnedSoFarCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,employeeId,attendance(c),periodStart(ts,cfg.payDay).timeInMillis,ts)
+        // Inicio de semana (domingo), igual que el neto y que
+        // SeneAdmin: el turno del sábado anterior pertenece al ciclo
+        // ya pagado y no infla el tope del 50% (ver M12).
+        return earnedSoFarCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,employeeId,attendance(c),payrollWeekStartMillis(ts,cfg.payDay),ts,vacationDates(c,employeeId),cfg.workDaysOfWeek)
     }
     /**
      * Neto al pagar de una semana (igual que createOrGetPayroll de
@@ -460,8 +503,8 @@ object EmployeePayroll {
         // descuentan todavía (dueño 2026-12-02 11:09 CST).
         val pendingConsumptionCents:Long = 0L
     )
-    fun payrollNetCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,workDaysOfWeek:Set<Int>,employeeId:String,createdAtMillis:Long?,attendance:List<Attendance>,entries:List<Entry>,weekStartMillis:Long,weekEndMillis:Long,nowMillis:Long,timeOffDates:Set<String> = emptySet()):NetBreakdown{
-        val gross=earnedSoFarCents(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStartMillis,nowMillis)
+    fun payrollNetCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,workDaysOfWeek:Set<Int>,employeeId:String,createdAtMillis:Long?,attendance:List<Attendance>,entries:List<Entry>,weekStartMillis:Long,weekEndMillis:Long,nowMillis:Long,timeOffDates:Set<String> = emptySet(),vacationDates:Set<String> = emptySet()):NetBreakdown{
+        val gross=earnedSoFarCents(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStartMillis,nowMillis,vacationDates,workDaysOfWeek)
         val weekStart=dateKey(weekStartMillis);val weekEnd=dateKey(weekEndMillis)
         val attended=attendance.filter{it.employeeId==employeeId&&it.startedAt>0L}.map{it.date}.toSet()
         val firstShift=attendance.filter{it.employeeId==employeeId&&it.startedAt>0L}.minOfOrNull{it.startedAt}?:0L
@@ -495,7 +538,7 @@ object EmployeePayroll {
     fun payrollNet(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):NetBreakdown?{
         val cfg=config(c,employeeId)?:return null
         val weekEnd=payrollWeekEndMillis(ts,cfg.payDay);val weekStart=payrollWeekStartMillis(ts,cfg.payDay)
-        return payrollNetCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,cfg.workDaysOfWeek,employeeId,effectiveCreatedAt(c,cfg),attendance(c),entries(c,employeeId),weekStart,weekEnd,ts,WorkerTimeOff.diasCubiertos(c,employeeId))
+        return payrollNetCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,cfg.workDaysOfWeek,employeeId,effectiveCreatedAt(c,cfg),attendance(c),entries(c,employeeId),weekStart,weekEnd,ts,WorkerTimeOff.diasCubiertos(c,employeeId),vacationDates(c,employeeId))
     }
     /** Disponible para préstamos y consumos: 50% de lo devengado menos lo ya tomado en el periodo. */
     fun availableCents(earnedCents:Long,committedCents:Long):Long=(earnedCents/2-committedCents).coerceAtLeast(0L)
@@ -515,13 +558,21 @@ object EmployeePayroll {
         // semana (dueño 2026-12-01): queda fuera de la nómina,
         // sin deuda pendiente. El orden de descuentos de la nómina
         // (faltas, cierre anticipado, préstamo, consumo) no cambia.
-        val earned=earnedSoFarCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,employeeId,attendance(c),periodStart(ts,cfg.payDay).timeInMillis,ts)
-        val limit=earned/2;val key=periodKey(ts,cfg.payDay)
+        // Inicio de semana (domingo), igual que el neto y que
+        // SeneAdmin: el turno del sábado anterior pertenece al ciclo
+        // ya pagado y no infla el tope del 50%.
+        val weekStartMillis=payrollWeekStartMillis(ts,cfg.payDay)
+        val earned=earnedSoFarCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,employeeId,attendance(c),weekStartMillis,ts,vacationDates(c,employeeId),cfg.workDaysOfWeek)
+        val limit=earned/2
+        // Lo comprometido es de ESTA semana (domingo a sábado, igual
+        // que el neto): lo pedido el sábado anterior ya es del ciclo
+        // pagado y no reserva tope en este ciclo.
         // Las solicitudes PENDIENTES también ocupan lugar (reservado):
         // mientras el patrón no decide, ese dinero no se puede volver
         // a pedir. Un RECHAZADO libera su lugar. Vale igual para
         // préstamos y consumos (dueño 2026-12-02 11:09 CST).
-        val committed=entries(c,employeeId).filter{it.periodKey==key&&!it.settled&&it.status!=STATUS_REJECTED&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)}.sumOf{it.amountCents}
+        val weekStartKey=dateKey(weekStartMillis);val weekEndKey=dateKey(payrollWeekEndMillis(ts,cfg.payDay))
+        val committed=entries(c,employeeId).filter{!it.settled&&it.status!=STATUS_REJECTED&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)&&dateKey(it.timestamp)>=weekStartKey&&dateKey(it.timestamp)<=weekEndKey}.sumOf{it.amountCents}
         return Capacity(adjusted,limit,committed,availableCents(earned,committed),earned)
     }
     fun capacity(c:Context,absences:Int, timestamp:Long=System.currentTimeMillis()):Capacity{
@@ -598,14 +649,36 @@ object EmployeePayroll {
      * Si el préstamo ya está en el ciclo en curso (se pidió y se
      * autorizó en la misma semana), devuelve null: no se mueve
      * nada y se queda su fecha de pedido. Pura, sin teléfono.
+     *
+     * La semana de la solicitud solo se abandona cuando YA SE PAGÓ
+     * (su fecha de cierre está en paidWeekEndKeys, ver
+     * paidPayrollPeriods): si esa semana todavía no se pagó, la
+     * solicitud conserva su fecha y su periodo originales, como hace
+     * SeneAdmin, y se descuenta en la nómina de esa semana. Sin la
+     * lista de semanas pagadas no se puede saber si ya se pagó: en
+     * ese caso no se mueve nada (lo seguro es conservar la fecha).
+     * Quien aplica la decisión debe llamar a la versión con Context
+     * (que lee las semanas pagadas) o pasar la lista.
      */
-    fun authorizedLoanCycle(entryTimestamp:Long,payDay:Int,nowMillis:Long):Pair<Long,String>?{
+    fun authorizedLoanCycle(entryTimestamp:Long,payDay:Int,nowMillis:Long,paidWeekEndKeys:Set<String>):Pair<Long,String>?{
         val weekStart=dateKey(payrollWeekStartMillis(nowMillis,payDay))
         val weekEnd=dateKey(payrollWeekEndMillis(nowMillis,payDay))
         val key=dateKey(entryTimestamp)
         if(key>=weekStart&&key<=weekEnd)return null
+        // Solo se mueve al ciclo en curso si la semana de la
+        // solicitud ya se pagó; si no, se queda en su semana.
+        if(payrollWeekEndKey(entryTimestamp,payDay) !in paidWeekEndKeys)return null
         return nowMillis to periodKey(nowMillis,payDay)
     }
+    /** Igual que la versión pura, leyendo las semanas ya pagadas. */
+    fun authorizedLoanCycle(c:Context,employeeId:String,entryTimestamp:Long,payDay:Int,nowMillis:Long):Pair<Long,String>? =
+        authorizedLoanCycle(entryTimestamp,payDay,nowMillis,paidPayrollPeriods(c,employeeId))
+    /** Sin la lista de semanas pagadas no se mueve nada: sin
+     * evidencia de que la semana ya se pagó, la solicitud conserva
+     * su fecha y su periodo originales. Usar la versión con Context
+     * al aplicar la decisión (ver SeneSync.applyRequestDecision). */
+    fun authorizedLoanCycle(entryTimestamp:Long,payDay:Int,nowMillis:Long):Pair<Long,String>? =
+        authorizedLoanCycle(entryTimestamp,payDay,nowMillis,emptySet())
     // ---- Nómina pendiente de pago (dueño 2026-12-06) ----
     // Una semana cerrada no se paga sola: la nómina queda PENDIENTE DE
     // PAGO hasta que el patrón confirma el pago. El cierre del ciclo el
@@ -632,10 +705,45 @@ object EmployeePayroll {
         arr.put(periodKey);all.put(employeeId,arr)
         return prefs(c).edit().putString(PAID_PAYROLL_PERIODS,all.toString()).commit()
     }
+    // ---- Decisión aprobada en SeneAdmin y pendiente de aplicar en
+    // VENTAS (M22) ----
+    // Cuando SeneAdmin ya autorizó un préstamo pero VENTAS todavía
+    // no lo puede entregar (por ejemplo, la caja no alcanza o no hay
+    // turno abierto), la decisión queda en espera y vuelve a bajar
+    // sola, pero la solicitud sigue en PENDIENTE y nada dice que el
+    // patrón ya la autorizó. Aquí se anota ese aviso, con palabras
+    // simples, para que MIS SOLICITUDES lo muestre hasta que la
+    // decisión se aplique de verdad. Al aplicar la decisión
+    // (updateRequestStatus) el aviso se borra solo.
+    private const val DEFERRED_DECISIONS="deferred_loan_decisions"
+    @Synchronized fun markDecisionDeferred(c:Context,entryId:String,note:String):Boolean{
+        if(entryId.isBlank()||note.isBlank())return false
+        val raw=prefs(c).getString(DEFERRED_DECISIONS,"{}")?:"{}"
+        val all=try{JSONObject(raw)}catch(_:Exception){JSONObject()}
+        all.put(entryId,note.trim().take(200))
+        return prefs(c).edit().putString(DEFERRED_DECISIONS,all.toString()).commit()
+    }
+    @Synchronized fun clearDecisionDeferred(c:Context,entryId:String):Boolean{
+        if(entryId.isBlank())return false
+        val raw=prefs(c).getString(DEFERRED_DECISIONS,"{}")?:"{}"
+        val all=try{JSONObject(raw)}catch(_:Exception){JSONObject()}
+        if(!all.has(entryId))return true
+        all.remove(entryId)
+        return prefs(c).edit().putString(DEFERRED_DECISIONS,all.toString()).commit()
+    }
+    /** Aviso guardado de una decisión aprobada y aún no aplicada, o "". */
+    fun decisionDeferredNote(c:Context,entryId:String):String{
+        if(entryId.isBlank())return ""
+        val raw=prefs(c).getString(DEFERRED_DECISIONS,"{}")?:"{}"
+        return try{JSONObject(raw).optString(entryId,"")}catch(_:Exception){""}
+    }
     data class PendingPayroll(val periodKey:String,val settleTs:Long,val breakdown:NetBreakdown)
     /**
      * Nóminas pendientes de pago: semanas ya cerradas (su sábado ya
-     * pasó) con neto mayor que cero y que todavía no se han pagado.
+     * pasó) con neto mayor o igual a cero y que todavía no se han
+     * pagado. Una semana cerrada con neto $0 (todo descontado)
+     * también se muestra: si no, nunca se podría confirmar su pago
+     * y sus préstamos quedarían sin liquidar.
      * La semana en curso NO sale aquí (todavía se está trabajando);
      * solo semanas cerradas. Ordenadas de la más vieja a la más
      * reciente: se paga primero la más vieja. Se revisan hasta 8
@@ -652,7 +760,7 @@ object EmployeePayroll {
             if(key !in paid){
                 val settleTs=weekEnd+86399999L
                 val net=payrollNet(c,employeeId,settleTs)
-                if(net!=null&&net.netCents>0L)out.add(PendingPayroll(key,settleTs,net))
+                if(net!=null&&net.netCents>=0L)out.add(PendingPayroll(key,settleTs,net))
             }
             weekEnd-=7*24*3600*1000L
         }
@@ -798,13 +906,19 @@ object EmployeePayroll {
         if(old.status==status){
             if(cashDelivered!=null&&old.cashDelivered!=cashDelivered){
                 val updated=all.map{if(it.id==entryId)it.copy(cashDelivered=cashDelivered)else it}
-                return saveEntries(c,updated)
+                val ok=saveEntries(c,updated)
+                if(ok)clearDecisionDeferred(c,entryId)
+                return ok
             }
             return true
         }
         if(old.status!=STATUS_PENDING)return false
         val updated=all.map{if(it.id==entryId)it.copy(status=status,statusNote=note.trim().take(120),cashDelivered=cashDelivered?:old.cashDelivered,timestamp=newTimestamp?:it.timestamp,periodKey=newPeriodKey?:it.periodKey)else it}
-        return saveEntries(c,updated)
+        val ok=saveEntries(c,updated)
+        // La decisión ya se aplicó: el aviso de "aprobada y aún no
+        // entregada" ya no vale.
+        if(ok)clearDecisionDeferred(c,entryId)
+        return ok
     }
     // F-34 (resto): el texto se forma desde centavos enteros, sin Double.
     // El recorte a 0 se conserva: todos los llamados pasan montos de nómina
