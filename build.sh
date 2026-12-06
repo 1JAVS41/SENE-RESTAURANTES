@@ -1,32 +1,30 @@
 #!/bin/bash
 # Build de la página de descarga de SENE (Cloudflare Pages).
-# actualizacion 2026-12-05 22:36 CST (reintento pagina)
-# Descarga las dos APK y el video desde los enlaces públicos de Muse,
-# verifica que sean los archivos correctos por tamaño y por hash, crea
-# UN ZIP con las dos APK y deja las dos APK sueltas junto con la página
-# en public/ (eso es lo único que se publica; el código de la app NO sale).
+# Los archivos (las dos APK y el video) viven EN ESTA RAMA, junto con
+# index.html — ya no se descargan de enlaces temporales de Muse, así que
+# nada vence (arreglo 2026-12-05: el enlace del video venció y atoró la
+# página). Al subir una APK nueva: reemplazar el archivo aquí y subir su
+# variable de versión.
 # La página ofrece las APK por separado Y juntas en un ZIP
 # (orden del dueño 2026-12-04 23:35 CST: "Separado y ambas juntas").
 set -euo pipefail
 
-# --- RELLENAR TRAS LAS COMPILACIONES (ver NOTAS.md) ---
-# re-deploy 2026-12-05 11:00 CST (la pagina no actualizo tras el push anterior)
-VENTAS_URL="https://muse.ai/files/1284051021449502/1139538678866105/slru1sfnqg4vmruwq4gidii0/SENE-VENTAS-nueva-2026-12-05-pendientes.apk"
-ADMIN_URL="https://muse.ai/files/1284051021449502/1092770937117800/416h8j5y4zunwowm4h0noy1q/SENE-ADMIN-nueva-2026-12-05-tarjetas.apk"
-VIDEO_URL="https://muse.ai/files/1284051021449502/1999353668110208/phmyygdkfi7mxrnp5i5s8q01/sene-como-funciona-v6.mp4"
+# --- VERSIONES (subir en 1 con cada actualización: 3.0.1, 3.0.2...) ---
+VENTAS_VERSION="3.0.0"
+ADMIN_VERSION="3.0.0"
+
+# --- TAMAÑOS Y HASHES ESPERADOS (verificar tras cada actualización) ---
 VENTAS_SIZE_EXPECTED=5300364
 ADMIN_SIZE_EXPECTED=5325607
 VIDEO_SIZE_EXPECTED=13263820
 VENTAS_SHA256_EXPECTED="149ed77f4606b61c80a50f4b821e158ebd98b47fb40a3bcfe0dc4c9bd350316c"
 ADMIN_SHA256_EXPECTED="afe36337f51a4a120ab2475b812087bb1a5ae89250dcebc52ca5fe0af4c0e74a"
 VIDEO_SHA256_EXPECTED="316ace15b2c131ffe87144a79d853c7fa9d57811589973abadf3ab4273cc329f"
-VENTAS_VERSION="3.0.0"
-ADMIN_VERSION="3.0.0"
 
 mkdir -p public
-curl -sSL -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36" -o public/SENE-VENTAS.apk "$VENTAS_URL"
-curl -sSL -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36" -o public/SENE-ADMIN.apk "$ADMIN_URL"
-curl -sSL -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36" -o public/sene-como-funciona-v6.mp4 "$VIDEO_URL"
+cp SENE-VENTAS.apk public/SENE-VENTAS.apk
+cp SENE-ADMIN.apk public/SENE-ADMIN.apk
+cp sene-como-funciona-v6.mp4 public/sene-como-funciona-v6.mp4
 cp index.html public/index.html
 sed -i "s/__VENTAS_VERSION__/$VENTAS_VERSION/g; s/__ADMIN_VERSION__/$ADMIN_VERSION/g" public/index.html
 
