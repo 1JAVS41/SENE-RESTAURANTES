@@ -380,13 +380,15 @@ object EmployeePayroll {
         return prefs(c).edit().putString(ENTRIES,a.toString()).commit()
     }
     /**
-     * Días de VACACIONES aprobadas de un trabajador (solo
-     * vacaciones, no permisos): el permiso no se paga, las
-     * vacaciones sí (decisión del dueño 2026-12-06, ley federal).
-     * Se distingue por el tipo guardado en WorkerTimeOff.
+     * Días CON GOCE DE SUELDO de un trabajador: vacaciones o permisos
+     * APROBADOS que el patrón marcó con goce (orden del dueño
+     * 2026-12-06: el patrón elige con o sin goce al aprobar cada
+     * día). Sin el dato (SeneAdmin viejo), las vacaciones se pagan y
+     * los permisos no, como antes. Se distingue por el flag guardado
+     * en WorkerTimeOff.
      */
-    fun vacationDates(c:Context,employeeId:String):Set<String> =
-        WorkerTimeOffCore.diasCubiertos(WorkerTimeOff.forWorker(c,employeeId).filter{it.tipo==WorkerTimeOffCore.Tipo.VACACIONES})
+    fun paidTimeOffDates(c:Context,employeeId:String):Set<String> =
+        WorkerTimeOffCore.diasCubiertos(WorkerTimeOff.forWorker(c,employeeId).filter{it.conGoce})
     /**
      * Tope de préstamos y consumos según tiempo trabajado (dueño 2026-12-01):
      * lo devengado hasta ahora es el sueldo por el tiempo realmente
@@ -404,17 +406,18 @@ object EmployeePayroll {
      * (sin cierre) cuenta hasta el valor de un día, nunca más. Un
      * registro solo con cierre y sin entrada no aporta nada, porque
      * no se sabe cuánto se trabajó.
-     * Las VACACIONES aprobadas se pagan a tarifa diaria (decisión
-     * del dueño 2026-12-06, ley federal): cada día de vacaciones
-     * dentro del periodo vale un día completo, salvo que ese día ya
-     * tenga registro de turno (entonces ya vale por sus minutos y no
-     * se cuenta dos veces). El PERMISO no se paga: no viene en
-     * vacationDates y vale $0, como antes. Solo cuentan los días
-     * laborables de la semana (workDaysOfWeek); si no se pasa la
-     * semana laboral, se cuentan todos los días de vacaciones del
-     * periodo. Lógica pura, sin teléfono: se prueba sin Context.
+     * Los días CON GOCE DE SUELDO aprobados se pagan a tarifa diaria
+     * (orden del dueño 2026-12-06: el patrón elige con o sin goce al
+     * aprobar cada permiso o vacación): cada día con goce dentro del
+     * periodo vale un día completo, salvo que ese día ya tenga
+     * registro de turno (entonces ya vale por sus minutos y no se
+     * cuenta dos veces). Un día aprobado SIN goce vale $0, como
+     * antes. Solo cuentan los días laborables de la semana
+     * (workDaysOfWeek); si no se pasa la semana laboral, se cuentan
+     * todos los días con goce del periodo. Lógica pura, sin teléfono:
+     * se prueba sin Context.
      */
-    fun earnedSoFarCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,employeeId:String,attendance:List<Attendance>,periodStartMillis:Long,nowMillis:Long,vacationDates:Set<String> = emptySet(),workDaysOfWeek:Set<Int> = emptySet()):Long{
+    fun earnedSoFarCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,employeeId:String,attendance:List<Attendance>,periodStartMillis:Long,nowMillis:Long,paidTimeOffDates:Set<String> = emptySet(),workDaysOfWeek:Set<Int> = emptySet()):Long{
         if(weeklySalaryCents<=0L||workDays<=0||dailyHours<=0||employeeId.isBlank())return 0L
         val first=dateKey(periodStartMillis);val today=dateKey(nowMillis)
         val dayMillis=dailyHours*3600000L;val weekMillis=workDays.toLong()*dayMillis
@@ -432,9 +435,9 @@ object EmployeePayroll {
             millis=millis.coerceAtMost(dayMillis)
             total+=((weeklySalaryCents*millis+weekMillis/2)/weekMillis)
         }
-        // Días de vacaciones aprobadas: un día completo cada uno.
+        // Días con goce de sueldo aprobados: un día completo cada uno.
         val fullDay=((weeklySalaryCents*dayMillis+weekMillis/2)/weekMillis)
-        for(d in vacationDates){
+        for(d in paidTimeOffDates){
             if(d<first||d>today)continue
             if(d in byDate)continue
             if(workDaysOfWeek.isNotEmpty()){
@@ -451,7 +454,7 @@ object EmployeePayroll {
         // Inicio de semana (domingo), igual que el neto y que
         // SeneAdmin: el turno del sábado anterior pertenece al ciclo
         // ya pagado y no infla el tope del 50% (ver M12).
-        return earnedSoFarCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,employeeId,attendance(c),payrollWeekStartMillis(ts,cfg.payDay),ts,vacationDates(c,employeeId),cfg.workDaysOfWeek)
+        return earnedSoFarCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,employeeId,attendance(c),payrollWeekStartMillis(ts,cfg.payDay),ts,paidTimeOffDates(c,employeeId),cfg.workDaysOfWeek)
     }
     /**
      * Neto al pagar de una semana (igual que createOrGetPayroll de
@@ -503,8 +506,8 @@ object EmployeePayroll {
         // descuentan todavía (dueño 2026-12-02 11:09 CST).
         val pendingConsumptionCents:Long = 0L
     )
-    fun payrollNetCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,workDaysOfWeek:Set<Int>,employeeId:String,createdAtMillis:Long?,attendance:List<Attendance>,entries:List<Entry>,weekStartMillis:Long,weekEndMillis:Long,nowMillis:Long,timeOffDates:Set<String> = emptySet(),vacationDates:Set<String> = emptySet()):NetBreakdown{
-        val gross=earnedSoFarCents(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStartMillis,nowMillis,vacationDates,workDaysOfWeek)
+    fun payrollNetCents(weeklySalaryCents:Long,workDays:Int,dailyHours:Int,workDaysOfWeek:Set<Int>,employeeId:String,createdAtMillis:Long?,attendance:List<Attendance>,entries:List<Entry>,weekStartMillis:Long,weekEndMillis:Long,nowMillis:Long,timeOffDates:Set<String> = emptySet(),paidTimeOffDates:Set<String> = emptySet()):NetBreakdown{
+        val gross=earnedSoFarCents(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStartMillis,nowMillis,paidTimeOffDates,workDaysOfWeek)
         val weekStart=dateKey(weekStartMillis);val weekEnd=dateKey(weekEndMillis)
         val attended=attendance.filter{it.employeeId==employeeId&&it.startedAt>0L}.map{it.date}.toSet()
         val firstShift=attendance.filter{it.employeeId==employeeId&&it.startedAt>0L}.minOfOrNull{it.startedAt}?:0L
@@ -538,7 +541,7 @@ object EmployeePayroll {
     fun payrollNet(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):NetBreakdown?{
         val cfg=config(c,employeeId)?:return null
         val weekEnd=payrollWeekEndMillis(ts,cfg.payDay);val weekStart=payrollWeekStartMillis(ts,cfg.payDay)
-        return payrollNetCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,cfg.workDaysOfWeek,employeeId,effectiveCreatedAt(c,cfg),attendance(c),entries(c,employeeId),weekStart,weekEnd,ts,WorkerTimeOff.diasCubiertos(c,employeeId),vacationDates(c,employeeId))
+        return payrollNetCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,cfg.workDaysOfWeek,employeeId,effectiveCreatedAt(c,cfg),attendance(c),entries(c,employeeId),weekStart,weekEnd,ts,WorkerTimeOff.diasCubiertos(c,employeeId),paidTimeOffDates(c,employeeId))
     }
     /** Disponible para préstamos y consumos: 50% de lo devengado menos lo ya tomado en el periodo. */
     fun availableCents(earnedCents:Long,committedCents:Long):Long=(earnedCents/2-committedCents).coerceAtLeast(0L)
@@ -562,7 +565,7 @@ object EmployeePayroll {
         // SeneAdmin: el turno del sábado anterior pertenece al ciclo
         // ya pagado y no infla el tope del 50%.
         val weekStartMillis=payrollWeekStartMillis(ts,cfg.payDay)
-        val earned=earnedSoFarCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,employeeId,attendance(c),weekStartMillis,ts,vacationDates(c,employeeId),cfg.workDaysOfWeek)
+        val earned=earnedSoFarCents(cfg.weeklySalaryCents,cfg.workDays,cfg.dailyHours,employeeId,attendance(c),weekStartMillis,ts,paidTimeOffDates(c,employeeId),cfg.workDaysOfWeek)
         val limit=earned/2
         // Lo comprometido es de ESTA semana (domingo a sábado, igual
         // que el neto): lo pedido el sábado anterior ya es del ciclo

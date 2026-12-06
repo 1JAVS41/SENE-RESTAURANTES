@@ -507,6 +507,17 @@ El empleado consumió `Q` unidades del producto `P` por `IMP`.
 - `PER`: permisos APROBADOS del trabajador (opcional; solo lo manda
   SeneAdmin a VENTAS). Mismo formato que `VAC`.
   Ejemplo: `PER=2026-12-24/2026-12-24`.
+- `VAG`: vacaciones APROBADAS CON GOCE DE SUELDO (opcional; solo lo
+  manda SeneAdmin a VENTAS, orden del dueño 2026-12-06). Subconjunto
+  de `VAC`: los días que sí se pagan en la nómina, a tarifa diaria.
+  Mismo formato que `VAC`. Ejemplo: `VAG=2026-12-20/2026-12-27`.
+- `PEG`: permisos APROBADOS CON GOCE DE SUELDO (opcional; solo lo
+  manda SeneAdmin a VENTAS, orden del dueño 2026-12-06). Subconjunto
+  de `PER`: los días que sí se pagan en la nómina, a tarifa diaria.
+  Mismo formato que `VAC`. Ejemplo: `PEG=2026-12-24/2026-12-24`.
+- Sin `VAG` (SeneAdmin viejo), todas las vacaciones se pagan, como
+  antes; sin `PEG`, ningún permiso se paga, como antes. `VAG`/`PEG`
+  con el valor `-` significa "ninguno con goce".
 - `VAC`/`PER` con el valor `-` significa "sin nada aprobado" (lista
   vacía). Cada `TR` de SeneAdmin trae la lista COMPLETA de vacaciones
   y permisos aprobados de ese trabajador.
@@ -520,9 +531,10 @@ El empleado consumió `Q` unidades del producto `P` por `IMP`.
   fecha. `VAC`/`PER`: si viene al menos uno de los dos, la lista
   aprobada se reemplaza por la que trae el `TR`; si no viene ninguno,
   se conserva la guardada. Un día aprobado de vacaciones o permiso
-  nunca es falta en VENTAS y no suma tiempo trabajado; el permiso no
-  se paga (ese día no devenga nada) pero no se marca como falta
-  (decisión del dueño 2026-12-01).
+  nunca es falta en VENTAS y no suma tiempo trabajado; si va CON GOCE
+  DE SUELDO (`VAG`/`PEG`) se paga a tarifa diaria en la nómina, y si
+  va SIN GOCE ese día no devenga nada (orden del dueño 2026-12-06: el
+  patrón elige con o sin goce al aprobar cada permiso o vacación).
 - Se emite al registrar al trabajador y al guardar su configuración
   (editar). Un `TR` nuevo no borra sus asistencias ni su nómina.
 - SeneAdmin no reactiva con `TR` un perfil dado de baja.

@@ -10,10 +10,13 @@ import java.util.Calendar
  *
  * Si un trabajador tiene vacaciones o un permiso APROBADO, no puede
  * iniciar turno durante esos días. La información la aprueba el patrón
- * en SeneAdmin y viaja a VENTAS dentro del evento TR (campos nuevos
- * VAC y PER, ver docs/DICCIONARIO-SYNC-v1.md §6 TR): cada TR trae la
+ * en SeneAdmin y viaja a VENTAS dentro del evento TR (campos VAC y
+ * PER, ver docs/DICCIONARIO-SYNC-v1.md §6 TR): cada TR trae la
  * lista COMPLETA de lo aprobado para ese trabajador; lo que no viene,
- * deja de estar aprobado (así se cancela uno).
+ * deja de estar aprobado (así se cancela uno). Los campos VAG y PEG
+ * traen solo lo aprobado CON GOCE DE SUELDO (orden del dueño
+ * 2026-12-06): VAC/PER bloquean el turno, VAG/PEG deciden si ese día
+ * se paga en la nómina.
  *
  * Solo viajan los APROBADOS. Los pendientes o cancelados no viajan.
  * El PIN nunca viaja aquí, igual que en el resto del TR.
@@ -25,12 +28,17 @@ object WorkerTimeOffCore {
 
     enum class Tipo { VACACIONES, PERMISO }
 
-    /** Un periodo aprobado de un trabajador. Fechas en AAAA-MM-DD. */
+    /** Un periodo aprobado de un trabajador. Fechas en AAAA-MM-DD.
+     * [conGoce] es si ese periodo se paga en la nómina (orden del
+     * dueño 2026-12-06: el patrón lo elige al aprobar cada permiso o
+     * vacación). Sin el dato (SeneAdmin viejo), las vacaciones se
+     * pagan y los permisos no, como antes. */
     data class TimeOff(
         val employeeId: String,
         val tipo: Tipo,
         val inicioDia: String,
-        val finDia: String
+        val finDia: String,
+        val conGoce: Boolean = true
     )
 
     private val FECHA = Regex("^\\d{4}-\\d{2}-\\d{2}$")
@@ -48,12 +56,13 @@ object WorkerTimeOffCore {
     }
 
     /**
-     * Lee un campo VAC o PER: periodos "AAAA-MM-DD/AAAA-MM-DD"
-     * separados por coma. Un solo día se escribe dos veces
-     * ("2026-12-24/2026-12-24"). Los periodos mal escritos o con el
-     * fin antes del inicio se ignoran (nunca rompen la sincronización).
+     * Lee un campo VAC, PER, VAG o PEG: periodos
+     * "AAAA-MM-DD/AAAA-MM-DD" separados por coma. Un solo día se
+     * escribe dos veces ("2026-12-24/2026-12-24"). Los periodos mal
+     * escritos o con el fin antes del inicio se ignoran (nunca rompen
+     * la sincronización).
      */
-    fun parsePeriodos(valor: String, employeeId: String, tipo: Tipo): List<TimeOff> {
+    fun parsePeriodos(valor: String, employeeId: String, tipo: Tipo, conGoce: Boolean = true): List<TimeOff> {
         val out = mutableListOf<TimeOff>()
         for (trozo in valor.split(",")) {
             val partes = trozo.trim().split("/")
@@ -62,10 +71,34 @@ object WorkerTimeOffCore {
             val fin = partes[1].trim()
             if (!fechaValida(inicio) || !fechaValida(fin)) continue
             if (fin < inicio) continue
-            out.add(TimeOff(employeeId, tipo, inicio, fin))
+            out.add(TimeOff(employeeId, tipo, inicio, fin, conGoce))
         }
         return out
     }
+
+    /** Agrupa días sueltos (AAAA-MM-DD) en periodos consecutivos. Pura. */
+    fun mergeDias(dias: Set<String>): List<Pair<String, String>> {
+        val ordenados = dias.filter { fechaValida(it) }.sorted()
+        if (ordenados.isEmpty()) return emptyList()
+        val out = mutableListOf<Pair<String, String>>()
+        var inicio = ordenados.first()
+        var previo = inicio
+        for (d in ordenados.drop(1)) {
+            if (d == siguienteDia(previo)) {
+                previo = d
+            } else {
+                out.add(inicio to previo)
+                inicio = d
+                previo = d
+            }
+        }
+        out.add(inicio to previo)
+        return out
+    }
+
+    /** Periodos de un conjunto de días, todos con el mismo goce. Pura. */
+    private fun periodosDesdeDias(employeeId: String, tipo: Tipo, dias: Set<String>, conGoce: Boolean): List<TimeOff> =
+        mergeDias(dias).map { TimeOff(employeeId, tipo, it.first, it.second, conGoce) }
 
     /** Escribe periodos en el formato que viaja en el TR. */
     fun serializePeriodos(periodos: List<TimeOff>): String =
@@ -73,14 +106,34 @@ object WorkerTimeOffCore {
 
     /**
      * Saca las vacaciones y permisos de los campos de un TR.
-     * fields: campos del evento (EMP, VAC, PER, ...). Solo VAC y PER.
+     * fields: campos del evento (EMP, VAC, PER, VAG, PEG, ...).
+     * VAC y PER llevan todo lo aprobado (para bloquear el turno);
+     * VAG y PEG llevan solo lo que va con goce de sueldo (para la
+     * nómina). Sin VAG (SeneAdmin viejo), todas las vacaciones se
+     * pagan, como antes; sin PEG, ningún permiso se paga, como antes.
+     * Un periodo a medias (parte con goce y parte sin goce) se parte
+     * en dos periodos, uno con goce y otro sin goce.
      */
     fun desdeCamposTr(fields: Map<String, String>): List<TimeOff> {
         val emp = fields["EMP"]?.trim() ?: ""
         if (emp.isBlank()) return emptyList()
         val out = mutableListOf<TimeOff>()
-        fields["VAC"]?.let { out.addAll(parsePeriodos(it, emp, Tipo.VACACIONES)) }
-        fields["PER"]?.let { out.addAll(parsePeriodos(it, emp, Tipo.PERMISO)) }
+        val vacDias = diasCubiertos(parsePeriodos(fields["VAC"] ?: "-", emp, Tipo.VACACIONES))
+        val vagDias = if (fields.containsKey("VAG")) {
+            diasCubiertos(parsePeriodos(fields["VAG"] ?: "-", emp, Tipo.VACACIONES))
+        } else {
+            vacDias
+        }
+        out.addAll(periodosDesdeDias(emp, Tipo.VACACIONES, vacDias.intersect(vagDias), true))
+        out.addAll(periodosDesdeDias(emp, Tipo.VACACIONES, vacDias - vagDias, false))
+        val perDias = diasCubiertos(parsePeriodos(fields["PER"] ?: "-", emp, Tipo.PERMISO))
+        val pegDias = if (fields.containsKey("PEG")) {
+            diasCubiertos(parsePeriodos(fields["PEG"] ?: "-", emp, Tipo.PERMISO))
+        } else {
+            emptySet()
+        }
+        out.addAll(periodosDesdeDias(emp, Tipo.PERMISO, perDias.intersect(pegDias), true))
+        out.addAll(periodosDesdeDias(emp, Tipo.PERMISO, perDias - pegDias, false))
         return out.sortedWith(compareBy({ it.inicioDia }, { it.finDia }))
     }
 
@@ -134,14 +187,15 @@ object WorkerTimeOffCore {
         return fecha.substring(8, 10) + "/" + fecha.substring(5, 7) + "/" + fecha.substring(0, 4)
     }
 
-    /** "Vacaciones del 20/12/2026 al 27/12/2026" o "Permiso el 24/12/2026". */
+    /** "Vacaciones del 20/12/2026 al 27/12/2026 · con goce de sueldo" o "Permiso el 24/12/2026 · sin goce de sueldo". */
     fun describe(registro: TimeOff): String {
         val nombre = if (registro.tipo == Tipo.VACACIONES) "Vacaciones" else "Permiso"
-        return if (registro.inicioDia == registro.finDia) {
+        val base = if (registro.inicioDia == registro.finDia) {
             nombre + " el " + displayFecha(registro.inicioDia)
         } else {
             nombre + " del " + displayFecha(registro.inicioDia) + " al " + displayFecha(registro.finDia)
         }
+        return base + if (registro.conGoce) " · con goce de sueldo" else " · sin goce de sueldo"
     }
 
     /** Mensaje simple que se muestra cuando el turno está bloqueado. */
@@ -183,9 +237,12 @@ object WorkerTimeOff {
                     val fin = x.optString("fin")
                     val tipo = if (x.optString("tip") == "PERMISO") WorkerTimeOffCore.Tipo.PERMISO
                     else WorkerTimeOffCore.Tipo.VACACIONES
+                    // Sin el dato guardado (registros viejos): las
+                    // vacaciones se pagan y los permisos no, como antes.
+                    val conGoce = if (x.has("goc")) x.optBoolean("goc") else tipo == WorkerTimeOffCore.Tipo.VACACIONES
                     if (emp.isNotBlank() && WorkerTimeOffCore.fechaValida(ini) &&
                         WorkerTimeOffCore.fechaValida(fin) && fin >= ini
-                    ) add(WorkerTimeOffCore.TimeOff(emp, tipo, ini, fin))
+                    ) add(WorkerTimeOffCore.TimeOff(emp, tipo, ini, fin, conGoce))
                 }
             }
         } catch (_: Exception) {
@@ -205,6 +262,7 @@ object WorkerTimeOff {
                 JSONObject().put("emp", it.employeeId)
                     .put("tip", if (it.tipo == WorkerTimeOffCore.Tipo.PERMISO) "PERMISO" else "VACACIONES")
                     .put("ini", it.inicioDia).put("fin", it.finDia)
+                    .put("goc", it.conGoce)
             )
         }
         prefs(c).edit().putString(KEY, a.toString()).apply()

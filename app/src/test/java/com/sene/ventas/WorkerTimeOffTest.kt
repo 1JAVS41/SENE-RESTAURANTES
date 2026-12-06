@@ -91,9 +91,64 @@ class WorkerTimeOffTest {
     @Test
     fun describeUnDiaYVariosDias() {
         val uno = WorkerTimeOffCore.TimeOff(emp, WorkerTimeOffCore.Tipo.VACACIONES, "2026-12-24", "2026-12-24")
-        assertEquals("Vacaciones el 24/12/2026", WorkerTimeOffCore.describe(uno))
+        assertEquals("Vacaciones el 24/12/2026 · con goce de sueldo", WorkerTimeOffCore.describe(uno))
         val varios = WorkerTimeOffCore.TimeOff(emp, WorkerTimeOffCore.Tipo.PERMISO, "2026-12-20", "2026-12-22")
-        assertEquals("Permiso del 20/12/2026 al 22/12/2026", WorkerTimeOffCore.describe(varios))
+        assertEquals("Permiso del 20/12/2026 al 22/12/2026 · con goce de sueldo", WorkerTimeOffCore.describe(varios))
+    }
+
+    @Test
+    fun describeSinGoce() {
+        // Orden del dueño 2026-12-06: al mostrar los días se dice si
+        // van con goce de sueldo o no.
+        val vacSinGoce = WorkerTimeOffCore.TimeOff(emp, WorkerTimeOffCore.Tipo.VACACIONES, "2026-12-24", "2026-12-24", false)
+        assertEquals("Vacaciones el 24/12/2026 · sin goce de sueldo", WorkerTimeOffCore.describe(vacSinGoce))
+        val perSinGoce = WorkerTimeOffCore.TimeOff(emp, WorkerTimeOffCore.Tipo.PERMISO, "2026-12-20", "2026-12-22", false)
+        assertEquals("Permiso del 20/12/2026 al 22/12/2026 · sin goce de sueldo", WorkerTimeOffCore.describe(perSinGoce))
+    }
+
+    @Test
+    fun trConGoceVagPeg() {
+        // TR con VAG y PEG: solo lo que va con goce se paga; el resto
+        // sigue bloqueando el turno pero vale $0. El permiso del
+        // 24 con goce y el del 25 sin goce se parten en dos periodos.
+        val line = SeneSyncCore.buildEvent(
+            "E1732958400000-015", SeneSyncCore.T_WORKER_PROFILE,
+            listOf(
+                "TS" to "1732958400000", "EMP" to emp, "NOM" to "María Torres",
+                "VAC" to "2026-12-20/2026-12-21", "VAG" to "2026-12-20/2026-12-21",
+                "PER" to "2026-12-24/2026-12-25", "PEG" to "2026-12-24/2026-12-24"
+            )
+        )
+        val fields = SeneSyncCore.parseEventFields(line)!!
+        val records = WorkerTimeOffCore.desdeCamposTr(fields)
+        assertEquals(3, records.size)
+        val vac = records.filter { it.tipo == WorkerTimeOffCore.Tipo.VACACIONES }
+        assertEquals(1, vac.size)
+        assertTrue(vac[0].conGoce)
+        val per = records.filter { it.tipo == WorkerTimeOffCore.Tipo.PERMISO }.sortedBy { it.inicioDia }
+        assertEquals(2, per.size)
+        assertEquals("2026-12-24", per[0].inicioDia)
+        assertTrue(per[0].conGoce)
+        assertEquals("2026-12-25", per[1].inicioDia)
+        assertFalse(per[1].conGoce)
+    }
+
+    @Test
+    fun trSinVagPegUsaLoDeAntes() {
+        // Sin VAG ni PEG (SeneAdmin viejo): las vacaciones se pagan
+        // y los permisos no, como antes.
+        val line = SeneSyncCore.buildEvent(
+            "E1732958400000-015", SeneSyncCore.T_WORKER_PROFILE,
+            listOf(
+                "TS" to "1732958400000", "EMP" to emp, "NOM" to "María Torres",
+                "VAC" to "2026-12-20/2026-12-21", "PER" to "2026-12-24/2026-12-24"
+            )
+        )
+        val fields = SeneSyncCore.parseEventFields(line)!!
+        val records = WorkerTimeOffCore.desdeCamposTr(fields)
+        assertEquals(2, records.size)
+        assertTrue(records.first { it.tipo == WorkerTimeOffCore.Tipo.VACACIONES }.conGoce)
+        assertFalse(records.first { it.tipo == WorkerTimeOffCore.Tipo.PERMISO }.conGoce)
     }
 
     @Test
