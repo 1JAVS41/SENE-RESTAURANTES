@@ -16,7 +16,6 @@ import android.graphics.Typeface
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.MultiFormatWriter
-import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -123,7 +122,7 @@ object CatProtocol {
      * Si [qrText] no es nulo, dibuja el código QR al final (para corregir la
      * venta escaneando el ticket) y el folio como texto debajo.
      */
-    fun renderTicketBitmap(lines: List<String>, qrText: String?, folioText: String? = null): Bitmap {
+    fun renderTicketBitmap(lines: List<String>, barcodeText: String?, folioText: String? = null): Bitmap {
         val width = WIDTH_DOTS
         val paint = Paint().apply {
             color = Color.BLACK
@@ -147,14 +146,15 @@ object CatProtocol {
             }
             wrapped.add(rest)
         }
-        val qr = qrText?.takeIf { it.isNotBlank() }
-        val hasQr = qr != null
-        // QR A TODO LO ANCHO para que la cámara lo lea: 384 de 384 puntos.
-        // El QR nuevo solo lleva el código corto (12 caracteres = QR versión
-        // 1, 21x21 módulos); con la zona tranquila de 4 módulos son 29
-        // módulos en total. A 384 px cada módulo es de 13 puntos (1.6 mm),
-        // casi el doble que el QR anterior de 48 caracteres (0.9 mm).
-        val qrSize = if (hasQr) 384 else 0
+        val code = barcodeText?.takeIf { it.isNotBlank() }
+        val hasCode = code != null
+        // Código de barras Code 128 (decisión del dueño 2026-12-06: el QR
+        // no lo leía el escáner). Lleva el código corto (12 caracteres).
+        // Ancho 384 puntos (todo el papel) y alto 100 puntos (12.5 mm):
+        // las barras son altas y el escáner lo lee por una sola línea,
+        // mucho más fácil que la cuadrícula del QR.
+        val barcodeWidth = if (hasCode) 384 else 0
+        val barcodeHeight = if (hasCode) 100 else 0
         // El folio en líneas que sí caben en los 384 puntos: antes se
         // dibujaba en una sola línea de ~690 px y salía cortado.
         val folioPaint = Paint().apply {
@@ -163,7 +163,7 @@ object CatProtocol {
             textSize = 20f
             isAntiAlias = false
         }
-        val folio = (folioText ?: qrText)?.takeIf { it.isNotBlank() }
+        val folio = (folioText ?: barcodeText)?.takeIf { it.isNotBlank() }
         val folioLines = ArrayList<String>()
         if (folio != null) {
             var rest = "FOLIO: $folio"
@@ -176,7 +176,7 @@ object CatProtocol {
             folioLines.add(rest)
         }
         val height = wrapped.size * lineHeight +
-            (if (hasQr) qrSize + folioLines.size * lineHeight + lineHeight else 0) + 8
+            (if (hasCode) barcodeHeight + folioLines.size * lineHeight + lineHeight else 0) + 8
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         canvas.drawColor(Color.WHITE)
@@ -185,27 +185,22 @@ object CatProtocol {
             canvas.drawText(w, 0f, y.toFloat(), paint)
             y += lineHeight
         }
-        if (qr != null) {
+        if (code != null) {
             try {
-                // Corrección de errores M (15%): el QR aguanta más daño del
-                // papel. Margen 4 = zona tranquila estándar alrededor del QR.
-                val hints = mapOf(
-                    EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
-                    EncodeHintType.MARGIN to 4
-                )
-                val matrix = MultiFormatWriter().encode(qr, BarcodeFormat.QR_CODE, qrSize, qrSize, hints)
-                val qrBmp = Bitmap.createBitmap(qrSize, qrSize, Bitmap.Config.ARGB_8888)
-                for (yy in 0 until qrSize) for (xx in 0 until qrSize) {
-                    qrBmp.setPixel(xx, yy, if (matrix.get(xx, yy)) Color.BLACK else Color.WHITE)
+                val hints = mapOf(EncodeHintType.MARGIN to 2)
+                val matrix = MultiFormatWriter().encode(code, BarcodeFormat.CODE_128, barcodeWidth, barcodeHeight, hints)
+                val codeBmp = Bitmap.createBitmap(barcodeWidth, barcodeHeight, Bitmap.Config.ARGB_8888)
+                for (yy in 0 until barcodeHeight) for (xx in 0 until barcodeWidth) {
+                    codeBmp.setPixel(xx, yy, if (matrix.get(xx, yy)) Color.BLACK else Color.WHITE)
                 }
-                canvas.drawBitmap(qrBmp, ((width - qrSize) / 2).toFloat(), y.toFloat(), null)
-                y += qrSize
+                canvas.drawBitmap(codeBmp, ((width - barcodeWidth) / 2).toFloat(), y.toFloat(), null)
+                y += barcodeHeight
                 for (fl in folioLines) {
                     canvas.drawText(fl, (width - folioPaint.measureText(fl)) / 2, (y + 24).toFloat(), folioPaint)
                     y += lineHeight
                 }
             } catch (_: Exception) {
-                // Sin QR: el folio ya viene como texto en las líneas del ticket.
+                // Sin código: el folio ya viene como texto en las líneas del ticket.
             }
         }
         return bmp

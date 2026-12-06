@@ -919,14 +919,17 @@ class MainActivity:FragmentActivity(){
      out.write(("FOLIO: "+ticketId+"\n").toByteArray(Charsets.UTF_8))
     }else{
      out.write("ESCANEA PARA CORREGIR ESTA VENTA\n".toByteArray(Charsets.UTF_8))
-     val qr=ticketShortCode(ticketId).toByteArray(Charsets.UTF_8)
-     val qrLen=qr.size+3
-     out.write(byteArrayOf(0x1D,0x28,0x6B,0x04,0x00,0x31,0x41,0x32,0x00))
-     out.write(byteArrayOf(0x1D,0x28,0x6B,0x03,0x00,0x31,0x43,0x06))
-     out.write(byteArrayOf(0x1D,0x28,0x6B,0x03,0x00,0x31,0x45,0x31))
-     out.write(byteArrayOf(0x1D,0x28,0x6B,(qrLen and 0xFF).toByte(),((qrLen shr 8) and 0xFF).toByte(),0x31,0x50,0x30))
-     out.write(qr)
-     out.write(byteArrayOf(0x1D,0x28,0x6B,0x03,0x00,0x31,0x51,0x30))
+     // Código de barras Code 128 con el código corto (decisión del dueño
+     // 2026-12-06: el QR no lo leía el escáner). GS h = alto 100 puntos,
+     // GS w = módulo 2 puntos, GS H 0 = sin texto bajo el código. "{B"
+     // elige el juego de caracteres B (letras mayúsculas y números).
+     out.write(byteArrayOf(0x1D,0x68,0x64))
+     out.write(byteArrayOf(0x1D,0x77,0x02))
+     out.write(byteArrayOf(0x1D,0x48,0x00))
+     val barcodeData=("{B"+ticketShortCode(ticketId)).toByteArray(Charsets.UTF_8)
+     out.write(byteArrayOf(0x1D,0x6B,0x49,barcodeData.size.toByte()))
+     out.write(barcodeData)
+     out.write(("\nFOLIO: "+ticketId+"\n").toByteArray(Charsets.UTF_8))
     }
     out.write("\n\n\n".toByteArray(Charsets.UTF_8))
     out.write(byteArrayOf(0x1D,0x56,0x00))
@@ -1117,14 +1120,12 @@ class MainActivity:FragmentActivity(){
  }
  private fun beginTicketCorrection(){
   AlertDialog.Builder(this).setTitle("CORRECCIÓN DE VENTA")
-   .setMessage("Escanea el código QR del ticket que deseas corregir. Solo los tickets emitidos con QR por esta versión podrán localizarse.")
+   .setMessage("Escanea el código de barras del ticket que deseas corregir. Solo los tickets emitidos con código de barras por esta versión podrán localizarse.")
    .setPositiveButton("ESCANEAR TICKET"){_,_->scanningTicketCorrection=true;openScanner()}
    .setNegativeButton("CANCELAR",null).show()
  }
  // Código corto del ticket: últimos 12 caracteres del folio (último bloque
- // del UUID). El QR nuevo solo lleva este código (12 caracteres = QR versión
- // 1, 21x21 módulos, mucho más grande y fácil de leer para la cámara que
- // el folio completo de 48 caracteres, que era versión 4, 33x33).
+ // del UUID). El código de barras lleva este código corto.
  private fun ticketShortCode(ticketId:String):String=ticketId.takeLast(12).uppercase()
  private fun handleTicketCorrectionScan(value:String){
   val sales=Store.sales(this);var foundId:String?=null
@@ -1251,19 +1252,19 @@ class MainActivity:FragmentActivity(){
  }
  private fun showTicketQr(ticketId:String,total:Double,items:List<JSONObject>){
   try{
-   val matrix=MultiFormatWriter().encode(ticketShortCode(ticketId),BarcodeFormat.QR_CODE,560,560)
-   val pixels=IntArray(560*560)
-   for(y in 0 until 560)for(x in 0 until 560)pixels[y*560+x]=if(matrix.get(x,y))0xFF111111.toInt() else 0xFFFFFFFF.toInt()
-   val bitmap=Bitmap.createBitmap(pixels,560,560,Bitmap.Config.ARGB_8888)
+   val matrix=MultiFormatWriter().encode(ticketShortCode(ticketId),BarcodeFormat.CODE_128,560,180)
+   val pixels=IntArray(560*180)
+   for(y in 0 until 180)for(x in 0 until 560)pixels[y*560+x]=if(matrix.get(x,y))0xFF111111.toInt() else 0xFFFFFFFF.toInt()
+   val bitmap=Bitmap.createBitmap(pixels,560,180,Bitmap.Config.ARGB_8888)
    val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(16),dp(8),dp(16),dp(8))}
    panel.addView(TextView(this).apply{text="TICKET REGISTRADO";textSize=16f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);gravity=Gravity.CENTER})
    panel.addView(TextView(this).apply{text="TOTAL: "+Store.money(total);textSize=20f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF168B45.toInt());gravity=Gravity.CENTER;setPadding(0,dp(8),0,dp(6))})
    panel.addView(ImageView(this).apply{setImageBitmap(bitmap);adjustViewBounds=true;scaleType=ImageView.ScaleType.FIT_CENTER})
-   panel.addView(TextView(this).apply{text="Conserva este código QR. Se necesita para corregir esta venta.";textSize=12f;setTextColor(SENE_MUTED);gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
+   panel.addView(TextView(this).apply{text="Conserva este código de barras. Se necesita para corregir esta venta.";textSize=12f;setTextColor(SENE_MUTED);gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
    AlertDialog.Builder(this).setTitle("COMPROBANTE SENE").setView(panel).setPositiveButton("CERRAR",null).setNeutralButton("IMPRIMIR TICKET"){_,_->
     if(getSharedPreferences("sene_ventas_local",0).getString("printer_address",null).isNullOrBlank())showPrinterSetup() else printReceiptIfConfigured(ticketId,total,items)
    }.show()
-  }catch(e:Exception){msg("Venta guardada. No se pudo generar el QR en pantalla: "+(e.message?:"error"))}
+  }catch(e:Exception){msg("Venta guardada. No se pudo generar el código en pantalla: "+(e.message?:"error"))}
  }
  private fun showWorkday(){val shift=Store.shift(this)?:run{msg("No hay una jornada activa");return};val start=shift.optLong("startTs",0L);val hours=shift.optInt("workHours",configuredWorkHours(this));val end=shift.optLong("expectedEndTs",start+hours*3600000L);val remaining=(end-System.currentTimeMillis()).coerceAtLeast(0L);val h=remaining/3600000L;val m=(remaining%3600000L)/60000L;val text="TRABAJADOR: "+shift.optString("worker","-")+ "\nHORA DE ENTRADA: "+shift.optString("started","-")+"\nJORNADA: "+hours+" horas\nHORA PROGRAMADA DE SALIDA: "+shift.optString("expectedEnd",SimpleDateFormat("dd/MM/yyyy HH:mm:ss",Locale("es","MX")).format(Date(end)))+"\n"+if(remaining>0)"TIEMPO RESTANTE: "+String.format(Locale.US,"%02d h %02d min",h,m) else "JORNADA COMPLETADA. Ya puedes finalizar el turno.";AlertDialog.Builder(this).setTitle("MI JORNADA LABORAL").setMessage(text).setPositiveButton("ENTENDIDO",null).show()}
  private fun checkScheduledWorkdayEnd(){
