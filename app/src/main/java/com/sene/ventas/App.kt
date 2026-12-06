@@ -1247,6 +1247,10 @@ class MainActivity:FragmentActivity(){
   SeneSync.emitSaleCorrection(this,correctionTicketId,correctionItems,difference,shift.optString("employeeId"),shift.optString("shiftId"),now)
   if(newCode==null&&damaged)SeneSync.emitDamaged(this,correctionOriginalCode,1,reason,correctionTicketId,shift.optString("employeeId"))
   correctionStage=0
+  // Refrescar la pantalla principal: la cuadrícula de productos muestra el
+  // stock devuelto al inventario y el encabezado HOY ya no cuenta la venta
+  // corregida. Sin esto la pantalla se quedaba con los datos de antes.
+  draw()
   val message=if(newProduct==null&&damaged)"Producto registrado en PRODUCTOS DAÑADOS. No regresó al inventario disponible. Devolver al cliente: "+Store.money(oldPrice) else if(newProduct==null)"Producto devuelto al inventario. Devolver al cliente: "+Store.money(oldPrice) else if(difference>0)"Cobrar al cliente: "+Store.money(difference) else if(difference<0)"Devolver al cliente: "+Store.money(-difference) else "No hay diferencia de precio."
   AlertDialog.Builder(this).setTitle("CORRECCIÓN REGISTRADA").setMessage(message+"\n\nInventario, caja y reporte actualizados.").setPositiveButton("ACEPTAR",null).show()
  }
@@ -1485,8 +1489,24 @@ class MainActivity:FragmentActivity(){
  }
  private fun draw(){
   val v=page("VENTAS"){showToolsMenu()}
+  // HOY: solo los tickets vendidos hoy, netos de correcciones. Un producto
+  // eliminado o reemplazado ya no cuenta como venta; un cambio por otro
+  // producto cuenta como una venta. Así la venta corregida no sigue
+  // apareciendo en la pantalla principal.
   val sales=Store.sales(this);var sum=0.0;var count=0
-  for(i in 0 until sales.length()){val x=sales.optJSONObject(i)?:continue;if(x.optString("time").startsWith(day())){sum+=x.optDouble("subtotal");count++}}
+  val todayTickets=HashSet<String>()
+  for(i in 0 until sales.length()){val x=sales.optJSONObject(i)?:continue;if(x.optString("type","SALE")=="SALE"&&x.optString("time").startsWith(day()))todayTickets.add(x.optString("ticketId"))}
+  val correctedQty=HashMap<String,Int>()
+  for(i in 0 until sales.length()){val x=sales.optJSONObject(i)?:continue;val t=x.optString("type","SALE");if(t=="SALE_DELETE"||t=="SALE_REPLACE_OLD"){val key=x.optString("ticketId")+"|"+x.optString("sourceCode");correctedQty[key]=(correctedQty[key]?:0)+x.optInt("qty",1)}}
+  for(i in 0 until sales.length()){
+   val x=sales.optJSONObject(i)?:continue;if(!todayTickets.contains(x.optString("ticketId")))continue
+   sum+=x.optDouble("subtotal")
+   val t=x.optString("type","SALE")
+   when(t){
+    "SALE"->{val key=x.optString("ticketId")+"|"+x.optString("code");if(x.optInt("qty",1)-(correctedQty[key]?:0)>0)count++}
+    "SALE_REPLACE_NEW"->count++
+   }
+  }
   v.addView(txt("HOY  ·  $count ventas     "+Store.money(sum),14f).apply{gravity=Gravity.CENTER})
   val linkButton=button("VINCULAR SENE VENTAS",false){startActivity(Intent(this,ActivationActivity::class.java))};v.addView(linkButton);hideLinkButtonWhenActive(this,linkButton)
   v.addView(button("ESCANEAR PRODUCTO"){openScanner()})
