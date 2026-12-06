@@ -47,7 +47,7 @@ object SeneFcmTokenRegistrar {
                 val app = context.applicationContext
                 val installationId = ActivationApi.installationId(app)
                 if (token.isBlank() || installationId.isBlank()) return@Thread
-                if (registerPushToken(installationId, token)) {
+                if (registerPushToken(app, installationId, token)) {
                     app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                         .edit()
                         .putString(KEY_LAST_SENT, token)
@@ -60,9 +60,10 @@ object SeneFcmTokenRegistrar {
     }
 
     /** POST /sync/register-push con app VENTAS; true solo si el servidor aceptó (2xx + ok:true). */
-    private fun registerPushToken(installationId: String, fcmToken: String): Boolean {
+    private fun registerPushToken(context: Context, installationId: String, fcmToken: String): Boolean {
         return try {
-            val resp = ActivationApi.post(
+            val resp = SyncTransport.postSigned(
+                context,
                 "/sync/register-push",
                 JSONObject()
                     .put("installation_id", installationId)
