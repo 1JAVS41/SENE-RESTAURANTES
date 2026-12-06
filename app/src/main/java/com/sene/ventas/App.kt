@@ -1119,6 +1119,19 @@ class MainActivity:FragmentActivity(){
   AlertDialog.Builder(this).setTitle("CORRECCIÓN DE VENTA")
    .setMessage("Escanea el código QR del ticket que deseas corregir. Solo los tickets emitidos con QR por esta versión podrán localizarse.")
    .setPositiveButton("ESCANEAR TICKET"){_,_->scanningTicketCorrection=true;openScanner()}
+   .setNeutralButton("ESCRIBIR FOLIO"){_,_->beginTicketCorrectionByFolio()}
+   .setNegativeButton("CANCELAR",null).show()
+ }
+ private fun beginTicketCorrectionByFolio(){
+  val folioBox=input("Folio del ticket (empieza con SENE-TICKET:)")
+  val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8));addView(TextView(this@MainActivity).apply{text="Si la cámara no lee el QR, escribe el folio que viene impreso bajo el código del ticket.";textSize=14f;setTextColor(SENE_TEXT)});addView(folioBox)}
+  AlertDialog.Builder(this).setTitle("CORRECCIÓN DE VENTA").setView(content)
+   .setPositiveButton("BUSCAR"){_,_->
+    var value=folioBox.text.toString().trim()
+    if(value.isBlank()){msg("Escribe el folio del ticket");return@setPositiveButton}
+    if(value.startsWith("FOLIO:",true))value=value.substring(6).trim()
+    if(!value.startsWith("SENE-TICKET:"))value="SENE-TICKET:"+value
+    handleTicketCorrectionScan(value)}
    .setNegativeButton("CANCELAR",null).show()
  }
  private fun handleTicketCorrectionScan(value:String){
