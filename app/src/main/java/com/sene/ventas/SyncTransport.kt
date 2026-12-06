@@ -9,7 +9,12 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Transporte [SYNC] (diccionario v1, docs/DICCIONARIO-SYNC-v1.md).
@@ -54,11 +59,29 @@ import java.util.concurrent.TimeUnit
  * encontrado, paquete inválido) no se reintentan: el paquete queda
  * pendiente y el próximo envío lo vuelve a intentar.
  * No hay botones nuevos ni cambios de pantalla.
+ *
+ * A13: cada llamada /sync/* se firma con HMAC-SHA-256 (postSigned):
+ * la clave es el SHA-256 del código de activación guardado cifrado al
+ * activar (ActivationApi.savedActivationCode, la misma clave que el
+ * servidor guarda como activation_codes.code_hash). Sin código guardado
+ * la llamada sale sin firma y el servidor la acepta (modo transición);
+ * con firma inválida o caducada el servidor responde 401
+ * FIRMA_INVALIDA. La sharedKey del QR NO se usa aquí: es la clave de
+ * los reportes para Muse y el servidor nunca la ve.
  */
 object SyncTransport {
 
-    /** Respuesta de /sync/status interpretada. */
-    data class StatusResult(val acked: List<String>, val pendingCount: Int)
+    /** Respuesta de /sync/status interpretada. `hasMore` con
+     * `nextSince`/`nextSinceId` es la paginación por marca de agua
+     * (A11): mientras haya más confirmados, se sigue con esos valores. */
+    data class StatusResult(
+        val acked: List<String>,
+        val pendingCount: Int,
+        val hasMore: Boolean = false,
+        val nextSince: String? = null,
+        val nextSinceId: String? = null,
+        val ackedTotal: Int = 0
+    )
 
     /** Resultado de un intento de envío (F-10). */
     enum class SendOutcome { SENT, RETRY, GIVE_UP }
@@ -81,7 +104,168 @@ object SyncTransport {
             val id = arr.optString(i)
             if (id.isNotBlank()) acked.add(id)
         }
-        return StatusResult(acked, body.optInt("pending_count", 0))
+        return StatusResult(
+            acked,
+            body.optInt("pending_count", 0),
+            body.optBoolean("has_more", false),
+            body.optString("next_since", "").takeIf { it.isNotBlank() },
+            body.optString("next_since_id", "").takeIf { it.isNotBlank() },
+            body.optInt("acked_total", 0)
+        )
+    }
+
+    // ---------- Firma HMAC-SHA-256 de las llamadas /sync/* (A13) ----------
+
+    /** Bytes en hex minúsculo. Pura. */
+    fun bytesToHexLower(bytes: ByteArray): String {
+        val out = StringBuilder(bytes.size * 2)
+        for (b in bytes) out.append(String.format("%02x", b.toInt() and 0xFF))
+        return out.toString()
+    }
+
+    /** SHA-256 de un texto (UTF-8). Pura. */
+    fun sha256Bytes(value: String): ByteArray =
+        MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+
+    /** HMAC-SHA-256 en hex minúsculo. Pura. */
+    fun hmacSha256Hex(keyBytes: ByteArray, message: String): String {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(keyBytes, "HmacSHA256"))
+        return bytesToHexLower(mac.doFinal(message.toByteArray(Charsets.UTF_8)))
+    }
+
+    /**
+     * Mensaje exacto que se firma (A13, igual que el servidor):
+     * "<timestamp>\n<METHOD>\n<path>\n<body>". El timestamp es el mismo
+     * del encabezado, el método es POST en mayúsculas, el camino es solo
+     * el camino (por ejemplo /sync/upload, sin host ni query) y el cuerpo
+     * es el JSON tal cual se envía, byte por byte. Pura.
+     */
+    fun signatureMessage(timestampSeconds: Long, method: String, path: String, body: String): String =
+        "$timestampSeconds\n$method\n$path\n$body"
+
+    /**
+     * POST firmado a /sync/* (A13). Igual que ActivationApi.post (mismos
+     * tiempos de espera, mismo _http_status y misma _server_time en la
+     * respuesta), pero con los encabezados X-Sene-Signature y
+     * X-Sene-Timestamp.
+     *
+     * La clave es el SHA-256 del código de activación guardado cifrado
+     * al activar (ActivationApi.savedActivationCode): esos 32 bytes son
+     * los que el servidor guarda como activation_codes.code_hash, así
+     * que la firma verifica aunque el código se haya renovado (el
+     * servidor prueba hasta los 10 códigos más recientes del negocio).
+     * El cuerpo firmado es exactamente el que sale por el cable: se
+     * serializa una sola vez y ese mismo texto se firma y se envía.
+     *
+     * La hora del encabezado es la hora verificada del servidor cuando
+     * hay una vigente (F-08, nunca el reloj del teléfono para alargar
+     * nada); si no hay, el reloj del teléfono. El servidor acepta
+     * ±300 s de diferencia.
+     *
+     * Sin código guardado (teléfono aún no activado) la llamada sale
+     * SIN firma y el servidor la acepta (modo transición). Si no se
+     * puede firmar por cualquier otro motivo, también sale sin firma
+     * en vez de romper el envío: mejor sincronizar sin firma que no
+     * sincronizar. Nunca lanza excepciones por la firma misma: si el
+     * envío falla, lo hace como cualquier fallo de red.
+     *
+     * Pública para que el registro del token FCM (/sync/register-push,
+     * SeneFcmTokenRegistrar) pueda usarla con el mismo esquema cuando
+     * se le autorice el cambio de una línea.
+     */
+    fun postSigned(context: Context, path: String, payload: JSONObject): JSONObject {
+        val appContext = context.applicationContext
+        val body = payload.toString()
+        val timestampSeconds = ((ActivationApi.trustedNowMillis(appContext) ?: System.currentTimeMillis()) / 1000L)
+        val code = try { ActivationApi.savedActivationCode(appContext) } catch (_: Exception) { "" }
+        val connection = (URL(ActivationApi.BASE_URL + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 12000
+            readTimeout = 12000
+            doOutput = true
+            useCaches = false
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Accept", "application/json")
+            if (code.isNotBlank()) {
+                try {
+                    val key = sha256Bytes(code)
+                    val message = signatureMessage(timestampSeconds, "POST", path, body)
+                    setRequestProperty("X-Sene-Signature", hmacSha256Hex(key, message))
+                    setRequestProperty("X-Sene-Timestamp", timestampSeconds.toString())
+                } catch (_: Exception) {
+                    // No se pudo firmar: sale sin firma (modo transición).
+                }
+            }
+        }
+        try {
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val respBody = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val result = if (respBody.isBlank()) JSONObject() else JSONObject(respBody)
+            result.put("_http_status", status)
+            // F-08: la respuesta trae la hora del servidor (cabecera Date).
+            val serverTime = connection.getHeaderFieldDate("Date", 0L)
+            if (serverTime > 0L) result.put("_server_time", serverTime)
+            return result
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * Pregunta /sync/status hasta vaciar los confirmados (A11).
+     * Devuelve (todoBien, todosLosIdsConfirmados).
+     *
+     * Primera llamada sin marca de agua: los 500 confirmados más
+     * recientes, como antes. Si el servidor dice has_more, se sigue
+     * con la marca de agua (since/next_since + since_id/next_since_id)
+     * desde el inicio, en páginas de hasta 5000, hasta has_more=false.
+     * Así la cola local se vacía aunque SeneAdmin haya confirmado más
+     * de 500 eventos entre dos consultas. Si una página falla a mitad
+     * del barrido, se devuelve lo ya recogido con todoBien=false: lo
+     * recogido sí se aplica y el próximo envío sigue donde quedó.
+     * Con tope de seguridad de 20 páginas por envío.
+     */
+    fun queryStatusAcked(context: Context, installationId: String): Pair<Boolean, List<String>> {
+        val appContext = context.applicationContext
+        val allAcked = mutableListOf<String>()
+        val first = try {
+            postSigned(appContext, "/sync/status", JSONObject().put("installation_id", installationId))
+        } catch (_: Exception) {
+            return false to emptyList()
+        }
+        if (first.optBoolean("ok") != true) return false to emptyList()
+        var result = parseStatusResponse(first)
+        allAcked.addAll(result.acked)
+        if (!result.hasMore) return true to allAcked
+        var since = "1970-01-01T00:00:00.000Z"
+        var sinceId = ""
+        for (page in 0 until 20) {
+            val resp = try {
+                postSigned(appContext, "/sync/status", JSONObject()
+                    .put("installation_id", installationId)
+                    .put("since", since)
+                    .put("since_id", sinceId)
+                    .put("limit", 5000))
+            } catch (_: Exception) {
+                return false to allAcked
+            }
+            if (resp.optBoolean("ok") != true) return false to allAcked
+            result = parseStatusResponse(resp)
+            allAcked.addAll(result.acked)
+            if (!result.hasMore) return true to allAcked
+            val nextSince = result.nextSince
+            val nextSinceId = result.nextSinceId
+            if (nextSince.isNullOrBlank() || nextSinceId.isNullOrBlank()) return false to allAcked
+            // Sin avance del cursor: no repetir lo mismo para siempre.
+            if (nextSince == since && nextSinceId == sinceId) return false to allAcked
+            since = nextSince
+            sinceId = nextSinceId
+        }
+        // Tope de seguridad: quedan confirmados sin leer; el próximo envío sigue.
+        return false to allAcked
     }
 
     /** Extrae el BATCH=NNNNNN de un paquete [SYNC] (o "" si no viene). Pura. */
@@ -144,21 +328,20 @@ object SyncTransport {
      */
     fun sendPackageOutcome(context: Context, packageText: String, installationId: String): SendOutcome {
         return try {
-            val upload = ActivationApi.post("/sync/upload", JSONObject()
+            val upload = postSigned(context.applicationContext, "/sync/upload", JSONObject()
                 .put("installation_id", installationId)
                 .put("package", packageText))
             if (upload.optBoolean("ok") != true) {
                 return outcomeOf(false, upload.optString("error"), false, false)
             }
-            val status = ActivationApi.post("/sync/status", JSONObject()
-                .put("installation_id", installationId))
-            val statusOk = status.optBoolean("ok") == true
-            if (statusOk) {
-                val result = parseStatusResponse(status)
-                if (result.acked.isNotEmpty()) {
-                    val batch = extractBatch(packageText)
-                    SeneSync.applyAck(context.applicationContext, buildAckText(batch, result.acked))
-                }
+            // A11: se pregunta /sync/status hasta vaciar los confirmados
+            // (queryStatusAcked), no una sola vez: con más de 500
+            // confirmados entre dos consultas, una sola llamada dejaba
+            // la cola sin vaciarse nunca.
+            val (statusOk, ackedIds) = queryStatusAcked(context.applicationContext, installationId)
+            if (ackedIds.isNotEmpty()) {
+                val batch = extractBatch(packageText)
+                SeneSync.applyAck(context.applicationContext, buildAckText(batch, ackedIds))
             }
             // Camino inverso (punto 6): después de cada envío, bajar los
             // cambios de perfil de SeneAdmin. Best-effort: nunca bloquea
@@ -181,7 +364,16 @@ object SyncTransport {
      * y el servidor los vuelve a mandar solos. `errored` ya no se
      * usa (A12: nada se marca ERROR en el camino inverso) y se
      * conserva en 0 por compatibilidad. */
-    data class ReversePull(val applied: Int, val errored: Int, val pulled: Boolean, val deferred: Int = 0, val pending: Int = 0)
+    data class ReversePull(
+        val applied: Int,
+        val errored: Int,
+        val pulled: Boolean,
+        val deferred: Int = 0,
+        val pending: Int = 0,
+        /** M26: el servidor dice si queda otra página (after_seq). */
+        val hasMore: Boolean = false,
+        val nextAfterSeq: Long? = null
+    )
 
     /**
      * Pide los cambios pendientes de SeneAdmin (POST /sync/pending-ventas),
@@ -208,14 +400,17 @@ object SyncTransport {
      * consumo es producto, no dinero de caja, y su decisión nunca
      * queda en espera por caja.
      *
-     * Bucle hasta vaciar (M26): se repite el pull mientras cada bajada
-     * aplique algo nuevo, hasta 10 pasadas por ciclo, para que más de
-     * 500 eventos inversos pendientes lleguen pronto en vez de tardar
-     * un ciclo de envío por cada tanda. Si una bajada no aplica nada
-     * nuevo (todo lo que queda está en espera o es desconocido), se
-     * para: volver a pedirlo en este mismo ciclo solo repetiría lo
-     * mismo. Esos eventos siguen pendientes en el servidor y vuelven
-     * a bajar en el próximo ciclo.
+     * Bucle hasta vaciar (M26): se repite el pull con el cursor
+     * after_seq del servidor (hasta 1000 eventos por página) mientras
+     * has_more=true, hasta 20 páginas por ciclo, para que más de 1000
+     * eventos inversos pendientes bajen en este mismo ciclo en vez de
+     * tardar un ciclo de envío por cada tanda. A diferencia del bucle
+     * viejo (que repetía el mismo pull y paraba cuando una pasada no
+     * aplicaba nada), el cursor avanza aunque una página no aplique
+     * nada nuevo: lo que queda en espera o es desconocido sigue
+     * pendiente en el servidor y vuelve a bajar en el próximo ciclo,
+     * pero las páginas siguientes no se quedan sin leer por su culpa.
+     * Cada página se confirma con su propio batch.
      *
      * El paquete inverso se rechaza entero si su installationId no es
      * el de este teléfono (B23): nada se aplica y nada se confirma.
@@ -226,10 +421,11 @@ object SyncTransport {
         var totalDeferred = 0
         var totalPending = 0
         var pulled = false
-        // M26: bucle de pulls hasta vaciar (con tope de seguridad).
-        for (pass in 0 until 10) {
+        var afterSeq: Long? = null
+        // M26: bucle de pulls con cursor after_seq hasta vaciar.
+        for (pass in 0 until 20) {
             val one = try {
-                pullReverseOnce(appContext, installationId)
+                pullReverseOnce(appContext, installationId, afterSeq)
             } catch (_: Exception) {
                 break
             }
@@ -238,22 +434,35 @@ object SyncTransport {
             totalApplied += one.applied
             totalDeferred += one.deferred
             totalPending += one.pending
-            // Sin progreso en esta pasada, lo que queda está en espera
-            // o es desconocido: no repetirlo en este mismo ciclo.
-            if (one.applied == 0) break
+            // Sin más páginas, se acabó el barrido de este ciclo.
+            if (!one.hasMore) break
+            val next = one.nextAfterSeq ?: break
+            // Sin avance del cursor: no repetir lo mismo para siempre.
+            if (next == afterSeq) break
+            afterSeq = next
         }
         return ReversePull(totalApplied, 0, pulled, totalDeferred, totalPending)
     }
 
-    /** Una sola bajada de cambios de SeneAdmin (una pasada del bucle). */
-    private fun pullReverseOnce(context: Context, installationId: String): ReversePull {
+    /** Una sola bajada de cambios de SeneAdmin (una pasada del bucle).
+     * Con after_seq se pide la página siguiente a esa secuencia; sin él,
+     * la primera página. El límite es 1000, el máximo del servidor. */
+    private fun pullReverseOnce(context: Context, installationId: String, afterSeq: Long? = null): ReversePull {
         val appContext = context.applicationContext
         return try {
-            val resp = ActivationApi.post("/sync/pending-ventas", JSONObject().put("installation_id", installationId))
+            val request = JSONObject().put("installation_id", installationId).put("limit", 1000)
+            if (afterSeq != null) request.put("after_seq", afterSeq)
+            val resp = postSigned(appContext, "/sync/pending-ventas", request)
             if (resp.optBoolean("ok") != true) return ReversePull(0, 0, false)
             val packageText = resp.optString("package", "")
             if (packageText.isBlank()) return ReversePull(0, 0, false)
             val batch = resp.optString("batch", "")
+            val hasMore = resp.optBoolean("has_more", false)
+            val nextAfterSeq = if (resp.has("next_after_seq") && !resp.isNull("next_after_seq")) {
+                resp.optLong("next_after_seq")
+            } else {
+                null
+            }
             val pkg = SeneSyncCore.parseSyncPackage(packageText) ?: return ReversePull(0, 0, false)
             // B23: el paquete es para otra instalación: rechazarlo
             // entero, sin aplicar nada ni confirmar nada.
@@ -302,7 +511,7 @@ object SyncTransport {
             }
             if (ok.isNotEmpty() && batch.isNotBlank()) {
                 try {
-                    ActivationApi.post("/sync/ack", JSONObject()
+                    postSigned(appContext, "/sync/ack", JSONObject()
                         .put("installation_id", installationId)
                         .put("batch", batch)
                         .put("ok", JSONArray(ok))
@@ -313,7 +522,7 @@ object SyncTransport {
                     // servidor y vuelven a bajar. Nada se pierde.
                 }
             }
-            ReversePull(ok.size, 0, true, deferred.size, pending.size)
+            ReversePull(ok.size, 0, true, deferred.size, pending.size, hasMore, nextAfterSeq)
         } catch (_: Exception) {
             ReversePull(0, 0, false)
         }
