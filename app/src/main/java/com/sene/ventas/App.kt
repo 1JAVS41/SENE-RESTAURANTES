@@ -565,11 +565,10 @@ class InicioTurnoActivity:FragmentActivity(){
    WorkerTimeOff.bloqueo(this,workerId,System.currentTimeMillis())?.let{bloqueo->
     AlertDialog.Builder(this).setTitle("NO PUEDES INICIAR TURNO").setMessage(WorkerTimeOffCore.mensajeBloqueo(bloqueo)+"\n\nSi crees que hay un error, habla con tu patrón.").setPositiveButton("ENTENDIDO",null).show()
     return}
-   // Si ya hay un turno activo de este trabajador empezado hace menos de
-   // un minuto, es un doble toque: no se crea otro turno ni se manda
-   // otro marcaje de entrada.
+   // B14: si ya hay un turno activo, no se crea otro turno ni se manda
+   // otro marcaje de entrada (sin ventana de 60 segundos).
    val activeNow=Store.shift(this)
-   if(activeNow!=null&&activeNow.optString("employeeId")==workerId&&System.currentTimeMillis()-activeNow.optLong("startTs",0L)<60000L){msg("El turno ya se inició.");return}
+   if(activeNow!=null){msg("Ya hay un turno activo. Ciérralo antes de iniciar otro.");return}
    val localProducts=Store.masterProducts(this)
    val savedTree=tree?:getSharedPreferences("sene_ventas_local",0).getString("report_tree_uri",null)?.takeIf{it.isNotBlank()}?.let{Uri.parse(it)}
    // Un TXT cargado ya deja el inventario disponible en Store. Si no existe
@@ -740,6 +739,13 @@ class InicioTurnoActivity:FragmentActivity(){
  }
 }
 
+// B5: una sola forma de guardar la ubicación de un producto (la usan igual
+// la pantalla de ventas y SOY PATRÓN). La ubicación es solo local, no se avisa a SeneAdmin.
+private fun Activity.saveProductLocation(codeValue:String,aisle:String,shelf:String){
+ val products=Store.products(this)
+ for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;if(p.optString("code")==codeValue){p.put("aisle",aisle.trim()).put("shelf",shelf.trim());break}}
+ Store.saveProducts(this,products);InventoryArchive.save(this,Store.products(this));msg("Ubicación actualizada")
+}
 class MainActivity:FragmentActivity(){
  private lateinit var salesDeviceClock:TextView
  private lateinit var salesInternetClock:TextView
@@ -761,6 +767,8 @@ class MainActivity:FragmentActivity(){
  private lateinit var countdownView:TextView
  private lateinit var lastSyncView:TextView
  private var pendingFinalReport=false
+ private var closingInProgress=false
+ private var pendingCountedCash:Double?=null
  private var refreshAfterPatron=false
  private var overtimeDialog:AlertDialog?=null
  private val lock=object:Runnable{override fun run(){
@@ -774,7 +782,7 @@ class MainActivity:FragmentActivity(){
  private fun updateReportCountdown(){if(::lastSyncView.isInitialized)lastSyncView.text=SeneSync.lastSyncText(this);if(!::countdownView.isInitialized)return;val s=Store.shift(this)?:return;val remaining=(10800000L-(System.currentTimeMillis()-s.optLong("lastReport",System.currentTimeMillis()))).coerceAtLeast(0L);if(remaining==0L){countdownView.text="\u26A0 REPORTE PENDIENTE: GUARDA PARA CONTINUAR";countdownView.setTextColor(0xFFB3261E.toInt());sell.isEnabled=false;sell.alpha=0.45f}else{val total=remaining/1000;val hh=total/3600;val mm=(total%3600)/60;val ss=total%60;countdownView.text=String.format(Locale.US,"SIGUIENTE REPORTE EN: %02d:%02d:%02d",hh,mm,ss);countdownView.setTextColor(0xFF168B45.toInt())}}
  private fun due():Boolean{val s=Store.shift(this)?:return false;return System.currentTimeMillis()-s.optLong("lastReport",System.currentTimeMillis())>=10800000}
  override fun onCreate(b:Bundle?){super.onCreate(b);enforceLicenseGate(this){if(Store.shift(this)==null){startActivity(Intent(this,InicioTurnoActivity::class.java));finish();return@enforceLicenseGate};draw();h.post(lock);salesClockHandler.post(salesClockTick);refreshSalesInternetClock();if(intent.getBooleanExtra("admin_force_close",false))h.post{requestAdminForceClose()}}}
- override fun onResume(){super.onResume();if(::salesDeviceClock.isInitialized){enforceLicenseGate(this){};salesClockHandler.removeCallbacks(salesClockTick);salesClockHandler.post(salesClockTick)};if(::salesInternetClock.isInitialized)refreshSalesInternetClock();if(refreshAfterPatron){refreshAfterPatron=false;draw()}else if(::sell.isInitialized){if(due())h.post{showReportAlert()};h.post{checkScheduledWorkdayEnd()};h.post{SeneNotifications.ensureShiftEndScheduled(this);SeneNotifications.flushPendingNotifications(this);SeneNotifications.maybeAskForNotificationPermission(this);SeneFcmTokenRegistrar.registerIfChanged(this)}}}
+ override fun onResume(){super.onResume();if(::salesDeviceClock.isInitialized){enforceLicenseGate(this){};salesClockHandler.removeCallbacks(salesClockTick);salesClockHandler.post(salesClockTick)};if(::salesInternetClock.isInitialized)refreshSalesInternetClock();if(refreshAfterPatron){refreshAfterPatron=false;draw()}else if(::sell.isInitialized){if(due())h.post{showReportAlert()};h.post{checkScheduledWorkdayEnd()}};if(::sell.isInitialized){h.post{SeneNotifications.ensureShiftEndScheduled(this);SeneNotifications.flushPendingNotifications(this);SeneNotifications.maybeAskForNotificationPermission(this);SeneFcmTokenRegistrar.registerIfChanged(this)}}}
  override fun onDestroy(){h.removeCallbacks(lock);salesClockHandler.removeCallbacks(salesClockTick);salesClockHandler.removeCallbacks(salesInternetClockTick);super.onDestroy()}
  private fun refreshSalesInternetClock(){
   salesInternetText="Consultando…"
@@ -794,7 +802,7 @@ class MainActivity:FragmentActivity(){
    }
   }.start()
  }
- private fun showReportAlert(){if(reportDialog?.isShowing==true)return;reportDialog=AlertDialog.Builder(this).setTitle("REPORTE CADA 3 HORAS").setMessage("Guarda el reporte de movimientos para continuar trabajando. Al guardarlo, se envía al servidor.").setCancelable(false).setPositiveButton("GUARDAR REPORTE"){_,_->sendReport(false)}.create().also{it.setCanceledOnTouchOutside(false);it.show();it.window?.setLayout(-1,-2)}}
+ private fun showReportAlert(){if(closingInProgress)return;if(reportDialog?.isShowing==true)return;reportDialog=AlertDialog.Builder(this).setTitle("REPORTE CADA 3 HORAS").setMessage("Guarda el reporte de movimientos para continuar trabajando. Al guardarlo, se envía al servidor.").setCancelable(false).setPositiveButton("GUARDAR REPORTE"){_,_->sendReport(false)}.setNeutralButton("FINALIZAR TURNO"){_,_->reportDialog?.dismiss();requestFinishWorkday()}.create().also{it.setCanceledOnTouchOutside(false);it.show();it.window?.setLayout(-1,-2)}}
  private var selectedPrinterAddress:String?=null
  private var printerSocket:BluetoothSocket?=null
  private var blePrinter:CatBlePrinter?=null
@@ -891,7 +899,6 @@ class MainActivity:FragmentActivity(){
   val prefs=getSharedPreferences("sene_ventas_local",0)
   val address=prefs.getString("printer_address",null)?:run{onDone?.invoke(false);return}
   if(prefs.getString("printer_kind",null)=="ble"){printBleReceipt(ticketId,total,items,fromQueue,onDone);return}
-  val isFunprint=isFunprintName(prefs.getString("printer_name",null))
   if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){onDone?.invoke(false);return}
   Thread{
    var socket:BluetoothSocket?=printerSocket
@@ -915,10 +922,9 @@ class MainActivity:FragmentActivity(){
      out.write(("$name x$qty  $amount\n").toByteArray(Charsets.UTF_8))
     }
     out.write(("\nTOTAL: "+Store.money(total)+"\n").toByteArray(Charsets.UTF_8))
-    if(isFunprint){
-     out.write(("FOLIO: "+ticketId+"\n").toByteArray(Charsets.UTF_8))
-    }else{
-     out.write("ESCANEA PARA CORREGIR ESTA VENTA\n".toByteArray(Charsets.UTF_8))
+    // M6: la Funprint por SPP lleva el mismo código de barras Code 128 que
+    // la ruta SPP normal; sin él el ticket impreso no sirve para corregir.
+    out.write("ESCANEA PARA CORREGIR ESTA VENTA\n".toByteArray(Charsets.UTF_8))
      // Código de barras Code 128 con el código corto (decisión del dueño
      // 2026-12-06: el QR no lo leía el escáner). GS h = alto 100 puntos,
      // GS w = módulo 2 puntos, GS H 0 = sin texto bajo el código. "{B"
@@ -930,7 +936,6 @@ class MainActivity:FragmentActivity(){
      out.write(byteArrayOf(0x1D,0x6B,0x49,barcodeData.size.toByte()))
      out.write(barcodeData)
      out.write(("\nFOLIO: "+ticketId+"\n").toByteArray(Charsets.UTF_8))
-    }
     out.write("\n\n\n".toByteArray(Charsets.UTF_8))
     out.write(byteArrayOf(0x1D,0x56,0x00))
     activeSocket.outputStream.write(out.toByteArray());activeSocket.outputStream.flush()
@@ -1115,12 +1120,15 @@ class MainActivity:FragmentActivity(){
  override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
   super.onRequestPermissionsResult(requestCode,permissions,grantResults)
   if(requestCode==8201){if(grantResults.isNotEmpty()&&grantResults[0]==PackageManager.PERMISSION_GRANTED)showPrinterSetup()else msg("Se necesita permiso Bluetooth para mostrar impresoras vinculadas")}
-  if(requestCode==8202){if(grantResults.isNotEmpty()&&grantResults.all{it==PackageManager.PERMISSION_GRANTED})showPrinterSetup()else msg("Se necesita permiso Bluetooth para buscar impresoras Funprint")}
-  if(requestCode==SeneNotifications.NOTIFICATION_PERMISSION_REQUEST){SeneNotifications.onNotificationPermissionResult(this,grantResults.isNotEmpty()&&grantResults[0]==PackageManager.PERMISSION_GRANTED)}
+  else if(requestCode==8202){if(grantResults.isNotEmpty()&&grantResults.all{it==PackageManager.PERMISSION_GRANTED})showPrinterSetup()else msg("Se necesita permiso Bluetooth para buscar impresoras Funprint")}
+  // A15: 8202 es solo Bluetooth. El permiso de avisos es 8203
+  // (SeneNotifications.NOTIFICATION_PERMISSION_REQUEST) y lleva su propia rama.
+  else if(requestCode==SeneNotifications.NOTIFICATION_PERMISSION_REQUEST){SeneNotifications.onNotificationPermissionResult(this,grantResults.isNotEmpty()&&grantResults[0]==PackageManager.PERMISSION_GRANTED)}
  }
+ private fun clearScanState(){scanningLocateProduct=false;scanningTicketCorrection=false;correctionStage=0;correctionTicketId="";correctionAction="";correctionOriginalCode=""}
  private fun beginTicketCorrection(){
   AlertDialog.Builder(this).setTitle("CORRECCIÓN DE VENTA")
-   .setMessage("Escanea el código de barras del ticket que deseas corregir. Solo los tickets emitidos con código de barras por esta versión podrán localizarse.")
+   .setMessage("Escanea el código de barras del ticket que deseas corregir. También se aceptan tickets anteriores con folio completo.")
    .setPositiveButton("ESCANEAR TICKET"){_,_->scanningTicketCorrection=true;openScanner()}
    .setNegativeButton("CANCELAR",null).show()
  }
@@ -1133,14 +1141,16 @@ class MainActivity:FragmentActivity(){
    for(i in 0 until sales.length()){if(sales.optJSONObject(i)?.optString("ticketId")==value){foundId=value;break}}
   }else{
    val code=value.trim().uppercase()
-   if(code.length>=8){
-    for(i in sales.length()-1 downTo 0){val id=sales.optJSONObject(i)?.optString("ticketId").orEmpty();if(id.isNotBlank()&&id.uppercase().endsWith(code)){foundId=id;break}}
-   }
+   if(code.length!=12){msg("Escanea el código de barras completo del ticket (12 caracteres)");return}
+   for(i in sales.length()-1 downTo 0){val id=sales.optJSONObject(i)?.optString("ticketId").orEmpty();if(id.isNotBlank()&&ticketShortCode(id)==code){foundId=id;break}}
    if(foundId==null){msg("Ese código no corresponde a un ticket SENE");return}
   }
   if(foundId==null){msg("No se encontró el ticket. Verifica que sea un comprobante SENE vigente.");return}
   correctionTicketId=foundId
+  var ticketDate="";var ticketTotalCents=0L
+  for(i in 0 until sales.length()){val row=sales.optJSONObject(i)?:continue;if(row.optString("ticketId")==foundId&&row.optString("type","SALE")=="SALE"){if(ticketDate.isBlank())ticketDate=row.optString("time");ticketTotalCents+=Store.moneyToCents(row.optDouble("subtotal",0.0))}}
   AlertDialog.Builder(this).setTitle("TICKET LOCALIZADO")
+   .setMessage("Folio: "+foundId+"\nFecha: "+ticketDate.ifBlank{"-" }+"\nTotal: "+Store.moneyCents(ticketTotalCents))
    .setItems(arrayOf("CAMBIAR PRODUCTO","ELIMINAR PRODUCTO")){_,which->
     correctionAction=if(which==0)"REPLACE" else "DELETE";correctionStage=1
     msg("Escanea el producto original que aparece en el ticket");openScanner()
@@ -1172,11 +1182,7 @@ class MainActivity:FragmentActivity(){
   val aisle=input("Pasillo (opcional)").apply{setText(item.optString("aisle"))}
   val shelf=input("Número de estante (opcional)",true).apply{setText(item.optString("shelf"))}
   val box=LinearLayout(this).apply{orientation=1;setPadding(dp(18),dp(8),dp(18),dp(8));addView(aisle);addView(shelf)}
-  AlertDialog.Builder(this).setTitle("Ubicación del producto").setView(box).setPositiveButton("GUARDAR"){_,_->
-   val products=Store.products(this)
-   for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;if(p.optString("code")==codeValue){p.put("aisle",aisle.text.toString().trim()).put("shelf",shelf.text.toString().trim());break}}
-   Store.saveProducts(this,products);InventoryArchive.save(this,Store.products(this));msg("Ubicación actualizada")
-  }.setNegativeButton("Cancelar",null).show()
+  AlertDialog.Builder(this).setTitle("Ubicación del producto").setView(box).setPositiveButton("GUARDAR"){_,_->saveProductLocation(codeValue,aisle.text.toString(),shelf.text.toString())}.setNegativeButton("Cancelar",null).show()
  }
  private fun handleCorrectionProductScan(value:String){
   if(correctionStage==1){
@@ -1195,7 +1201,14 @@ class MainActivity:FragmentActivity(){
    else{correctionStage=2;msg("Ahora escanea el producto nuevo que entregarás al cliente");openScanner()}
    return
   }
-  if(correctionStage==2)askCorrectionReason(value)
+  if(correctionStage==2){
+   val newCode=value.trim()
+   val products=Store.products(this);var newProduct:JSONObject?=null
+   for(i in 0 until products.length()){val item=products.optJSONObject(i)?:continue;if(item.optString("code")==newCode){newProduct=item;break}}
+   if(newProduct==null){msg("El producto nuevo no existe en el inventario. Escanea otro producto.");return}
+   if(newProduct.optInt("stock")<1){msg("El producto nuevo no tiene existencia. Escanea otro producto.");return}
+   askCorrectionReason(newCode)
+  }
  }
  private fun askCorrectionReason(newCode:String?){
   val reason=input("Describe el motivo de la corrección")
@@ -1204,8 +1217,8 @@ class MainActivity:FragmentActivity(){
   val oldPrice=original?.optDouble("price",0.0)?:0.0
   var newPrice=0.0;var newName=""
   if(newCode!=null){val products=Store.products(this);for(i in 0 until products.length()){val item=products.optJSONObject(i)?:continue;if(item.optString("code")==newCode){newPrice=item.optDouble("price");newName=item.optString("name");break}}}
-  val summary=if(newCode==null)"PRODUCTO: "+(original?.optString("name")?:"-")+"\nVALOR A DEVOLVER: "+Store.money(oldPrice)+"\nEl producto regresará al inventario." else "PRODUCTO ORIGINAL: "+(original?.optString("name")?:"-")+"\nVALOR ORIGINAL: "+Store.money(oldPrice)+"\nPRODUCTO NUEVO: "+newName+"\nVALOR NUEVO: "+Store.money(newPrice)+"\n"+if(newPrice>oldPrice)"DIFERENCIA A COBRAR: "+Store.money(newPrice-oldPrice) else if(newPrice<oldPrice)"DIFERENCIA A DEVOLVER: "+Store.money(oldPrice-newPrice) else "SIN DIFERENCIA DE PRECIO"
-  val damaged=CheckBox(this).apply{text="El producto está dañado (no regresa al inventario disponible)";textSize=13f;setTextColor(0xFFB3261E.toInt());isChecked=false;visibility=if(newCode==null)View.VISIBLE else View.GONE};val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8));addView(TextView(this@MainActivity).apply{text=summary;textSize=13f;setTextColor(SENE_TEXT);setPadding(0,0,0,dp(10))});addView(damaged);addView(TextView(this@MainActivity).apply{text="MOTIVO DE LA CORRECCIÓN";textSize=12f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_MUTED)});addView(reason)}
+  val summary=if(newCode==null)"PRODUCTO: "+(original?.optString("name")?:"-")+"\nVALOR A DEVOLVER: "+Store.money(oldPrice)+"\nEl producto regresará al inventario, salvo que marques DAÑADO." else "PRODUCTO ORIGINAL: "+(original?.optString("name")?:"-")+"\nVALOR ORIGINAL: "+Store.money(oldPrice)+"\nPRODUCTO NUEVO: "+newName+"\nVALOR NUEVO: "+Store.money(newPrice)+"\n"+if(newPrice>oldPrice)"DIFERENCIA A COBRAR: "+Store.money(newPrice-oldPrice) else if(newPrice<oldPrice)"DIFERENCIA A DEVOLVER: "+Store.money(oldPrice-newPrice) else "SIN DIFERENCIA DE PRECIO\nEl producto original regresará al inventario, salvo que marques DAÑADO."
+  val damaged=CheckBox(this).apply{text="El producto está dañado (no regresa al inventario disponible)";textSize=13f;setTextColor(0xFFB3261E.toInt());isChecked=false;visibility=View.VISIBLE};val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8));addView(TextView(this@MainActivity).apply{text=summary;textSize=13f;setTextColor(SENE_TEXT);setPadding(0,0,0,dp(10))});addView(damaged);addView(TextView(this@MainActivity).apply{text="MOTIVO DE LA CORRECCIÓN";textSize=12f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_MUTED)});addView(reason)}
   val dialog=AlertDialog.Builder(this).setTitle("MOTIVO DE LA CORRECCIÓN").setView(content)
    .setPositiveButton("CONFIRMAR",null).setNegativeButton("CANCELAR"){_,_->correctionStage=0}.create()
   dialog.setOnShowListener{
@@ -1222,39 +1235,79 @@ class MainActivity:FragmentActivity(){
   val oldPrice=sold.optDouble("price");val products=Store.products(this)
   var oldProduct:JSONObject?=null;var newProduct:JSONObject?=null
   for(i in 0 until products.length()){val item=products.optJSONObject(i)?:continue;if(item.optString("code")==correctionOriginalCode)oldProduct=item;if(newCode!=null&&item.optString("code")==newCode)newProduct=item}
-  if(oldProduct==null){msg("El producto original ya no existe en el inventario");correctionStage=0;return}
+  // M8: si el producto original ya no existe en el inventario, la ELIMINAR
+  // pura sigue: se registra la devolución sin regreso de stock.
   if(newCode!=null&&(newProduct==null||newProduct!!.optInt("stock")<1)){msg("El producto nuevo no existe o no tiene existencia");correctionStage=0;return}
-  if(newCode==correctionOriginalCode){msg("Seleccionaste el mismo producto. No hay cambios que registrar.");correctionStage=0;return}
-  if(newCode!=null || !damaged)oldProduct!!.put("stock",oldProduct!!.optInt("stock")+1)
-  if(newCode==null && damaged){val prefs=getSharedPreferences("sene_ventas_local",0);val damagedList=try{JSONArray(prefs.getString("damaged_products","[]")?:"[]")}catch(_:Exception){JSONArray()};damagedList.put(JSONObject().put("code",correctionOriginalCode).put("name",sold.optString("name")).put("qty",1).put("price",oldPrice).put("time",stamp()).put("reason",reason).put("ticketId",correctionTicketId).put("worker",(Store.shift(this)?:JSONObject()).optString("worker")));prefs.edit().putString("damaged_products",damagedList.toString()).apply()}
-  val now=System.currentTimeMillis();val time=stamp();val worker=(Store.shift(this)?:JSONObject()).optString("worker")
+  if(newCode!=null&&newCode==correctionOriginalCode){msg("Seleccionaste el mismo producto. No hay cambios que registrar.");correctionStage=0;return}
+  val newPrice=newProduct?.optDouble("price")?:0.0
+  val differenceCents=if(newCode==null)-Store.moneyToCents(oldPrice) else Store.moneyToCents(newPrice)-Store.moneyToCents(oldPrice)
+  // M1: la caja debe alcanzar para lo que se devuelve (caja - precio viejo + precio nuevo >= 0).
+  val cashCents=Store.moneyToCents(Store.cashBalance(this))
+  if(cashCents+differenceCents<0){msg("No hay efectivo suficiente en caja para devolver "+Store.moneyCents(-differenceCents)+". Caja disponible: "+Store.moneyCents(cashCents)+". La corrección no se registró.");correctionStage=0;return}
+  // A8: cambio por producto más caro: se cobra la diferencia ANTES de cerrar la corrección.
+  if(newCode!=null&&differenceCents>0){askDifferenceCollection(newCode,reason,damaged,differenceCents);return}
+  finishTicketCorrection(newCode,reason,damaged,null)
+ }
+ private fun askDifferenceCollection(newCode:String,reason:String,damaged:Boolean,differenceCents:Long){
+  val field=input("¿Cuánto te pagó el cliente? $",true)
+  val dialog=AlertDialog.Builder(this).setTitle("COBRAR LA DIFERENCIA").setMessage("El producto nuevo cuesta "+Store.moneyCents(differenceCents)+" más. Cobra esa diferencia antes de cerrar la corrección y escribe cuánto te pagó el cliente.").setView(field).setPositiveButton("CONFIRMAR COBRO",null).setNegativeButton("CANCELAR"){_,_->correctionStage=0}.create()
+  dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+   val received=parseAmount(field.text.toString())
+   if(received==null||received<0){field.error="Escribe una cantidad válida";return@setOnClickListener}
+   if(Store.moneyToCents(received)<differenceCents){field.error="Falta dinero: la diferencia es "+Store.moneyCents(differenceCents);return@setOnClickListener}
+   dialog.dismiss();finishTicketCorrection(newCode,reason,damaged,received)
+  }}
+  dialog.show()
+ }
+ private fun finishTicketCorrection(newCode:String?,reason:String,damaged:Boolean,received:Double?){
+  val sales=Store.sales(this);var original:JSONObject?=null
+  for(i in 0 until sales.length()){val row=sales.optJSONObject(i)?:continue;if(row.optString("ticketId")==correctionTicketId&&row.optString("type","SALE")=="SALE"&&row.optString("code")==correctionOriginalCode){original=row;break}}
+  val sold=original?:run{msg("No se pudo recuperar el producto original");correctionStage=0;return}
+  val oldPrice=sold.optDouble("price");val products=Store.products(this)
+  var oldProduct:JSONObject?=null;var newProduct:JSONObject?=null
+  for(i in 0 until products.length()){val item=products.optJSONObject(i)?:continue;if(item.optString("code")==correctionOriginalCode)oldProduct=item;if(newCode!=null&&item.optString("code")==newCode)newProduct=item}
+  if(newCode!=null&&(newProduct==null||newProduct!!.optInt("stock")<1)){msg("El producto nuevo no existe o no tiene existencia");correctionStage=0;return}
+  // M5: si está dañado, el viejo NO regresa al stock y va a PRODUCTOS DAÑADOS, igual en ELIMINAR y en CAMBIAR.
+  if(oldProduct!=null&&!damaged)oldProduct.put("stock",oldProduct.optInt("stock")+1)
+  if(damaged){val prefs=getSharedPreferences("sene_ventas_local",0);val damagedList=try{JSONArray(prefs.getString("damaged_products","[]")?:"[]")}catch(_:Exception){JSONArray()};damagedList.put(JSONObject().put("code",correctionOriginalCode).put("name",sold.optString("name")).put("qty",1).put("price",oldPrice).put("time",stamp()).put("reason",reason).put("ticketId",correctionTicketId).put("worker",(Store.shift(this)?:JSONObject()).optString("worker")));prefs.edit().putString("damaged_products",damagedList.toString()).apply()}
+  val now=System.currentTimeMillis();val time=stamp();val shift=Store.shift(this)?:JSONObject();val worker=shift.optString("worker");val employeeId=shift.optString("employeeId")
   val movements=ArrayList<JSONObject>()
   if(newProduct==null){
-   movements.add(JSONObject().put("ts",now).put("time",time).put("ticketId",correctionTicketId).put("type","SALE_DELETE").put("sourceCode",correctionOriginalCode).put("code",correctionOriginalCode).put("name","DEVOLUCIÓN · "+sold.optString("name")).put("qty",1).put("price",oldPrice).put("subtotal",-oldPrice).put("reason",reason).put("worker",worker).put("employeeId",Store.shift(this)?.optString("employeeId")))
+   movements.add(JSONObject().put("ts",now).put("time",time).put("ticketId",correctionTicketId).put("type","SALE_DELETE").put("sourceCode",correctionOriginalCode).put("code",correctionOriginalCode).put("name","DEVOLUCIÓN · "+sold.optString("name")).put("qty",1).put("price",oldPrice).put("subtotal",-oldPrice).put("reason",reason).put("worker",worker).put("employeeId",employeeId))
   }else{
-   newProduct!!.put("stock",newProduct!!.optInt("stock")-1);val newPrice=newProduct!!.optDouble("price")
-   movements.add(JSONObject().put("ts",now).put("time",time).put("ticketId",correctionTicketId).put("type","SALE_REPLACE_OLD").put("sourceCode",correctionOriginalCode).put("code",correctionOriginalCode).put("name","DEVOLUCIÓN · "+sold.optString("name")).put("qty",1).put("price",oldPrice).put("subtotal",-oldPrice).put("reason",reason).put("worker",worker))
-   movements.add(JSONObject().put("ts",now).put("time",time).put("ticketId",correctionTicketId).put("type","SALE_REPLACE_NEW").put("sourceCode",correctionOriginalCode).put("code",newCode).put("name","CAMBIO POR · "+newProduct!!.optString("name")).put("qty",1).put("price",newPrice).put("subtotal",newPrice).put("reason",reason).put("worker",worker))
+   newProduct.put("stock",newProduct.optInt("stock")-1);val newPrice=newProduct.optDouble("price")
+   movements.add(JSONObject().put("ts",now).put("time",time).put("ticketId",correctionTicketId).put("type","SALE_REPLACE_OLD").put("sourceCode",correctionOriginalCode).put("code",correctionOriginalCode).put("name","DEVOLUCIÓN · "+sold.optString("name")).put("qty",1).put("price",oldPrice).put("subtotal",-oldPrice).put("reason",reason).put("worker",worker).put("employeeId",employeeId))
+   movements.add(JSONObject().put("ts",now).put("time",time).put("ticketId",correctionTicketId).put("type","SALE_REPLACE_NEW").put("sourceCode",correctionOriginalCode).put("code",newCode).put("name","CAMBIO POR · "+newProduct.optString("name")).put("qty",1).put("price",newPrice).put("subtotal",newPrice).put("reason",reason).put("worker",worker).put("employeeId",employeeId))
   }
-  Store.saveProducts(this,products);Store.addSales(this,movements)
-  val difference=if(newProduct==null)-oldPrice else newProduct!!.optDouble("price")-oldPrice
+  // M10: primero las ventas y luego el stock, con verificación del stock guardado.
+  Store.addSales(this,movements)
+  Store.saveProducts(this,products)
+  val expectedStocks=HashMap<String,Int>()
+  if(oldProduct!=null&&!damaged)expectedStocks[correctionOriginalCode]=oldProduct.optInt("stock")
+  if(newProduct!=null)expectedStocks[newCode!!]=newProduct.optInt("stock")
+  val reloaded=Store.products(this);var stockOk=true
+  for((stockCode,expected) in expectedStocks){var found=false;for(i in 0 until reloaded.length()){val pr=reloaded.optJSONObject(i)?:continue;if(pr.optString("code")==stockCode){found=true;if(pr.optInt("stock")!=expected)stockOk=false;break}};if(!found)stockOk=false}
+  if(!stockOk)Store.saveProducts(this,products)
+  val difference=if(newProduct==null)-oldPrice else newProduct.optDouble("price")-oldPrice
   // F-06: la corrección viaja como V con cantidades negativas (mismo ticket
   // D): devuelve unidades al inventario y corrige el total en SeneAdmin.
   // Se emite ANTES que el PD del dañado para que el stock no se atasque en 0
   // (la V devuelve la unidad y el PD la baja a dañados; el neto es cero).
-  val shift=Store.shift(this)?:JSONObject()
   val correctionItems=if(newProduct==null)listOf(correctionOriginalCode to -1)else listOf(correctionOriginalCode to -1,newCode!! to 1)
-  SeneSync.emitSaleCorrection(this,correctionTicketId,correctionItems,difference,shift.optString("employeeId"),shift.optString("shiftId"),now)
-  if(newCode==null&&damaged)SeneSync.emitDamaged(this,correctionOriginalCode,1,reason,correctionTicketId,shift.optString("employeeId"))
-  correctionStage=0
+  SeneSync.emitSaleCorrection(this,correctionTicketId,correctionItems,difference,employeeId,shift.optString("shiftId"),now)
+  if(damaged)SeneSync.emitDamaged(this,correctionOriginalCode,1,reason,correctionTicketId,employeeId)
+  // A8: lo cobrado por la diferencia queda registrado como movimiento de caja.
+  if(received!=null)Store.addMove(this,JSONObject().put("ts",now).put("time",time).put("type","CORRECTION_PAYMENT").put("amount",received).put("text","COBRO POR CAMBIO: recibido "+Store.money(received)+" por diferencia de "+Store.money(difference)+" · Ticket "+correctionTicketId).put("worker",worker).put("employeeId",employeeId))
+  correctionStage=0;correctionTicketId="";correctionOriginalCode="";correctionAction=""
   // Refrescar la pantalla principal: la cuadrícula de productos muestra el
   // stock devuelto al inventario y el encabezado HOY ya no cuenta la venta
   // corregida. Sin esto la pantalla se quedaba con los datos de antes.
   draw()
-  val message=if(newProduct==null&&damaged)"Producto registrado en PRODUCTOS DAÑADOS. No regresó al inventario disponible. Devolver al cliente: "+Store.money(oldPrice) else if(newProduct==null)"Producto devuelto al inventario. Devolver al cliente: "+Store.money(oldPrice) else if(difference>0)"Cobrar al cliente: "+Store.money(difference) else if(difference<0)"Devolver al cliente: "+Store.money(-difference) else "No hay diferencia de precio."
+  val changeBack=if(received!=null&&Store.moneyToCents(received)>Store.moneyToCents(difference))"\nCambio a dar: "+Store.money((received?:0.0)-difference) else ""
+  val message=if(newProduct==null&&damaged)"Producto registrado en PRODUCTOS DAÑADOS. No regresó al inventario disponible. Devolver al cliente: "+Store.money(oldPrice) else if(newProduct==null)"Producto devuelto al inventario. Devolver al cliente: "+Store.money(oldPrice) else if(difference>0)"Cobrado: "+Store.money(received?:difference)+". Diferencia: "+Store.money(difference)+"."+changeBack+(if(damaged)"\nEl producto original quedó registrado en PRODUCTOS DAÑADOS." else "") else if(difference<0)"Devolver al cliente: "+Store.money(-difference)+(if(damaged)"\nEl producto original quedó registrado en PRODUCTOS DAÑADOS." else "") else "No hay diferencia de precio."+(if(damaged)" El producto original quedó registrado en PRODUCTOS DAÑADOS." else "")
   AlertDialog.Builder(this).setTitle("CORRECCIÓN REGISTRADA").setMessage(message+"\n\nInventario, caja y reporte actualizados.").setPositiveButton("ACEPTAR",null).show()
  }
- private fun showTicketQr(ticketId:String,total:Double,items:List<JSONObject>){
+ private fun showTicketBarcode(ticketId:String,total:Double,items:List<JSONObject>){
   try{
    val matrix=MultiFormatWriter().encode(ticketShortCode(ticketId),BarcodeFormat.CODE_128,560,180)
    val pixels=IntArray(560*180)
@@ -1298,9 +1351,9 @@ class MainActivity:FragmentActivity(){
     val worked=now-active.optLong("startTs",0L)
     val completed=active.optLong("startTs",0L)>0L&&worked>=expected-active.optLong("startTs",0L)
     active.put("closingType","SCHEDULED").put("closingBy","TRABAJADOR")
-     .put("closingTs",now).put("closed",SimpleDateFormat("dd/MM/yyyy HH:mm:ss",Locale("es","MX")).format(Date(now)))
      .put("completedWorkday",completed).put("finishPending",true)
     Store.saveShift(this,active)
+    closingInProgress=true
     dialog.dismiss()
     sendReport(true)
    }
@@ -1336,8 +1389,9 @@ class MainActivity:FragmentActivity(){
    val now=System.currentTimeMillis()
    val expected=shift.optLong("expectedEndTs",shift.optLong("startTs",now)+shift.optInt("workHours",configuredWorkHours(this))*3600000L)
    shift.put("closingReason",why).put("closingType","EARLY_EXIT").put("closingBy","TRABAJADOR")
-    .put("earlyExit",now<expected).put("closingTs",now).put("closed",SimpleDateFormat("dd/MM/yyyy HH:mm:ss",Locale("es","MX")).format(Date(now)))
+    .put("earlyExit",now<expected)
    Store.saveShift(this,shift)
+   closingInProgress=true
    dialog.dismiss()
    sendReport(true)
   }}
@@ -1355,8 +1409,9 @@ class MainActivity:FragmentActivity(){
    val now=System.currentTimeMillis()
    val expected=shift.optLong("expectedEndTs",shift.optLong("startTs",now)+shift.optInt("workHours",configuredWorkHours(this))*3600000L)
    shift.put("closingReason",why).put("closingType","ADMIN_FORCED").put("closingBy","PATRÓN")
-    .put("earlyExit",now<expected).put("closingTs",now).put("closed",SimpleDateFormat("dd/MM/yyyy HH:mm:ss",Locale("es","MX")).format(Date(now)))
+    .put("earlyExit",now<expected)
    Store.saveShift(this,shift)
+   closingInProgress=true
    dialog.dismiss()
    sendReport(true)
   }}
@@ -1622,7 +1677,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
   }
   offerSupplierInventory(c,null)
  }
- private fun refresh(){if(!::ticketView.isInitialized)return;val p=Store.products(this);ticketView.removeAllViews();var sum=0.0;if(ticket.isEmpty())ticketView.addView(TextView(this).apply{text="Ticket vacío";textSize=16f;setTextColor(SENE_MUTED);setPadding(dp(8),dp(8),dp(8),dp(8))});for((c,q) in ticket.toMap()){var product:JSONObject?=null;for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==c){product=x;break}};val x=product?:continue;val sub=x.optDouble("price")*q;sum+=sub;val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(4),dp(6),dp(4),dp(6))};val name=TextView(this).apply{text=x.optString("name")+"\n"+Store.money(x.optDouble("price"))+" c/u";textSize=13f;setTextColor(SENE_TEXT)};row.addView(name,LinearLayout.LayoutParams(0,-2,1f));val minus=Button(this).apply{text="−";textSize=18f;minWidth=dp(42);setOnClickListener{val n=(ticket[c]?:0)-1;if(n<=0)ticket.remove(c)else ticket[c]=n;refresh();refreshGrid()}};row.addView(minus);row.addView(TextView(this).apply{text=q.toString();textSize=16f;gravity=Gravity.CENTER;setTextColor(SENE_TEXT);setPadding(dp(8),0,dp(8),0)});val plus=Button(this).apply{text="+";textSize=18f;minWidth=dp(42);setOnClickListener{val current=ticket[c]?:0;val stock=x.optInt("stock");if(current>=stock)msg("No puedes agregar más unidades. Stock disponible: $stock")else{ticket[c]=current+1;refresh();refreshGrid()}}};row.addView(plus);ticketView.addView(row);ticketView.addView(View(this).apply{setBackgroundColor(SENE_BORDER)},LinearLayout.LayoutParams(-1,dp(1)))};val entered=parseAmount(paid.text.toString());val diff=(entered?:0.0)-sum;totalView.text="TOTAL: "+Store.money(sum)+"\n"+if(diff>=0)"Cambio a dar: "+Store.money(diff) else "Falta: "+Store.money(-diff);if(::sell.isInitialized){val ready=entered!=null&&entered>=sum&&sum>0.0&&!due();sell.text="COBRAR";sell.background=if(ready)rounded(GREEN_MAIN,14)else rounded(0xFF9E9E9E.toInt(),14);sell.setTextColor(0xFFFFFFFF.toInt());sell.isEnabled=!due();sell.alpha=if(due())0.45f else 1f};if(::paid.isInitialized&&entered!=null)paid.background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER);if(::cartTitle.isInitialized)cartTitle.text="CARRITO ("+ticket.values.sum()+")"}
+ private fun refresh(){if(!::ticketView.isInitialized)return;val p=Store.products(this);ticketView.removeAllViews();val ticketPairs=ArrayList<Pair<Double,Int>>();if(ticket.isEmpty())ticketView.addView(TextView(this).apply{text="Ticket vacío";textSize=16f;setTextColor(SENE_MUTED);setPadding(dp(8),dp(8),dp(8),dp(8))});for((c,q) in ticket.toMap()){var product:JSONObject?=null;for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==c){product=x;break}};val x=product?:continue;ticketPairs.add(x.optDouble("price") to q);val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(4),dp(6),dp(4),dp(6))};val name=TextView(this).apply{text=x.optString("name")+"\n"+Store.money(x.optDouble("price"))+" c/u";textSize=13f;setTextColor(SENE_TEXT)};row.addView(name,LinearLayout.LayoutParams(0,-2,1f));val minus=Button(this).apply{text="−";textSize=18f;minWidth=dp(42);setOnClickListener{val n=(ticket[c]?:0)-1;if(n<=0)ticket.remove(c)else ticket[c]=n;refresh();refreshGrid()}};row.addView(minus);row.addView(TextView(this).apply{text=q.toString();textSize=16f;gravity=Gravity.CENTER;setTextColor(SENE_TEXT);setPadding(dp(8),0,dp(8),0)});val plus=Button(this).apply{text="+";textSize=18f;minWidth=dp(42);setOnClickListener{val current=ticket[c]?:0;val stock=x.optInt("stock");if(current>=stock)msg("No puedes agregar más unidades. Stock disponible: $stock")else{ticket[c]=current+1;refresh();refreshGrid()}}};row.addView(plus);ticketView.addView(row);ticketView.addView(View(this).apply{setBackgroundColor(SENE_BORDER)},LinearLayout.LayoutParams(-1,dp(1)))};val sum=ticketTotalCents(ticketPairs)/100.0;val entered=parseAmount(paid.text.toString());val diff=(entered?:0.0)-sum;totalView.text="TOTAL: "+Store.money(sum)+"\n"+if(diff>=0)"Cambio a dar: "+Store.money(diff) else "Falta: "+Store.money(-diff);if(::sell.isInitialized){val ready=entered!=null&&entered>=sum&&sum>0.0&&!due();sell.text="COBRAR";sell.background=if(ready)rounded(GREEN_MAIN,14)else rounded(0xFF9E9E9E.toInt(),14);sell.setTextColor(0xFFFFFFFF.toInt());sell.isEnabled=!due();sell.alpha=if(due())0.45f else 1f};if(::paid.isInitialized&&entered!=null)paid.background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER);if(::cartTitle.isInitialized)cartTitle.text="CARRITO ("+ticket.values.sum()+")"}
 
  private fun refreshChips(){
   if(!::chipsRow.isInitialized)return
@@ -1687,7 +1742,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
   val payment=parseAmount(paid.text.toString())?:0.0
   if(payment<total){msg("Falta dinero");return}
   val change=payment-total;val availableCash=Store.cashBalance(this)
-  if(change>availableCash+0.0001){AlertDialog.Builder(this).setTitle("NO HAY CAMBIO SUFICIENTE").setMessage("No tienes efectivo suficiente para entregar el cambio.\n\nCambio que debes entregar: "+Store.money(change)+"\nEfectivo disponible en caja: "+Store.money(availableCash)+"\n\nInforma al cliente: «Disculpe, por el momento no tengo cambio suficiente».\n\nLa venta no se realizará.").setPositiveButton("ACEPTAR",null).show();return}
+  if(Store.moneyToCents(change)>Store.moneyToCents(availableCash)){AlertDialog.Builder(this).setTitle("NO HAY CAMBIO SUFICIENTE").setMessage("No tienes efectivo suficiente para entregar el cambio.\n\nCambio que debes entregar: "+Store.money(change)+"\nEfectivo disponible en caja: "+Store.money(availableCash)+"\n\nInforma al cliente: «Disculpe, por el momento no tengo cambio suficiente».\n\nLa venta no se realizará.").setPositiveButton("ACEPTAR",null).show();return}
   val shift=Store.shift(this)?:JSONObject();val saleTime=stamp();val saleTs=System.currentTimeMillis()
   val ticketId="SENE-TICKET:"+UUID.randomUUID().toString();val saleItems=ArrayList<JSONObject>()
   for((item,quantity) in list){
@@ -1697,12 +1752,17 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
     .put("price",item.optDouble("price")).put("subtotal",Store.moneyToCents(item.optDouble("price")*quantity)/100.0)
     .put("worker",shift.optString("worker")).put("employeeId",shift.optString("employeeId")).put("type","SALE"))
   }
-  Store.saveProducts(this,products);Store.addSales(this,saleItems)
+  // M10: primero las ventas y luego el stock, con verificación del stock guardado.
+  Store.addSales(this,saleItems)
+  Store.saveProducts(this,products)
+  val reloadedProducts=Store.products(this);var stockOk=true
+  for((soldItem,soldQty) in list){var found=false;for(i in 0 until reloadedProducts.length()){val pr=reloadedProducts.optJSONObject(i)?:continue;if(pr.optString("code")==soldItem.optString("code")){found=true;if(pr.optInt("stock")!=soldItem.optInt("stock"))stockOk=false;break}};if(!found)stockOk=false}
+  if(!stockOk)Store.saveProducts(this,products)
   SeneSync.emitSale(this,ticketId,list.map{it.first.optString("code") to it.second},total,shift.optString("employeeId"),shift.optString("shiftId"),saleTs)
-  val count=list.size
+  val units=list.sumOf{it.second}
   ticket.clear();paid.setText("")
-  showTicketQr(ticketId,total,saleItems)
-  msg("Venta guardada: "+count+" productos | Total "+Store.money(total)+" | Cambio "+Store.money(change))
+  showTicketBarcode(ticketId,total,saleItems)
+  msg("Venta guardada: "+units+" piezas | Total "+Store.money(total)+" | Cambio "+Store.money(change))
   draw()
  }
  private fun sendReport(final:Boolean){
@@ -1710,18 +1770,31 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
   // mandarlo en el cierre y compararlo con lo esperado.
   if(final){
    val active=Store.shift(this)
-   if(active!=null&&!active.has("countedCash")){
+   // B9: un contado guardado de un cierre anterior que no se completó es viejo: se descarta y se vuelve a preguntar.
+   if(active!=null&&active.has("countedCash")){active.remove("countedCash");Store.saveShift(this,active)}
+   if(active!=null&&pendingCountedCash==null){
     val cashField=input("¿Cuánto efectivo hay en caja? $",true)
-    val dialog=AlertDialog.Builder(this).setTitle("EFECTIVO EN CAJA").setMessage("Cuenta el efectivo que hay en caja y escribe la cantidad. Se compara con lo esperado y se manda en el cierre.").setView(cashField).setPositiveButton("CONTINUAR",null).setNegativeButton("CANCELAR",null).create()
+    val dialog=AlertDialog.Builder(this).setTitle("EFECTIVO EN CAJA").setMessage("Cuenta el efectivo que hay en caja y escribe la cantidad. Se compara con lo esperado y se manda en el cierre.").setView(cashField).setPositiveButton("CONTINUAR",null).setNegativeButton("CANCELAR"){_,_->clearPendingClose()}.create()
+    dialog.setOnCancelListener{clearPendingClose()}
     dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
      val amount=parseAmount(cashField.text.toString())
      if(amount==null||amount<0){cashField.error="Escribe una cantidad válida";return@setOnClickListener}
-     val s=Store.shift(this)?:run{dialog.dismiss();return@setOnClickListener}
-     s.put("countedCash",amount);Store.saveShift(this,s);dialog.dismiss();sendReport(true)
+     // M2: contado contra esperado, en centavos; si hay descuadre se pide confirmar antes de cerrar.
+     val expectedCents=Store.moneyToCents(Store.cashBalance(this))
+     val countedCents=Store.moneyToCents(amount)
+     val diffCents=countedCents-expectedCents
+     if(diffCents!=0L){
+      val diffText=if(diffCents>0)"SOBRAN "+Store.moneyCents(diffCents) else "FALTAN "+Store.moneyCents(-diffCents)
+      AlertDialog.Builder(this).setTitle("DIFERENCIA EN CAJA").setMessage("Efectivo contado: "+Store.moneyCents(countedCents)+"\nEfectivo esperado: "+Store.moneyCents(expectedCents)+"\nDiferencia: "+diffText+"\n\n¿Cerrar el turno con esta diferencia?").setPositiveButton("SÍ, CERRAR ASÍ"){_,_->pendingCountedCash=amount;markCloseTime();dialog.dismiss();sendReport(true)}.setNegativeButton("REVISAR",null).show()
+      return@setOnClickListener
+     }
+     pendingCountedCash=amount;markCloseTime();dialog.dismiss();sendReport(true)
     }}
     dialog.show()
     return
    }
+   // M17: la hora de cierre solo se marca cuando el efectivo ya está confirmado.
+   markCloseTime()
   }
   if(Store.shift(this)==null)return
   val saved=getSharedPreferences("sene_ventas_local",0).getString("report_tree_uri",null)
@@ -1730,11 +1803,15 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    AlertDialog.Builder(this).setTitle("Elegir carpeta para reportes")
     .setMessage("La primera vez, elige dónde guardar los reportes. Recomendamos crear una carpeta llamada “Inventario SENE” y seleccionarla. SENE-VENTAS organizará automáticamente los documentos en carpetas por fecha.")
     .setPositiveButton("ELEGIR CARPETA"){_,_->val pick=Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply{addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)};startActivityForResult(pick,TREE_REPORT_REQUEST)}
-    .setNegativeButton("Cancelar",null).show()
+    .setNegativeButton("Cancelar"){_,_->clearPendingClose()}.show()
    return
   }
   completeReport(final,Uri.parse(saved))
  }
+ // M17: la hora de cierre se marca solo después de confirmar el efectivo contado.
+ private fun markCloseTime(){val s=Store.shift(this)?:return;if(s.optLong("closingTs",0L)==0L){s.put("closingTs",System.currentTimeMillis()).put("closed",stamp());Store.saveShift(this,s)}}
+ // M17/B9: si el cierre se cancela o falla, no queda ni contado ni hora de cierre guardados.
+ private fun clearPendingClose(){pendingCountedCash=null;closingInProgress=false;pendingFinalReport=false;val s=Store.shift(this);if(s!=null&&(s.has("closingTs")||s.has("closed")||s.has("finishPending"))){s.remove("closingTs");s.remove("closed");s.remove("finishPending");Store.saveShift(this,s)}}
  private fun saveReportToPhone(){
   val intent=Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
    addCategory(Intent.CATEGORY_OPENABLE)
@@ -1747,6 +1824,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
   val s=Store.shift(this)?:return
   try{
    if(final && s.optLong("closingTs",0L)==0L){s.put("closingTs",System.currentTimeMillis()).put("closed",stamp());Store.saveShift(this,s)}
+   if(final&&pendingCountedCash!=null){s.put("countedCash",pendingCountedCash);Store.saveShift(this,s)}
    // Publicar el stock compartido como nuevo inventario maestro y conservar la copia individual.
    val currentProducts=Store.products(this)
    Store.publishMasterProducts(this,currentProducts)
@@ -1770,7 +1848,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    // viaje en el paquete que se manda al cerrar el turno (antes se emitía
    // después, en finishReportLocally, y quedaba esperando hasta 3 horas).
    // Solo al cerrar (final); los reportes intermedios no cierran la caja.
-   val counted=if(s.has("countedCash"))s.optDouble("countedCash") else null
+   val counted=pendingCountedCash
    if(final)SeneSync.emitCashClose(this,s.optString("shiftId"),Store.cashBalance(this),s.optLong("closingTs",System.currentTimeMillis()),counted)
    // Salida de asistencia [EC] AS: se registra ANTES de construir el paquete
    // para que viaje en el paquete que se manda al cerrar el turno (antes se
@@ -1784,13 +1862,13 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    // ya empezó (se reintenta solo si falla, F-10); si no había nada
    // pendiente, no hay paquete que enviar.
    finishReportLocally(final,syncPackage!=null)
-  }catch(e:Exception){msg("No se pudo guardar el reporte. No se cerró el turno ni se reactivaron las ventas: "+(e.message?:"error"))}
+  }catch(e:Exception){clearPendingClose();msg("No se pudo guardar el reporte. No se cerró el turno ni se reactivaron las ventas: "+(e.message?:"error"))}
  }
  private fun finishReportLocally(final:Boolean,packageSent:Boolean){
   val shift=Store.shift(this)
   if(final){
    // La salida de asistencia (AS) ya se registró en completeReport, antes de construir el paquete.
-   SeneNotifications.cancelShiftEnd(this);Store.saveShift(this,null);ticket.clear();startActivity(Intent(this,InicioTurnoActivity::class.java));finish()
+   SeneNotifications.cancelShiftEnd(this);pendingCountedCash=null;closingInProgress=false;Store.saveShift(this,null);ticket.clear();startActivity(Intent(this,InicioTurnoActivity::class.java));finish()
   } else if(shift!=null){
    shift.put("lastReport",System.currentTimeMillis()).put("reportCount",shift.optInt("reportCount",0)+1);Store.saveShift(this,shift);reportDialog?.dismiss();sell.isEnabled=true;sell.alpha=1f;updateReportCountdown();msg(if(packageSent)"Reporte guardado. Se envía solo al servidor." else "Reporte guardado en el teléfono. No había nada que enviar.")
   }
@@ -1826,12 +1904,14 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    card.addView(TextView(this).apply{text=item.optString("name");textSize=16f;setTextColor(SENE_TEXT);typeface=Typeface.create("sans-serif",Typeface.BOLD)})
    card.addView(TextView(this).apply{text="CÓDIGO  "+item.optString("code")+"   •   PRECIO  "+Store.money(item.optDouble("price"));textSize=12f;setTextColor(SENE_MUTED);setPadding(0,dp(5),0,dp(7))})
    card.addView(TextView(this).apply{text="EXISTENCIA:  "+quantity+" "+if(quantity==1)"pieza" else "piezas";textSize=14f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(if(quantity<=5)0xFFB3261E.toInt() else 0xFF168B45.toInt());background=rounded(if(quantity<=5)0xFFFFEEEE.toInt() else 0xFFEAF6EF.toInt(),10);setPadding(dp(10),dp(8),dp(10),dp(8))})
+   card.addView(TextView(this).apply{text=if(item.optString("aisle").isBlank()&&item.optString("shelf").isBlank())"Sin pasillo ni estante asignado" else "Pasillo: "+item.optString("aisle").ifBlank{"-"}+"   •   Estante: "+item.optString("shelf").ifBlank{"-"};textSize=12f;setTextColor(SENE_MUTED);setPadding(0,dp(4),0,0)})
    val lp=LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(8);panel.addView(card,lp)
   }
   panel.addView(TextView(this).apply{text="PRODUCTOS: "+total+"     •     STOCK BAJO: "+low;textSize=13f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(GREEN_DARK);setPadding(dp(5),dp(5),dp(5),dp(10))},0)
-  AlertDialog.Builder(this).setTitle("INVENTARIO · EXISTENCIAS").setView(scroll).setPositiveButton("CERRAR",null).show()
+  panel.addView(TextView(this).apply{text="Última actualización de inventario: "+Store.stockUpdatedAtText(this);textSize=12f;setTextColor(SENE_MUTED);setPadding(dp(5),dp(2),dp(5),dp(10))})
+ AlertDialog.Builder(this).setTitle("INVENTARIO · EXISTENCIAS").setView(scroll).setPositiveButton("CERRAR",null).show()
  }
- override fun onActivityResult(r:Int,c:Int,d:Intent?){super.onActivityResult(r,c,d);if(r==TREE_REPORT_REQUEST&&c==RESULT_OK){val tree=d?.data?:return;try{contentResolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION);getSharedPreferences("sene_ventas_local",0).edit().putString("report_tree_uri",tree.toString()).apply();WorkerProfiles.all(this).forEach{WorkerArchive.ensureProfileFolders(this,it.id,it.name)};completeReport(pendingFinalReport,tree)}catch(e:Exception){msg("No se pudo guardar el acceso a la carpeta: "+(e.message?:"error"))};return};if(r==SAVE_REPORT_REQUEST&&c==RESULT_OK){val uri=d?.data?:return;try{val file=ReportFile.update(this);contentResolver.openOutputStream(uri)?.use{out->file.inputStream().use{it.copyTo(out)}};msg("Reporte TXT guardado en la ubicación que elegiste")}catch(e:Exception){msg("No se pudo guardar el TXT: "+(e.message?:"error"))};return};if(r==SCAN_REQUEST&&c==RESULT_OK){val codes=d?.getStringArrayListExtra(SCAN_CODES);if(!codes.isNullOrEmpty()){val scanned=codes.last();when{scanningLocateProduct->{scanningLocateProduct=false;handleLocateProductScan(scanned)};scanningTicketCorrection->{scanningTicketCorrection=false;handleTicketCorrectionScan(scanned)};correctionStage>0->handleCorrectionProductScan(scanned);else->reviewScannedCodes(codes)}};return};val x=IntentIntegrator.parseActivityResult(r,c,d);if(x?.contents!=null)addCode(x.contents)}
+ override fun onActivityResult(r:Int,c:Int,d:Intent?){super.onActivityResult(r,c,d);if(r==TREE_REPORT_REQUEST&&c==RESULT_OK){val tree=d?.data?:return;try{contentResolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION);getSharedPreferences("sene_ventas_local",0).edit().putString("report_tree_uri",tree.toString()).apply();WorkerProfiles.all(this).forEach{WorkerArchive.ensureProfileFolders(this,it.id,it.name)};if(pendingFinalReport)sendReport(true) else completeReport(false,tree)}catch(e:Exception){msg("No se pudo guardar el acceso a la carpeta: "+(e.message?:"error"))};return};if(r==SAVE_REPORT_REQUEST&&c==RESULT_OK){val uri=d?.data?:return;try{val file=ReportFile.update(this);contentResolver.openOutputStream(uri)?.use{out->file.inputStream().use{it.copyTo(out)}};msg("Reporte TXT guardado en la ubicación que elegiste")}catch(e:Exception){msg("No se pudo guardar el TXT: "+(e.message?:"error"))};return};if(r==SCAN_REQUEST){if(c!=RESULT_OK){clearScanState();return};val codes=d?.getStringArrayListExtra(SCAN_CODES);if(codes.isNullOrEmpty()){clearScanState();return};val scanned=codes.last();when{scanningLocateProduct->{scanningLocateProduct=false;handleLocateProductScan(scanned)};scanningTicketCorrection->{scanningTicketCorrection=false;handleTicketCorrectionScan(scanned)};correctionStage>0->handleCorrectionProductScan(scanned);else->reviewScannedCodes(codes)};return};val x=IntentIntegrator.parseActivityResult(r,c,d);if(x!=null){if(x.contents!=null)addCode(x.contents) else clearScanState()}}
 }
 
 class AgregarInventarioActivity:Activity(){
@@ -1842,18 +1922,20 @@ class AgregarInventarioActivity:Activity(){
  override fun onPause(){clockHandler.removeCallbacks(clockTick);super.onPause()}
  private fun consultProviderInternetTime(forceRefresh:Boolean=false){internetClock.text="Hora de Internet: consultando…";Thread{val value=if(forceRefresh)InternetTimeCache.refreshNow(this){internetTimeMillis()}else InternetTimeCache.currentTimeMillis(this){internetTimeMillis()};val text=value?.let{SimpleDateFormat("dd/MM/yyyy HH:mm:ss",Locale("es","MX")).format(Date(it))}?: "No disponible";runOnUiThread{if(::internetClock.isInitialized)internetClock.text="Hora de Internet: "+text}}.start()}
  private fun draw(){val v=page("Agregar Inventario - Llegó proveedor");deviceClock=txt("Hora del celular: "+stamp(),14f);internetClock=txt("Hora de Internet: consultando…",14f);v.addView(deviceClock);v.addView(internetClock);v.addView(txt("CAJA DISPONIBLE: "+Store.money(Store.cashBalance(this)),17f));v.addView(button("ACTUALIZAR HORA DE INTERNET",false){consultProviderInternetTime(true)});code=input("Escanea o escribe código");name=input("Descripción del producto");price=input("Precio de venta $",true);qty=input("¿Cuántos llegaron del proveedor?",true);providerPayment=input("¿Cuánto pagarás al proveedor? $",true);category=input("Categoría (opcional, ej. Bebidas)");aisle=input("Pasillo (opcional)");shelf=input("Número de estante (opcional)",true);v.addView(code);v.addView(button("ESCANEAR CÓDIGO"){openScanner()});v.addView(button("Buscar producto",false){find()});v.addView(name);v.addView(price);v.addView(qty);v.addView(providerPayment);v.addView(category);v.addView(aisle);v.addView(shelf);v.addView(txt("El pago se descontará de la caja al guardar. Si no pagarás ahora, escribe 0.",13f));v.addView(button("Continuar y confirmar"){confirm()});v.addView(button("Volver",false){finish()});display(v);consultProviderInternetTime()}
- private fun find(){existing=null;val p=Store.products(this);for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==code.text.toString())existing=x};if(existing!=null){name.setText(existing!!.optString("name"));price.setText(existing!!.optDouble("price").toString());category.setText(existing!!.optString("category"));aisle.setText(existing!!.optString("aisle"));shelf.setText(existing!!.optString("shelf"));price.isEnabled=false;msg("Producto existente. El precio no se puede cambiar.")}else{price.isEnabled=true;name.setText("");price.setText("");category.setText("");aisle.setText("");shelf.setText("");msg("Producto nuevo. Captura descripción y precio.")}}
- private fun confirm(){val q=qty.text.toString().toIntOrNull();val payment=if(providerPayment.text.isBlank())0.0 else parseAmount(providerPayment.text.toString());val cash=Store.cashBalance(this);if(code.text.isBlank()||q==null||q<1){msg("Revisa código y cantidad");return};if(payment==null||payment<0){msg("Captura un pago válido");return};if(payment>cash){msg("El pago supera la caja disponible ("+Store.money(cash)+"). No se puede registrar.");return};val priceValue=if(existing==null)parseAmount(price.text.toString()) else null;if(existing==null&&(name.text.isBlank()||priceValue==null)){msg("Captura descripción y precio");return};val old=existing?.optInt("stock")?:0;val summary="Código: "+code.text+"\nDescripción: "+name.text+"\nPrecio: "+price.text+"\nPasillo: "+aisle.text+"\nEstante: "+shelf.text+"\nStock actual: "+old+"\nCantidad que llegó: "+q+"\nStock nuevo: "+(old+q)+"\n\nPago al proveedor: "+Store.money(payment)+"\nCaja antes del pago: "+Store.money(cash)+"\nCaja después del pago: "+Store.money(cash-payment)+"\n\nASEGÚRATE DE QUE LA CANTIDAD Y EL PAGO SEAN CORRECTOS. ESTA ACCIÓN NO SE PUEDE DESHACER."
+ private fun find(){existing=null;val p=Store.products(this);for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==code.text.toString().trim())existing=x};if(existing!=null){name.setText(existing!!.optString("name"));price.setText(existing!!.optDouble("price").toString());category.setText(existing!!.optString("category"));aisle.setText(existing!!.optString("aisle"));shelf.setText(existing!!.optString("shelf"));price.isEnabled=false;msg("Producto existente. El precio no se puede cambiar.")}else{price.isEnabled=true;name.setText("");price.setText("");category.setText("");aisle.setText("");shelf.setText("");msg("Producto nuevo. Captura descripción y precio.")}}
+ private fun confirm(){val q=qty.text.toString().toIntOrNull();val payment=if(providerPayment.text.isBlank())0.0 else parseAmount(providerPayment.text.toString());val cash=Store.cashBalance(this);
+   if(existing==null){val allProducts=Store.products(this);for(i in 0 until allProducts.length()){val x=allProducts.optJSONObject(i)?:continue;if(x.optString("code")==code.text.toString().trim()){existing=x;break}}}
+   if(code.text.isBlank()||q==null||q<1){msg("Revisa código y cantidad");return};if(payment==null||payment<0){msg("Captura un pago válido");return};if(Store.moneyToCents(payment)>Store.moneyToCents(cash)){msg("El pago supera la caja disponible ("+Store.money(cash)+"). No se puede registrar.");return};val priceValue=if(existing==null)parseAmount(price.text.toString()) else null;if(existing==null&&(name.text.isBlank()||priceValue==null)){msg("Captura descripción y precio");return};val old=existing?.optInt("stock")?:0;val summary="Código: "+code.text+"\nDescripción: "+name.text+"\nPrecio: "+price.text+"\nPasillo: "+aisle.text+"\nEstante: "+shelf.text+"\nStock actual: "+old+"\nCantidad que llegó: "+q+"\nStock nuevo: "+(old+q)+"\n\nPago al proveedor: "+Store.money(payment)+"\nCaja antes del pago: "+Store.money(cash)+"\nCaja después del pago: "+Store.money(cash-payment)+"\n\nASEGÚRATE DE QUE LA CANTIDAD Y EL PAGO SEAN CORRECTOS. ESTA ACCIÓN NO SE PUEDE DESHACER."
  AlertDialog.Builder(this).setTitle("Confirmación 1 de 2").setMessage(summary).setPositiveButton("Sí, la cantidad es correcta"){_,_->AlertDialog.Builder(this).setTitle("¿Estás 100% seguro?").setMessage("Última oportunidad para revisar. Si guardas, ya no se puede deshacer.").setPositiveButton("SÍ, GUARDAR - YA REVISÉ"){_,_->save(q,payment,priceValue)}.setNegativeButton("NO, ME EQUIVOQUÉ - REVISAR",null).show()}.setNegativeButton("No, revisar cantidad",null).show()}
  private fun presentCode(products:JSONArray,codeValue:String):Boolean{for(i in 0 until products.length())if(products.optJSONObject(i)?.optString("code")==codeValue)return true;return false}
  private fun save(q:Int,payment:Double,priceValue:Double?){
   val currentCash=Store.cashBalance(this)
-  if(payment>currentCash){msg("La caja cambió y ya no alcanza para ese pago. Revisa el monto.");return}
+  if(Store.moneyToCents(payment)>Store.moneyToCents(currentCash)){msg("La caja cambió y ya no alcanza para ese pago. Revisa el monto.");return}
   val p=Store.products(this)
   val label=name.text.toString().trim()
   if(existing!=null){
    val index=(0 until p.length()).firstOrNull{p.optJSONObject(it)?.optString("code")==existing!!.optString("code")}?:run{msg("El producto ya no existe. No se guardó.");return}
-   p.optJSONObject(index)!!.put("stock",p.optJSONObject(index)!!.optInt("stock")+q).put("aisle",aisle.text.toString().trim()).put("shelf",shelf.text.toString().trim())
+   p.optJSONObject(index)!!.put("stock",p.optJSONObject(index)!!.optInt("stock")+q).put("name",label).put("category",category.text.toString().trim()).put("aisle",aisle.text.toString().trim()).put("shelf",shelf.text.toString().trim())
   }else{
    if(presentCode(p,code.text.toString().trim())){msg("Ese código ya existe. Busca el producto antes de agregar.");return}
    // F-03: se guarda el precio ya validado por parseAmount en confirm(),
@@ -2046,11 +2128,7 @@ class PatronActivity:FragmentActivity(){
   val aisle=input("Pasillo (opcional)").apply{setText(item.optString("aisle"))}
   val shelf=input("Número de estante (opcional)",true).apply{setText(item.optString("shelf"))}
   val box=LinearLayout(this).apply{orientation=1;setPadding(dp(18),dp(8),dp(18),dp(8));addView(aisle);addView(shelf)}
-  AlertDialog.Builder(this).setTitle("Ubicación del producto").setView(box).setPositiveButton("GUARDAR"){_,_->
-   val products=Store.products(this)
-   for(i in 0 until products.length()){val p=products.optJSONObject(i)?:continue;if(p.optString("code")==codeValue){p.put("aisle",aisle.text.toString().trim()).put("shelf",shelf.text.toString().trim());break}}
-   Store.saveProducts(this,products);saveInventorySnapshot();msg("Ubicación actualizada")
-  }.setNegativeButton("Cancelar",null).show()
+  AlertDialog.Builder(this).setTitle("Ubicación del producto").setView(box).setPositiveButton("GUARDAR"){_,_->saveProductLocation(codeValue,aisle.text.toString(),shelf.text.toString())}.setNegativeButton("Cancelar",null).show()
  }
  private fun changeProductCategory(codeValue:String,item:JSONObject){
   val category=input("Categoría (ej. Bebidas, Snacks, Limpieza)").apply{setText(item.optString("category"))}
@@ -2238,26 +2316,34 @@ private const val IMPORT_FILE_REQUEST=7418
 private const val START_INVENTORY_TREE_REQUEST=7416
 private const val INVENTORY_TREE_REQUEST=7417
 private const val SCAN_CODES="scan_codes"
-private fun enforceLicenseGate(activity:Activity,onAllowed:()->Unit){
+// A10: una sola puerta de licencia para toda la app. La hora que manda es la
+// de internet (o la última verificada guardada), nunca el reloj del teléfono.
+// Sin red se permite con el último estado verificado; solo se bloquea si la
+// licencia ya venció según lo guardado.
+private fun runLicenseGate(activity:Activity,onResult:(allowed:Boolean,message:String)->Unit){
  Thread{
-  val status=try{ActivationApi.licenseStatus(activity)}catch(_:Exception){null}
-  // F-08: la hora que manda es la de internet (o la última verificada guardada), nunca el reloj del teléfono.
+  val status=try{ActivationApi.licenseStatus(activity)}catch(_:Exception){ActivationApi.cachedLicenseStatus(activity)}
   val internetNow=InternetTimeCache.currentTimeMillis(activity){internetTimeMillis()}
   if(internetNow!=null)ActivationApi.recordVerifiedTime(activity,internetNow)
   val trustedNow=internetNow?:ActivationApi.trustedNowMillis(activity)
-  val expired=!ActivationApi.gateAllowsLicense(trustedNow,status)
-  val business=status?.optString("business_name").orEmpty().ifBlank{ActivationApi.savedLicenseBusiness(activity)}
-  val expiry=status?.optString("expires_at").orEmpty().ifBlank{ActivationApi.savedLicenseExpiry(activity)}
+  val allowed=ActivationApi.gateAllowsLicense(trustedNow,status)
+  val message=status?.optString("message").orEmpty().ifBlank{"No hay una suscripción vigente."}
   activity.runOnUiThread{
    if(activity.isFinishing||activity.isDestroyed)return@runOnUiThread
-   if(expired){
-    activity.startActivity(Intent(activity,LicenseExpiredActivity::class.java)
-     .putExtra("business_name",business)
-     .putExtra("expires_at",expiry))
-    activity.finish()
-   }else onAllowed()
+   onResult(allowed,message)
   }
  }.start()
+}
+private fun enforceLicenseGate(activity:Activity,onAllowed:()->Unit){
+ runLicenseGate(activity){allowed,_->
+  if(allowed)onAllowed()
+  else{
+   activity.startActivity(Intent(activity,LicenseExpiredActivity::class.java)
+    .putExtra("business_name",ActivationApi.savedLicenseBusiness(activity))
+    .putExtra("expires_at",ActivationApi.savedLicenseExpiry(activity)))
+   activity.finish()
+  }
+ }
 }
 private fun hideLinkButtonWhenActive(activity:Activity,button:Button){
  Thread{
@@ -2267,22 +2353,17 @@ private fun hideLinkButtonWhenActive(activity:Activity,button:Button){
 }
 private fun Activity.openScanner(){
  val host=this
- Thread{
-  val status=try{ActivationApi.licenseStatus(host)}catch(_:Exception){org.json.JSONObject().put("ok",false).put("message","No se pudo conectar con SERVER-SENE. Revisa tu conexión.")}
-  host.runOnUiThread{
-   if(host.isFinishing || host.isDestroyed)return@runOnUiThread
-   if(status.optBoolean("active")){
-    host.startActivityForResult(Intent(host,ScanActivity::class.java),SCAN_REQUEST)
-   }else{
-    val message=status.optString("message","No hay una suscripción vigente.")
-    AlertDialog.Builder(host).setTitle("ACCEDE A SENE VENTAS")
-     .setMessage(message+"\n\nPara utilizar el escáner necesitas una suscripción vigente y este dispositivo autorizado. Elige cómo deseas continuar:")
-     .setPositiveButton("YA SOY CLIENTE SENE · INICIAR SESIÓN"){_,_->host.startActivity(Intent(host,AccountLoginActivity::class.java))}
-     .setNeutralButton("VINCULAR SENE VENTAS"){_,_->host.startActivity(Intent(host,ActivationActivity::class.java))}
-     .setNegativeButton("CANCELAR",null).show()
-   }
+ runLicenseGate(host){allowed,message->
+  if(allowed){
+   host.startActivityForResult(Intent(host,ScanActivity::class.java),SCAN_REQUEST)
+  }else{
+   AlertDialog.Builder(host).setTitle("ACCEDE A SENE VENTAS")
+    .setMessage(message+"\n\nPara utilizar el escáner necesitas una suscripción vigente y este dispositivo autorizado. Elige cómo deseas continuar:")
+    .setPositiveButton("YA SOY CLIENTE SENE · INICIAR SESIÓN"){_,_->host.startActivity(Intent(host,AccountLoginActivity::class.java))}
+    .setNeutralButton("VINCULAR SENE VENTAS"){_,_->host.startActivity(Intent(host,ActivationActivity::class.java))}
+    .setNegativeButton("CANCELAR",null).show()
   }
- }.start()
+ }
 }
 class ScanActivity:Activity(){
  private lateinit var scanner:DecoratedBarcodeView
@@ -2465,7 +2546,14 @@ object ReportFile {
    .append("\nPAGOS A PROVEEDORES: ").append(Store.money(providerTotal))
    .append("\nPRÉSTAMOS ENTREGADOS: ").append(Store.money(loanTotal))
    .append("\nEFECTIVO ESTIMADO: ").append(Store.money(shift.optDouble("cash")+total-providerTotal-loanTotal))
-   .append("\n\nETIQUETA: GASTOS Y MOVIMIENTOS")
+  if(shift.has("countedCash")){
+   val countedCents=Store.moneyToCents(shift.optDouble("countedCash"))
+   val expectedCents=Store.moneyToCents(Store.cashBalance(c))
+   out.append("\nEFECTIVO CONTADO: ").append(Store.moneyCents(countedCents))
+    .append("\nEFECTIVO ESPERADO: ").append(Store.moneyCents(expectedCents))
+    .append("\nDIFERENCIA (CONTADO - ESPERADO): ").append(Store.moneyCents(countedCents-expectedCents))
+  }
+  out.append("\n\nETIQUETA: GASTOS Y MOVIMIENTOS")
   for(i in 0 until moves.length()){val x=moves.optJSONObject(i)?:continue;if(x.optLong("ts",0L)>=shift.optLong("startTs",0L) && (x.optString("employeeId")==shift.optString("employeeId") || (x.optString("employeeId").isBlank() && shift.optString("employeeId").isBlank())))out.append("\n").append(x.optString("time")).append(" | ").append(x.optString("text"))}
   out.append("\n\nETIQUETA: EXISTENCIAS ACTUALES")
   val products=data.optJSONArray("products") ?: org.json.JSONArray()
@@ -2493,26 +2581,22 @@ class WelcomeActivity:Activity(){
   setOnClickListener{click()}
  }
  private var checking=false
- override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);showWelcome()}
+ override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);showWelcome();SeneFcmTokenRegistrar.registerIfChanged(this)}
  override fun onResume(){super.onResume();if(!isFinishing)checkExistingSession()}
  private fun checkExistingSession(){
   if(checking)return
   checking=true
-  Thread{
-   val active=try{ActivationApi.licenseStatus(this).optBoolean("active",false)}catch(_:Exception){false}
-   runOnUiThread{
-    checking=false
-    if(isFinishing||isDestroyed)return@runOnUiThread
-    if(active){
-     AccountLoginActivity.ensureReportWhatsApp(this) {
-      if (!isFinishing && !isDestroyed) {
-       startActivity(Intent(this,InicioTurnoActivity::class.java))
-       finish()
-      }
+  runLicenseGate(this){allowed,_->
+   checking=false
+   if(allowed){
+    AccountLoginActivity.ensureReportWhatsApp(this) {
+     if (!isFinishing && !isDestroyed) {
+      startActivity(Intent(this,InicioTurnoActivity::class.java))
+      finish()
      }
     }
    }
-  }.start()
+  }
  }
  private fun showWelcome(){
   val root=LinearLayout(this).apply{

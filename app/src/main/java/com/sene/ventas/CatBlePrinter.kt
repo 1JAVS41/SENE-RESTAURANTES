@@ -119,8 +119,9 @@ object CatProtocol {
 
     /**
      * Dibuja el ticket en una imagen de 384 puntos de ancho.
-     * Si [qrText] no es nulo, dibuja el código QR al final (para corregir la
-     * venta escaneando el ticket) y el folio como texto debajo.
+     * Si [barcodeText] no es nulo, dibuja el código de barras Code 128 al
+     * final (para corregir la venta escaneando el ticket) y el folio como
+     * texto debajo.
      */
     fun renderTicketBitmap(lines: List<String>, barcodeText: String?, folioText: String? = null): Bitmap {
         val width = WIDTH_DOTS
