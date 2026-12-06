@@ -5,12 +5,19 @@
  * Secreto del aviso push FCM (ver sección FCM abajo): FCM_SERVICE_ACCOUNT_JSON.
  * Secretos del productor GUARDIÁN (canal del propietario, ver abajo):
  * GUARDIAN_DELIVERY_ENC_KEY, GUARDIAN_DELIVERY_HMAC_KEY.
+ * Autenticación [SYNC] (A13, 2026-12-06): cada llamada /sync/* puede ir
+ * firmada con HMAC-SHA-256 usando como clave el SHA-256 del código de
+ * activación (activation_codes.code_hash, el único secreto por instalación
+ * que el servidor ya guarda; ambas apps ya tienen el código). Encabezados
+ * X-Sene-Signature / X-Sene-Timestamp; mensaje
+ * "<timestamp>\n<METHOD>\n<path>\n<body>". MODO TRANSICIÓN: sin firma se
+ * acepta; con firma inválida se rechaza 401. No hay secreto nuevo.
  * Public settings: amount_cents in app_settings.
  */
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Headers": "Content-Type, X-Sene-Signature, X-Sene-Timestamp",
   "Content-Type": "application/json; charset=utf-8"
 };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: cors });
@@ -325,7 +332,6 @@ async function createRequest(request, env) {
     business_name: businessName,
     holder_name: holder,
     whatsapp: phone,
-    code,
     payment_status: "pending",
     expires_at: expiresAt
   });
@@ -428,7 +434,6 @@ async function redeemCode(request, env) {
     business_name: row.business_name,
     holder_name: row.holder_name,
     whatsapp: String(row.whatsapp || "").replace(/\D/g, ""),
-    code,
     payment_status: "paid",
     valid_from: starts.toISOString(),
     valid_until: expiresAt
@@ -782,13 +787,16 @@ async function subscriptionStatus(request, env) {
 // Solo se añade: no se tocan las rutas de licencias (/requests, /redeem,
 // /account/*, /subscription/status), ni el productor GUARDIÁN, ni el
 // arreglo del folio. Autenticación: installation_id debe coincidir con
-// businesses.installation_id con status='active' (y sin vencer).
+// businesses.installation_id con status='active' (y sin vencer) y, si la
+// llamada trae firma (A13), la firma HMAC debe verificar con el SHA-256 del
+// código de activación. MODO TRANSICIÓN: sin firma se acepta; la firma
+// obligatoria solo se activa cuando las dos APK nuevas estén en vivo.
 // Errores: 400 DATOS_INVALIDOS, 404 NEGOCIO_NO_ENCONTRADO,
 // 403 LICENCIA_NO_VIGENTE, 400 PAQUETE_INVALIDO (con detail del primer
 // problema). Sin secretos en las respuestas. Todo JSON.
 // ---------------------------------------------------------------------------
 
-const SYNC_EVENT_TYPES = new Set(["V", "IE", "IS", "SI", "MC", "PD", "CA", "CC", "AE", "AS", "PR", "AB", "CO", "NP", "TR", "PE", "BT"]);
+const SYNC_EVENT_TYPES = new Set(["V", "IE", "IS", "SI", "MC", "PD", "CA", "CC", "AE", "AS", "PR", "CO", "NP", "TR", "PE", "BT"]);
 const SYNC_EVENT_ID = /^E\d+-\d{3}$/;
 const SYNC_BATCH = /^\d{6}$/;
 
@@ -803,11 +811,30 @@ async function ensureSyncTables(db) {
   try {
     await db.prepare("ALTER TABLE sync_events ADD COLUMN direction TEXT").run();
   } catch (_) { /* columna ya existe */ }
+  // Migraciones 2026-12-06 (A12/B22): seq = secuencia de inserción (el
+  // orden de entrega; no depende del reloj del teléfono); error_count y
+  // retry_at = reintentos con espera del camino inverso. Las filas viejas
+  // toman seq=rowid, que es su orden real de inserción.
+  try {
+    await db.prepare("ALTER TABLE sync_events ADD COLUMN seq INTEGER").run();
+  } catch (_) { /* columna ya existe */ }
+  try {
+    await db.prepare("ALTER TABLE sync_events ADD COLUMN error_count INTEGER NOT NULL DEFAULT 0").run();
+  } catch (_) { /* columna ya existe */ }
+  try {
+    await db.prepare("ALTER TABLE sync_events ADD COLUMN retry_at TEXT").run();
+  } catch (_) { /* columna ya existe */ }
+  try {
+    await db.prepare("UPDATE sync_events SET seq=rowid WHERE seq IS NULL").run();
+  } catch (_) { /* sin filas viejas */ }
   await db.prepare(
     "CREATE INDEX IF NOT EXISTS idx_sync_events_pending ON sync_events (installation_id, status, created_at)"
   ).run();
   await db.prepare(
     "CREATE INDEX IF NOT EXISTS idx_sync_events_direction ON sync_events (installation_id, direction, status, created_at)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_sync_events_seq ON sync_events (installation_id, direction, status, seq)"
   ).run();
   await db.prepare(
     "CREATE TABLE IF NOT EXISTS push_tokens_ventas (installation_id TEXT PRIMARY KEY, fcm_token TEXT NOT NULL, updated_at TEXT)"
@@ -866,6 +893,283 @@ async function resolveSyncInstallationId(db, installationId) {
   return current;
 }
 
+// ---------------------------------------------------------------------------
+// Autenticación [SYNC] (A13, 2026-12-06).
+//
+// QUÉ SECRETO USA EL SERVIDOR: el servidor no guarda ninguna "shared key"
+// ni token por instalación. Lo único secreto por instalación que ya existe
+// en D1 es el hash SHA-256 del código de activación
+// (activation_codes.code_hash; el código viaja en el QR y ambas apps ya lo
+// tienen: VENTAS lo guarda cifrado al activar, SeneAdmin lo recibe con el
+// QR al vincularse). La clave HMAC es exactamente esos 32 bytes.
+// La sharedKey del QR NO se usa aquí: es la clave de los reportes para
+// Muse y el servidor nunca la ve.
+//
+// ESQUEMA (lo que las apps deben firmar):
+//   Encabezados: X-Sene-Signature = HMAC-SHA-256 en hex (minúsculas) y
+//                  X-Sene-Timestamp = segundos unix.
+//   Mensaje firmado: "<timestamp>\n<METHOD>\n<path>\n<body>" donde
+//     <timestamp> es el mismo valor del encabezado,
+//     <METHOD> es POST en mayúsculas,
+//     <path> es solo el camino (por ejemplo "/sync/upload", sin host
+//       ni query) y
+//     <body> es el cuerpo JSON tal cual se envía, byte por byte
+//       (sin re-serializar: se firma lo que sale por el cable).
+//   Tolerancia de reloj: ±300 s. Comparación en tiempo constante.
+//   Se acepta CUALQUIER código guardado de ese negocio (al renovar se
+//   crea un código nuevo y la app puede traer todavía el anterior
+//   hasta canjear el nuevo).
+//
+// DESPLIEGUE (MODO TRANSICIÓN): SYNC_SIGN_ENFORCE=false. Sin firma se
+// acepta como antes (las APK viejas instaladas siguen sincronizando).
+// Con firma presente pero inválida, caducada o mal formada se rechaza
+// 401 FIRMA_INVALIDA. La firma obligatoria solo se activa poniendo
+// SYNC_SIGN_ENFORCE=true cuando las dos APK nuevas estén en vivo.
+// ---------------------------------------------------------------------------
+
+const SYNC_SIGNATURE_SKEW_SECONDS = 300;
+const SYNC_SIGN_ENFORCE = false; // MODO TRANSICIÓN: false = sin firma se acepta.
+
+function hexToBytes(hex) {
+  if (typeof hex !== "string" || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function timingSafeEqualBytes(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+async function hmacSha256Hex(keyBytes, message) {
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
+  return Array.from(new Uint8Array(sig), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Claves HMAC de la instalación: los SHA-256 de sus códigos de activación
+// (el más reciente primero; se prueban todos).
+async function getSyncKeys(db, businessId) {
+  const rows = await db.prepare(
+    "SELECT code_hash FROM activation_codes ac JOIN activation_requests ar ON ar.id=ac.request_id WHERE ar.business_id=? ORDER BY ac.created_at DESC LIMIT 10"
+  ).bind(businessId).all();
+  const keys = [];
+  for (const r of rows?.results || []) {
+    const bytes = hexToBytes(r?.code_hash || "");
+    if (bytes && bytes.length === 32) keys.push(bytes);
+  }
+  return keys;
+}
+
+// Verifica la firma de una llamada /sync/*. Devuelve { signed: true/false }
+// o { error: Response 401 }. Sin firma y sin enforcement: se acepta
+// (transición). rawText es el cuerpo tal cual llegó.
+async function verifySyncSignature(request, env, rawText, business) {
+  const signature = request.headers.get("x-sene-signature");
+  const timestamp = request.headers.get("x-sene-timestamp");
+  if (!signature && !timestamp) {
+    if (SYNC_SIGN_ENFORCE) return { error: json({ ok: false, error: "FIRMA_REQUERIDA" }, 401) };
+    return { signed: false };
+  }
+  if (!signature || !timestamp || !/^\d{9,10}$/.test(timestamp)) {
+    return { error: json({ ok: false, error: "FIRMA_INVALIDA" }, 401) };
+  }
+  const ts = Number(timestamp);
+  if (!Number.isSafeInteger(ts) || Math.abs(Math.floor(Date.now() / 1000) - ts) > SYNC_SIGNATURE_SKEW_SECONDS) {
+    return { error: json({ ok: false, error: "FIRMA_INVALIDA" }, 401) };
+  }
+  const sigBytes = hexToBytes(signature.trim());
+  if (!sigBytes || sigBytes.length !== 32) {
+    return { error: json({ ok: false, error: "FIRMA_INVALIDA" }, 401) };
+  }
+  const url = new URL(request.url);
+  const message = timestamp + "\n" + request.method.toUpperCase() + "\n" + url.pathname + "\n" + rawText;
+  const keys = await getSyncKeys(env.DB, business.id);
+  if (keys.length === 0) {
+    // Sin código guardado no hay con qué verificar: se acepta y se avisa
+    // (no puede pasar en un negocio activado por /requests + /redeem).
+    console.warn("sync-auth: negocio sin código guardado, se acepta sin verificar");
+    return { signed: false };
+  }
+  for (const keyBytes of keys) {
+    const expected = await hmacSha256Hex(keyBytes, message);
+    if (timingSafeEqualBytes(sigBytes, hexToBytes(expected))) return { signed: true };
+  }
+  return { error: json({ ok: false, error: "FIRMA_INVALIDA" }, 401) };
+}
+
+// Reintentos del camino inverso (A12): espera creciente por intento y
+// máximo de intentos antes de marcar error terminal.
+const SYNC_ACK_MAX_ATTEMPTS = 10;
+function retryDelaySeconds(attempt) {
+  const delays = [60, 300, 900, 3600, 21600];
+  return delays[Math.min(Math.max(attempt - 1, 0), delays.length - 1)];
+}
+const retryAtIso = seconds => new Date(Date.now() + seconds * 1000).toISOString();
+
+// ---------------------------------------------------------------------------
+// Validación [SYNC] por lado y por tipo (A14, 2026-12-06).
+//
+// Listas derivadas de los emisores reales del código (no del resumen de la
+// auditoría): TR es bidireccional — VENTAS lo emite al crear/editar un
+// perfil y al iniciar turno (SeneSync.emitWorkerProfile), y SeneAdmin al
+// cambiar perfil, horario, vacaciones o permisos. PR y CO también: la
+// solicitud va VENTAS→SeneAdmin y la decisión (campo R) vuelve
+// SeneAdmin→VENTAS. VENTAS no puede mandar decisiones (R) ni BT;
+// SeneAdmin no puede mandar ventas, caja, asistencias, inventario,
+// nómina ni PE. AB ya no existe en el protocolo (M25).
+// ---------------------------------------------------------------------------
+
+const SYNC_VENTAS_TYPES = new Set(["V", "IE", "IS", "SI", "MC", "PD", "CA", "CC", "AE", "AS", "PR", "CO", "NP", "TR", "PE"]);
+const SYNC_SENEADMIN_TYPES = new Set(["TR", "BT", "PR", "CO"]);
+
+// El dinero viaja como decimal con hasta 2 decimales ("123.45") o entero
+// ("250000"); ambas formas se aceptan.
+function syncIsMoney(v, min, max) {
+  if (typeof v !== "string" || !/^-?\d+(\.\d{1,2})?$/.test(v)) return false;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= min && n <= max;
+}
+function syncIsInt(v, min, max) {
+  if (typeof v !== "string" || !/^-?\d+$/.test(v)) return false;
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n >= min && n <= max;
+}
+function syncIsHourMinute(v) {
+  return typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+}
+// Ningún campo puede ser larguísimo (P, la lista de productos de una venta,
+// admite hasta 4000 caracteres).
+function syncBadFields(f) {
+  for (const [k, v] of Object.entries(f)) {
+    if (typeof v !== "string") return "campo " + k + " inválido";
+    if (v.length > (k === "P" ? 4000 : 500)) return "campo " + k + " demasiado largo";
+  }
+  return null;
+}
+
+// Devuelve el detalle del primer problema, o null si el evento es válido
+// para su lado. `from` es "VENTAS" o "SENEADMIN".
+function validateSyncEventFields(type, from, f) {
+  const tooLong = syncBadFields(f);
+  if (tooLong) return tooLong;
+  // La caja viaja en CADA evento (CAJ); si viene, debe ser dinero. Puede
+  // ser negativa: hoy una corrección puede dejar la caja en negativo.
+  if (f.CAJ !== undefined && !syncIsMoney(f.CAJ, -999999.99, 999999.99)) return "CAJ inválido en evento " + (f.ID || "");
+  if (!syncIsInt(f.TS || "", 1000000000000, Date.now() + 7 * 24 * 3600 * 1000)) {
+    return "TS fuera de rango en evento " + (f.ID || "");
+  }
+  const need = k => typeof f[k] === "string" && f[k].trim().length > 0;
+  const forbid = k => f[k] !== undefined;
+  switch (type) {
+    case "V": {
+      if (!need("D") || !need("P") || !need("TOT") || !need("TUR")) return "V requiere D, P, TOT y TUR";
+      if (!syncIsMoney(f.TOT, -999999.99, 999999.99)) return "TOT inválido en evento " + f.ID;
+      const items = f.P.split(",");
+      if (items.length === 0) return "P vacío en evento " + f.ID;
+      let allPositive = true;
+      for (const item of items) {
+        const sep = item.lastIndexOf(":");
+        if (sep <= 0) return "P inválido en evento " + f.ID;
+        const qty = item.slice(sep + 1);
+        if (!syncIsInt(qty, -9999, 9999) || Number(qty) === 0) return "P inválido en evento " + f.ID;
+        if (Number(qty) < 0) allPositive = false;
+      }
+      // Una venta (todo positivo) con total negativo o cero no es una
+      // corrección: es un total falsificado.
+      if (allPositive && Number(f.TOT) <= 0) return "venta con total no positivo en evento " + f.ID;
+      return null;
+    }
+    case "IE":
+      if (!need("P") || !syncIsInt(f.Q || "", 1, 999999)) return "IE requiere P y Q 1..999999";
+      if (f.PAG !== undefined && !syncIsMoney(f.PAG, 0, 999999.99)) return "PAG inválido en evento " + f.ID;
+      return null;
+    case "IS":
+      if (!need("P") || !syncIsInt(f.Q || "", 1, 999999)) return "IS requiere P y Q 1..999999";
+      return null;
+    case "SI":
+      if (!need("P") || !need("NOM") || f.CAT === undefined || f.STOCK === undefined) return "SI requiere P, NOM, CAT y STOCK";
+      if (!syncIsMoney(f.PRC || "", 0, 999999.99) || !syncIsInt(f.STOCK, 0, 999999)) return "SI con PRC o STOCK inválido";
+      return null;
+    case "MC":
+      if (!need("P") || f.CAT === undefined) return "MC requiere P y CAT";
+      if (!syncIsMoney(f.PRC || "", 0, 999999.99)) return "PRC inválido en evento " + f.ID;
+      return null;
+    case "PD":
+      if (!need("P") || !syncIsInt(f.Q || "", 1, 999999) || f.M === undefined || f.D === undefined) return "PD requiere P, Q, M y D";
+      return null;
+    case "CA":
+      if (!need("TUR") || !syncIsMoney(f.INI || "", 0, 999999.99)) return "CA requiere TUR e INI";
+      if (f.TAR !== undefined && !syncIsInt(f.TAR, 0, 1440)) return "TAR inválido en evento " + f.ID;
+      return null;
+    case "CC":
+      if (!need("TUR") || !syncIsMoney(f.ESP || "", 0, 999999.99)) return "CC requiere TUR y ESP";
+      if (f.CON !== undefined && !syncIsMoney(f.CON, 0, 999999.99)) return "CON inválido en evento " + f.ID;
+      return null;
+    case "AE":
+      if (!need("EMP") || !need("TUR") || !syncIsHourMinute(f.H || "")) return "AE requiere EMP, H (HH:mm) y TUR";
+      if (f.TAR !== undefined && !syncIsInt(f.TAR, 0, 1440)) return "TAR inválido en evento " + f.ID;
+      return null;
+    case "AS":
+      if (!need("EMP") || !need("TUR") || !syncIsHourMinute(f.H || "") || f.MOT === undefined) return "AS requiere EMP, H (HH:mm), TUR y MOT";
+      return null;
+    case "PR":
+      if (!need("D")) return "PR requiere D";
+      if (from === "VENTAS") {
+        // Solicitud: VENTAS no puede mandar decisiones (campo R).
+        if (forbid("R")) return "VENTAS no puede mandar decisiones PR";
+        if (!need("EMP") || !syncIsMoney(f.IMP || "", 0.01, 999999.99) || f.M === undefined) return "PR de VENTAS requiere EMP, IMP y M";
+      } else {
+        // Decisión de SeneAdmin: R=S autoriza, R=N rechaza; sin importe.
+        if (!/^[SN]$/.test(f.R || "")) return "PR de SeneAdmin requiere R=S o R=N";
+        if (forbid("IMP")) return "una decisión PR no lleva IMP";
+      }
+      return null;
+    case "CO":
+      if (!need("D")) return "CO requiere D";
+      if (from === "VENTAS") {
+        if (forbid("R")) return "VENTAS no puede mandar decisiones CO";
+        if (!need("EMP") || !need("P") || !syncIsInt(f.Q || "", 1, 9999) || !syncIsMoney(f.IMP || "", 0.01, 999999.99)) return "CO de VENTAS requiere EMP, P, Q e IMP";
+      } else {
+        if (!/^[SN]$/.test(f.R || "")) return "CO de SeneAdmin requiere R=S o R=N";
+        if (forbid("IMP") || forbid("P") || forbid("Q")) return "una decisión CO no lleva IMP, P ni Q";
+      }
+      return null;
+    case "NP":
+      if (!need("EMP") || !need("PER") || (f.PER || "").length > 20) return "NP requiere EMP y PER";
+      if (!syncIsMoney(f.NET || "", 0, 999999.99)) return "NET inválido en evento " + f.ID;
+      return null;
+    case "TR": {
+      if (!need("EMP")) return "TR requiere EMP";
+      if (f.SUE !== undefined && !syncIsMoney(f.SUE, 0, 99999999.99)) return "SUE inválido en evento " + f.ID;
+      if (f.DIA !== undefined && !syncIsInt(f.DIA, 1, 7)) return "DIA inválido en evento " + f.ID;
+      if (f.HOR !== undefined && !syncIsInt(f.HOR, 1, 24)) return "HOR inválido en evento " + f.ID;
+      if (f.FCH !== undefined && !syncIsInt(f.FCH, 1, 99999999999999)) return "FCH inválido en evento " + f.ID;
+      if (f.TOL !== undefined && !syncIsInt(f.TOL, 0, 120)) return "TOL inválido en evento " + f.ID;
+      if (f.ACT !== undefined && f.ACT !== "0" && f.ACT !== "1") return "ACT inválido en evento " + f.ID;
+      if (f.HE !== undefined && !syncIsHourMinute(f.HE)) return "HE inválida en evento " + f.ID;
+      if (f.HX !== undefined && !syncIsHourMinute(f.HX)) return "HX inválida en evento " + f.ID;
+      if (f.HE !== undefined && f.HX !== undefined && f.HE >= f.HX) return "HE debe ser antes que HX en evento " + f.ID;
+      if (f.DLAB !== undefined) {
+        const days = f.DLAB.split(",");
+        if (days.length === 0 || days.length > 7 || days.some(d => !syncIsInt(d, 1, 7))) return "DLAB inválido en evento " + f.ID;
+      }
+      return null;
+    }
+    case "PE":
+      if (!need("P")) return "PE requiere P";
+      return null;
+    case "BT":
+      if (!need("EMP")) return "BT requiere EMP";
+      return null;
+    default:
+      return "T no reconocido: " + type;
+  }
+}
+
 // Interpreta un paquete [SYNC]. Devuelve { header, events } o
 // { error } con el detalle del primer problema encontrado.
 function parseSyncPackage(text, installationId) {
@@ -889,7 +1193,7 @@ function parseSyncPackage(text, installationId) {
   }
 
   const header = {};
-  const events = [];
+  const ecLines = [];
 
   for (let i = first + 1; i < last; i++) {
     const line = lines[i].trim();
@@ -897,11 +1201,7 @@ function parseSyncPackage(text, installationId) {
     if (!line) continue;
 
     if (line.startsWith("[EC]")) {
-      const parsed = parseSyncEvent(line);
-
-      if (parsed.error) return { error: parsed.error };
-
-      events.push(parsed.event);
+      ecLines.push(line);
       continue;
     }
 
@@ -927,19 +1227,28 @@ function parseSyncPackage(text, installationId) {
     return { error: "BATCH debe tener 6 dígitos" };
   }
 
-  if (!/^\d+$/.test(header.N || "") || Number(header.N) !== events.length) {
+  if (!/^\d+$/.test(header.N || "") || Number(header.N) !== ecLines.length) {
     return { error: "N debe ser igual al número de eventos [EC]" };
   }
 
-  if (events.length === 0) {
+  if (ecLines.length === 0) {
     return { error: "el paquete no trae eventos [EC]" };
+  }
+
+  // Los eventos se interpretan ya con FROM conocido (A14): cada lado solo
+  // puede mandar sus tipos, con sus campos y rangos.
+  const events = [];
+  for (const line of ecLines) {
+    const parsed = parseSyncEvent(line, header.FROM);
+    if (parsed.error) return { error: parsed.error };
+    events.push(parsed.event);
   }
 
   return { header, events };
 }
 
 // Interpreta una línea [EC]. Devuelve { event } o { error }.
-function parseSyncEvent(line) {
+function parseSyncEvent(line, from) {
   const rest = line.slice(4).trim();
 
   if (!rest.startsWith("ID=")) {
@@ -970,18 +1279,28 @@ function parseSyncEvent(line) {
     return { error: "TS debe ser numérico en evento " + fields.ID };
   }
 
+  // A14: cada lado solo puede mandar sus tipos, y cada tipo solo con sus
+  // campos y rangos. Un paquete con un evento de otro lado se rechaza
+  // entero (PAQUETE_INVALIDO) para que el emisor lo corrija y reenvíe.
+  const allowed = from === "SENEADMIN" ? SYNC_SENEADMIN_TYPES : SYNC_VENTAS_TYPES;
+  if (!allowed.has(fields.T)) {
+    return { error: "T " + fields.T + " no permitido para " + from + " en evento " + fields.ID };
+  }
+
+  const fieldError = validateSyncEventFields(fields.T, from, fields);
+  if (fieldError) return { error: fieldError };
+
   return { event: { id: fields.ID, type: fields.T, ec: line.trim() } };
 }
 
 // POST /sync/upload { installation_id, package }
 // Guarda cada evento con INSERT OR IGNORE por event_id: un reenvío con
-// otro BATCH no duplica. Responde { ok, batch, received, stored, duplicates }.
-async function syncUpload(request, env) {
-  let body;
-
-  try {
-    body = await request.json();
-  } catch {
+// otro BATCH no duplica. Un ID que ya existe con OTRO contenido se rechaza
+// (B21) sin guardar ese evento; el resto del paquete sí se guarda.
+// Responde { ok, batch, received, stored, duplicates, conflicts, signed }.
+async function syncUpload(request, env, pre) {
+  const body = pre?.body;
+  if (!body || typeof body !== "object") {
     return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
   }
 
@@ -995,20 +1314,50 @@ async function syncUpload(request, env) {
 
   if (auth.error) return auth.error;
 
+  // A13: si la llamada trae firma, debe verificar con el código de
+  // activación; sin firma se acepta (modo transición).
+  const sig = await verifySyncSignature(request, env, pre.rawText, auth.business);
+  if (sig.error) return sig.error;
+
   const parsed = parseSyncPackage(body.package, rawInstallationId);
 
   if (parsed.error) {
     return json({ ok: false, error: "PAQUETE_INVALIDO", detail: parsed.error }, 400);
   }
 
+  // B21: un ID duplicado con contenido distinto no es un reenvío: se
+  // rechaza ese evento (no se guarda) y se avisa en `conflicts`. Con el
+  // mismo contenido es el duplicado silencioso de siempre.
+  const ids = parsed.events.map(ev => ev.id);
+  const existing = await env.DB.prepare(
+    "SELECT event_id, ec FROM sync_events WHERE event_id IN (" + ids.map(() => "?").join(",") + ")"
+  ).bind(...ids).all();
+  const existingById = new Map((existing?.results || []).map(r => [r.event_id, r.ec]));
+  const conflicts = [];
+  const toInsert = [];
+  for (const ev of parsed.events) {
+    const prev = existingById.get(ev.id);
+    if (prev === undefined) { toInsert.push(ev); continue; }
+    if (prev !== ev.ec) conflicts.push(ev.id);
+  }
+
   const createdAt = nowIso();
-  const statements = parsed.events.map(ev => env.DB.prepare(
+  const statements = toInsert.map(ev => env.DB.prepare(
     "INSERT OR IGNORE INTO sync_events (event_id, installation_id, business_id, batch, type, ec, status, created_at, acked_at, direction) VALUES (?,?,?,?,?,?,'pending',?,NULL,?)"
   ).bind(ev.id, installationId, auth.business.id, parsed.header.BATCH, ev.type, ev.ec, createdAt, parsed.header.FROM));
 
-  const results = await env.DB.batch(statements);
+  const results = toInsert.length > 0 ? await env.DB.batch(statements) : [];
   const stored = results.reduce((n, r) => n + (r?.meta?.changes === 1 ? 1 : 0), 0);
   const received = parsed.events.length;
+
+  // B22: la secuencia de inserción es el rowid (el orden real de llegada,
+  // no el reloj del teléfono). Se fija tras insertar; las filas viejas ya
+  // la tienen por el backfill de ensureSyncTables.
+  if (stored > 0) {
+    await env.DB.prepare(
+      "UPDATE sync_events SET seq=rowid WHERE seq IS NULL AND event_id IN (" + toInsert.map(() => "?").join(",") + ")"
+    ).bind(...toInsert.map(ev => ev.id)).run();
+  }
 
   // Aviso push (best-effort): si se guardó al menos un evento nuevo, avisa
   // al instante a quien recibe, para que tome el paquete sin pedir nada.
@@ -1022,22 +1371,23 @@ async function syncUpload(request, env) {
     }
   }
 
-  return json({ ok: true, batch: parsed.header.BATCH, received, stored, duplicates: received - stored });
+  return json({ ok: true, batch: parsed.header.BATCH, received, stored, duplicates: received - stored - conflicts.length, conflicts, signed: sig.signed });
 }
 
 // POST /sync/pending { installation_id, limit? } — SeneAdmin pide los
 // pendientes VENTAS→SeneAdmin. POST /sync/pending-ventas — VENTAS pide
 // los pendientes SENEADMIN→VENTAS. Devuelve los pendientes de esa
-// instalación ordenados por created_at ASC, reconstruidos como paquete
+// instalación ordenados por secuencia de inserción (B22), reconstruidos como paquete
 // [SYNC]. BATCH = contador de pull de sync_state (se incrementa por cada
 // pull no vacío; lo comparten ambas direcciones). Sin pendientes:
 // { ok: true, batch: null, count: 0, package: null }.
-async function syncPending(request, env, direction = "VENTAS") {
-  let body;
-
-  try {
-    body = await request.json();
-  } catch {
+// Paginación (M26): limit por defecto 100, máximo 1000; con after_seq se
+// sigue desde esa secuencia (responde has_more y next_after_seq).
+// Los eventos en espera de reintento (retry_at futuro, A12) no se entregan
+// hasta que les toca.
+async function syncPending(request, env, direction, pre) {
+  const body = pre?.body;
+  if (!body || typeof body !== "object") {
     return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
   }
 
@@ -1050,24 +1400,41 @@ async function syncPending(request, env, direction = "VENTAS") {
 
   if (auth.error) return auth.error;
 
+  // A13: si la llamada trae firma, debe verificar; sin firma se acepta
+  // (modo transición).
+  const sig = await verifySyncSignature(request, env, pre.rawText, auth.business);
+  if (sig.error) return sig.error;
+
   let limit = Number(body.limit);
 
   if (!Number.isSafeInteger(limit) || limit < 1) limit = 100;
-  if (limit > 500) limit = 500;
+  if (limit > 1000) limit = 1000;
+
+  // M26: paginación por secuencia de inserción (B22).
+  const afterSeq = Number(body.after_seq);
+  const useAfterSeq = Number.isSafeInteger(afterSeq) && afterSeq >= 0;
 
   // Solo la dirección pedida: las filas viejas (direction NULL) son
   // todas VENTAS→SeneAdmin, así que solo aparecen en /sync/pending.
   const dirFilter = direction === "SENEADMIN"
     ? "direction='SENEADMIN'"
     : "(direction='VENTAS' OR direction IS NULL)";
+  // A12: los eventos en espera de reintento no se entregan hasta que les toca.
+  const params = [installationId, nowIso()];
+  if (useAfterSeq) params.push(afterSeq);
+  params.push(limit + 1);
   const rows = await env.DB.prepare(
-    "SELECT event_id, ec FROM sync_events WHERE installation_id=? AND status='pending' AND " + dirFilter + " ORDER BY created_at ASC, event_id ASC LIMIT ?"
-  ).bind(installationId, limit).all();
+    "SELECT event_id, ec, seq FROM sync_events WHERE installation_id=? AND status='pending' AND " + dirFilter + " AND (retry_at IS NULL OR retry_at<=?)" +
+    (useAfterSeq ? " AND seq>?" : "") +
+    " ORDER BY seq ASC, rowid ASC LIMIT ?"
+  ).bind(...params).all();
 
-  const pending = rows?.results || [];
+  const found = rows?.results || [];
+  const hasMore = found.length > limit;
+  const pending = hasMore ? found.slice(0, limit) : found;
 
   if (pending.length === 0) {
-    return json({ ok: true, batch: null, count: 0, package: null });
+    return json({ ok: true, batch: null, count: 0, package: null, has_more: false, next_after_seq: null, signed: sig.signed });
   }
 
   const state = await env.DB.prepare(
@@ -1090,18 +1457,22 @@ async function syncPending(request, env, direction = "VENTAS") {
 
   lines.push("[/SYNC]");
 
-  return json({ ok: true, batch, count: pending.length, package: lines.join("\n") });
+  const lastSeq = pending[pending.length - 1].seq;
+  return json({ ok: true, batch, count: pending.length, package: lines.join("\n"), has_more: hasMore, next_after_seq: (typeof lastSeq === "number" ? lastSeq : null), signed: sig.signed });
 }
 
-// POST /sync/ack { installation_id, batch, ok: [ids], error: [ids] }
-// Marca como 'acked' solo los IDs de ok que pertenezcan a esa instalación
-// y estén pendientes. Los de error quedan pendientes.
-async function syncAck(request, env) {
-  let body;
-
-  try {
-    body = await request.json();
-  } catch {
+// POST /sync/ack { installation_id, batch, ok: [ids], error: [ids], direction? }
+// Marca como 'acked' solo los IDs de ok que pertenezcan a esa instalación,
+// estén pendientes Y sean de la dirección que confirma (B24): direction
+// "SENEADMIN" = los confirma VENTAS; "VENTAS" (o ausente, el caso viejo
+// de SeneAdmin) = los confirma SeneAdmin. Los de error NO se pierden
+// (A12): quedan pendientes y se re-entregan tras una espera creciente;
+// solo tras 10 intentos fallidos pasan a 'error' terminal. Un tipo que
+// quien confirma no entiende (de una versión futura) nunca va a error
+// terminal: queda pendiente con re-entrega en 1 h.
+async function syncAck(request, env, pre) {
+  const body = pre?.body;
+  if (!body || typeof body !== "object") {
     return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
   }
 
@@ -1113,11 +1484,24 @@ async function syncAck(request, env) {
 
   if (auth.error) return auth.error;
 
+  // A13: si la llamada trae firma, debe verificar; sin firma se acepta
+  // (modo transición).
+  const sig = await verifySyncSignature(request, env, pre.rawText, auth.business);
+  if (sig.error) return sig.error;
+
   const batch = typeof body.batch === "string" ? body.batch.trim() : "";
 
   if (typeof body.batch !== "string" || !Array.isArray(body.ok) || !Array.isArray(body.error)) {
     return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
   }
+
+  // B24: la dirección que se confirma. Sin direction se asume VENTAS
+  // (SeneAdmin confirmando, el comportamiento viejo). Un actor solo puede
+  // confirmar eventos de su propia dirección.
+  const ackDir = body.direction === "SENEADMIN" ? "SENEADMIN" : "VENTAS";
+  const dirFilter = ackDir === "SENEADMIN"
+    ? "direction='SENEADMIN'"
+    : "(direction='VENTAS' OR direction IS NULL)";
 
   const okIds = body.ok.filter(id => typeof id === "string" && id.length > 0);
   const errorIds = body.error.filter(id => typeof id === "string" && id.length > 0);
@@ -1125,10 +1509,11 @@ async function syncAck(request, env) {
   const ackedAt = nowIso();
   const acked = [];
   const errored = [];
+  const deferred = [];
 
   if (okIds.length > 0) {
     const results = await env.DB.batch(okIds.map(id => env.DB.prepare(
-      "UPDATE sync_events SET status='acked', acked_at=? WHERE installation_id=? AND event_id=? AND status='pending'"
+      "UPDATE sync_events SET status='acked', acked_at=? WHERE installation_id=? AND event_id=? AND status='pending' AND " + dirFilter
     ).bind(ackedAt, installationId, id)));
 
     results.forEach((r, i) => {
@@ -1136,28 +1521,57 @@ async function syncAck(request, env) {
     });
   }
 
-  // Los eventos que el receptor no pudo aplicar se marcan como error para
-  // que no se vuelvan a entregar en cada bajada (antes se ignoraban y el
-  // evento quedaba pendiente para siempre).
+  // A12: un error ya no es pérdida permanente. El evento queda pendiente
+  // y se re-entrega tras una espera creciente (1 min, 5 min, 15 min, 1 h,
+  // 6 h); solo tras 10 intentos fallidos pasa a 'error' terminal. Un tipo
+  // que quien confirma no entiende (de una versión futura) nunca va a
+  // error terminal: queda pendiente con re-entrega en 1 h, sin contar
+  // intento, hasta que una versión lo entienda.
   if (errorIds.length > 0) {
-    const results = await env.DB.batch(errorIds.map(id => env.DB.prepare(
-      "UPDATE sync_events SET status='error', acked_at=? WHERE installation_id=? AND event_id=? AND status='pending'"
-    ).bind(ackedAt, installationId, id)));
-
-    results.forEach((r, i) => {
-      if (r?.meta?.changes === 1) errored.push(errorIds[i]);
-    });
+    const typeRows = await env.DB.prepare(
+      "SELECT event_id, type, error_count FROM sync_events WHERE installation_id=? AND event_id IN (" + errorIds.map(() => "?").join(",") + ") AND status='pending' AND " + dirFilter
+    ).bind(installationId, ...errorIds).all();
+    const byId = new Map((typeRows?.results || []).map(r => [r.event_id, r]));
+    const understood = ackDir === "SENEADMIN" ? SYNC_SENEADMIN_TYPES : SYNC_VENTAS_TYPES;
+    const updates = [];
+    const meta = [];
+    for (const id of errorIds) {
+      const row = byId.get(id);
+      if (!row) continue;
+      const count = (Number(row.error_count) || 0) + 1;
+      if (!understood.has(row.type)) {
+        updates.push(env.DB.prepare(
+          "UPDATE sync_events SET retry_at=? WHERE installation_id=? AND event_id=? AND status='pending' AND " + dirFilter
+        ).bind(retryAtIso(3600), installationId, id));
+        meta.push({ id, kind: "deferred" });
+      } else if (count >= SYNC_ACK_MAX_ATTEMPTS) {
+        updates.push(env.DB.prepare(
+          "UPDATE sync_events SET status='error', acked_at=?, error_count=? WHERE installation_id=? AND event_id=? AND status='pending' AND " + dirFilter
+        ).bind(ackedAt, count, installationId, id));
+        meta.push({ id, kind: "errored" });
+      } else {
+        updates.push(env.DB.prepare(
+          "UPDATE sync_events SET error_count=?, retry_at=? WHERE installation_id=? AND event_id=? AND status='pending' AND " + dirFilter
+        ).bind(count, retryAtIso(retryDelaySeconds(count)), installationId, id));
+        meta.push({ id, kind: "deferred" });
+      }
+    }
+    if (updates.length > 0) {
+      const results = await env.DB.batch(updates);
+      results.forEach((r, i) => {
+        if (r?.meta?.changes === 1) {
+          if (meta[i].kind === "errored") errored.push(meta[i].id);
+          else deferred.push(meta[i].id);
+        }
+      });
+    }
   }
 
-  // Si quien confirma indica su dirección (VENTAS lo hace con
-  // direction:"SENEADMIN"), el conteo solo cubre esa dirección.
-  const ackDir = typeof body.direction === "string" && body.direction === "SENEADMIN" ? "SENEADMIN" : null;
   const pendingRow = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM sync_events WHERE installation_id=? AND status='pending'" +
-    (ackDir === "SENEADMIN" ? " AND direction='SENEADMIN'" : "")
+    "SELECT COUNT(*) AS n FROM sync_events WHERE installation_id=? AND status='pending' AND " + dirFilter
   ).bind(installationId).first();
 
-  return json({ ok: true, batch, acked, errored, still_pending: Number(pendingRow?.n) || 0 });
+  return json({ ok: true, batch, acked, errored, deferred, still_pending: Number(pendingRow?.n) || 0, direction: ackDir, signed: sig.signed });
 }
 
 // ---------------------------------------------------------------------------
@@ -1190,17 +1604,16 @@ const FCM_TOKEN_URL = "https://oauth2.googleapis.com/token";
 let fcmAccess = null; // { token, expiresAtMs }
 
 // POST /sync/register-push { installation_id, fcm_token, app? }
+// A13: una llamada firmada demuestra posesión de la clave de la
+// instalación; sin firma se acepta (modo transición).
 // Guarda (o reemplaza) el token FCM de esa instalación para esa app
 // (app: "SENEADMIN" por omisión — la app vieja no lo manda — o "VENTAS").
 // Cada app tiene su propio token: el de VENTAS vive en push_tokens_ventas
 // para no pisar el de SeneAdmin (comparten installation_id).
-// Responde { ok: true }.
-async function syncRegisterPush(request, env) {
-  let body;
-
-  try {
-    body = await request.json();
-  } catch {
+// Responde { ok: true, signed }.
+async function syncRegisterPush(request, env, pre) {
+  const body = pre?.body;
+  if (!body || typeof body !== "object") {
     return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
   }
 
@@ -1220,6 +1633,11 @@ async function syncRegisterPush(request, env) {
 
   if (auth.error) return auth.error;
 
+  // A13: una llamada firmada demuestra posesión de la clave de la
+  // instalación; sin firma se acepta (modo transición).
+  const sig = await verifySyncSignature(request, env, pre.rawText, auth.business);
+  if (sig.error) return sig.error;
+
   if (app === "VENTAS") {
     await env.DB.prepare(
       "INSERT INTO push_tokens_ventas (installation_id, fcm_token, updated_at) VALUES (?,?,?) ON CONFLICT(installation_id) DO UPDATE SET fcm_token=excluded.fcm_token, updated_at=excluded.updated_at"
@@ -1230,7 +1648,7 @@ async function syncRegisterPush(request, env) {
     ).bind(installationId, fcmToken, nowIso()).run();
   }
 
-  return json({ ok: true });
+  return json({ ok: true, signed: sig.signed });
 }
 
 // Convierte una clave privada PEM (PKCS8) a bytes.
@@ -1371,15 +1789,18 @@ async function notifyVentasSync(env, installationId, batch) {
   }
 }
 
-// POST /sync/status { installation_id }
-// Para que VENTAS se entere de lo confirmado por SeneAdmin:
-// { ok, acked: [hasta 500 IDs más recientes], pending_count }.
-async function syncStatus(request, env) {
-  let body;
-
-  try {
-    body = await request.json();
-  } catch {
+// POST /sync/status { installation_id, since?, since_id?, limit? }
+// Para que VENTAS se entere de lo confirmado por SeneAdmin.
+// Sin `since` (llamada vieja): los 500 confirmados más recientes, como
+// antes, más has_more y acked_total. Con `since` (marca de agua ISO de
+// acked_at + since_id de desempate): paginación por fecha de confirmación
+// (A11) — devuelve los confirmados posteriores a la marca, en orden
+// ascendente, hasta `limit` (por defecto 500, máximo 5000), con has_more
+// y next_since/next_since_id para seguir. Así la cola local se vacía
+// aunque haya más de 500 confirmados entre dos consultas.
+async function syncStatus(request, env, pre) {
+  const body = pre?.body;
+  if (!body || typeof body !== "object") {
     return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
   }
 
@@ -1390,21 +1811,74 @@ async function syncStatus(request, env) {
 
   await ensureSyncTables(env.DB);
 
+  // A13: si la llamada trae firma, debe verificar; sin firma se acepta
+  // (modo transición).
+  const sig = await verifySyncSignature(request, env, pre.rawText, auth.business);
+  if (sig.error) return sig.error;
+
   // Solo la dirección VENTAS→SeneAdmin: VENTAS pregunta aquí por sus
   // propios envíos; los eventos inversos confirmados por VENTAS no
   // deben aparecer como confirmados de su cola local.
-  const ackedRows = await env.DB.prepare(
-    "SELECT event_id FROM sync_events WHERE installation_id=? AND status='acked' AND (direction='VENTAS' OR direction IS NULL) ORDER BY acked_at DESC LIMIT 500"
-  ).bind(installationId).all();
+  const dirFilter = "(direction='VENTAS' OR direction IS NULL)";
+
+  const totalRow = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM sync_events WHERE installation_id=? AND status='acked' AND " + dirFilter
+  ).bind(installationId).first();
+  const ackedTotal = Number(totalRow?.n) || 0;
 
   const pendingRow = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM sync_events WHERE installation_id=? AND status='pending' AND (direction='VENTAS' OR direction IS NULL)"
+    "SELECT COUNT(*) AS n FROM sync_events WHERE installation_id=? AND status='pending' AND " + dirFilter
   ).bind(installationId).first();
 
+  const since = typeof body.since === "string" ? body.since.trim() : "";
+  const sinceMs = since ? Date.parse(since) : NaN;
+
+  if (!Number.isNaN(sinceMs)) {
+    // Modo marca de agua (A11): confirmados posteriores a (since,
+    // since_id), en orden ascendente, hasta `limit` (por defecto 500,
+    // máximo 5000). El cliente repite con next_since/next_since_id
+    // hasta has_more=false; así la cola local se vacía aunque haya
+    // más de 500 confirmados entre dos consultas.
+    let limit = Number(body.limit);
+    if (!Number.isSafeInteger(limit) || limit < 1) limit = 500;
+    if (limit > 5000) limit = 5000;
+    const sinceId = typeof body.since_id === "string" ? body.since_id : "";
+    const rows = await env.DB.prepare(
+      "SELECT event_id, acked_at FROM sync_events WHERE installation_id=? AND status='acked' AND " + dirFilter +
+      " AND (acked_at>? OR (acked_at=? AND event_id>?)) ORDER BY acked_at ASC, event_id ASC LIMIT ?"
+    ).bind(installationId, since, since, sinceId, limit + 1).all();
+    const found = rows?.results || [];
+    const hasMore = found.length > limit;
+    const page = hasMore ? found.slice(0, limit) : found;
+    const last = page.length > 0 ? page[page.length - 1] : null;
+    return json({
+      ok: true,
+      acked: page.map(r => r.event_id),
+      pending_count: Number(pendingRow?.n) || 0,
+      acked_total: ackedTotal,
+      has_more: hasMore,
+      next_since: hasMore && last ? last.acked_at : null,
+      next_since_id: hasMore && last ? last.event_id : null,
+      signed: sig.signed
+    });
+  }
+
+  // Modo viejo (sin marca de agua): los 500 confirmados más recientes,
+  // como antes, más has_more y acked_total para detectar el tope.
+  const ackedRows = await env.DB.prepare(
+    "SELECT event_id FROM sync_events WHERE installation_id=? AND status='acked' AND " + dirFilter + " ORDER BY acked_at DESC LIMIT 500"
+  ).bind(installationId).all();
+
+  const acked = (ackedRows?.results || []).map(r => r.event_id);
   return json({
     ok: true,
-    acked: (ackedRows?.results || []).map(r => r.event_id),
-    pending_count: Number(pendingRow?.n) || 0
+    acked,
+    pending_count: Number(pendingRow?.n) || 0,
+    acked_total: ackedTotal,
+    has_more: ackedTotal > acked.length,
+    next_since: null,
+    next_since_id: null,
+    signed: sig.signed
   });
 }
 
@@ -1437,12 +1911,21 @@ export default {
       if (request.method === "POST" && url.pathname === "/account/recovery/complete") return await completeAccountRecovery(request, env);
       if (request.method === "POST" && url.pathname === "/account/device/transfer") return await transferAccountDevice(request, env);
       if (request.method === "POST" && url.pathname === "/subscription/status") return await subscriptionStatus(request, env);
-      if (request.method === "POST" && url.pathname === "/sync/upload") return await syncUpload(request, env);
-      if (request.method === "POST" && url.pathname === "/sync/register-push") return await syncRegisterPush(request, env);
-      if (request.method === "POST" && url.pathname === "/sync/pending") return await syncPending(request, env);
-      if (request.method === "POST" && url.pathname === "/sync/pending-ventas") return await syncPending(request, env, "SENEADMIN");
-      if (request.method === "POST" && url.pathname === "/sync/ack") return await syncAck(request, env);
-      if (request.method === "POST" && url.pathname === "/sync/status") return await syncStatus(request, env);
+      if (request.method === "POST" && url.pathname.startsWith("/sync/")) {
+        // Las rutas /sync/* comparten el cuerpo crudo: la firma A13 se
+        // verifica sobre los bytes tal cual llegaron, así que el cuerpo
+        // se lee una sola vez aquí y se pasa ya interpretado (pre).
+        const rawText = await request.text();
+        let parsedBody = null;
+        try { parsedBody = JSON.parse(rawText); } catch { parsedBody = null; }
+        const pre = { rawText, body: parsedBody };
+        if (url.pathname === "/sync/upload") return await syncUpload(request, env, pre);
+        if (url.pathname === "/sync/register-push") return await syncRegisterPush(request, env, pre);
+        if (url.pathname === "/sync/pending") return await syncPending(request, env, "VENTAS", pre);
+        if (url.pathname === "/sync/pending-ventas") return await syncPending(request, env, "SENEADMIN", pre);
+        if (url.pathname === "/sync/ack") return await syncAck(request, env, pre);
+        if (url.pathname === "/sync/status") return await syncStatus(request, env, pre);
+      }
       return json({ ok: false, error: "RUTA_NO_ENCONTRADA" }, 404);
     } catch (error) {
       return json({ ok: false, error: "ERROR_INTERNO" }, 500);
