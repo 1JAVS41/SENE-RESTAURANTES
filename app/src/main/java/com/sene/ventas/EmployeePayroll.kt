@@ -606,6 +606,58 @@ object EmployeePayroll {
         if(key>=weekStart&&key<=weekEnd)return null
         return nowMillis to periodKey(nowMillis,payDay)
     }
+    // ---- Nómina pendiente de pago (dueño 2026-12-06) ----
+    // Una semana cerrada no se paga sola: la nómina queda PENDIENTE DE
+    // PAGO hasta que el patrón confirma el pago. El cierre del ciclo el
+    // sábado a medianoche NO pone la nómina en ceros ni la marca
+    // pagada: la nómina pendiente sigue visible y se puede pagar en la
+    // semana nueva. Solo la confirmación real del pago la marca PAGADA.
+    // Como el neto se calcula al momento y no hay un registro de nómina
+    // guardado, se anota aquí el periodo (fecha del sábado que cierra
+    // la semana) de cada nómina ya pagada, por trabajador. Sin este
+    // apunte VENTAS no sabría si una semana pasada ya se pagó o sigue
+    // pendiente. El apunte no toca los montos: el devengado, el tope
+    // del 50% y que nada se arrastre a la siguiente semana no cambian.
+    private const val PAID_PAYROLL_PERIODS="paid_payroll_periods"
+    fun paidPayrollPeriods(c:Context,employeeId:String):Set<String>{
+        val raw=prefs(c).getString(PAID_PAYROLL_PERIODS,"{}")?:"{}"
+        return try{val all=JSONObject(raw);val arr=all.optJSONArray(employeeId)?:return emptySet();(0 until arr.length()).mapNotNull{arr.optString(it).takeIf{it.isNotBlank()}}.toSet()}catch(_:Exception){emptySet()}
+    }
+    @Synchronized fun markPayrollPaid(c:Context,employeeId:String,periodKey:String):Boolean{
+        if(employeeId.isBlank()||periodKey.isBlank())return false
+        val raw=prefs(c).getString(PAID_PAYROLL_PERIODS,"{}")?:"{}"
+        val all=try{JSONObject(raw)}catch(_:Exception){JSONObject()}
+        val arr=all.optJSONArray(employeeId)?:JSONArray()
+        if((0 until arr.length()).any{arr.optString(it)==periodKey})return true
+        arr.put(periodKey);all.put(employeeId,arr)
+        return prefs(c).edit().putString(PAID_PAYROLL_PERIODS,all.toString()).commit()
+    }
+    data class PendingPayroll(val periodKey:String,val settleTs:Long,val breakdown:NetBreakdown)
+    /**
+     * Nóminas pendientes de pago: semanas ya cerradas (su sábado ya
+     * pasó) con neto mayor que cero y que todavía no se han pagado.
+     * La semana en curso NO sale aquí (todavía se está trabajando);
+     * solo semanas cerradas. Ordenadas de la más vieja a la más
+     * reciente: se paga primero la más vieja. Se revisan hasta 8
+     * semanas atrás. El neto se calcula con la semana completa (el
+     * sábado hasta las 23:59), igual que el de la semana en curso.
+     */
+    fun pendingPayrolls(c:Context,employeeId:String,ts:Long=System.currentTimeMillis()):List<PendingPayroll>{
+        val cfg=config(c,employeeId)?:return emptyList()
+        val paid=paidPayrollPeriods(c,employeeId)
+        val out=ArrayList<PendingPayroll>()
+        var weekEnd=payrollWeekEndMillis(ts,cfg.payDay)-7*24*3600*1000L
+        repeat(8){
+            val key=dateKey(weekEnd)
+            if(key !in paid){
+                val settleTs=weekEnd+86399999L
+                val net=payrollNet(c,employeeId,settleTs)
+                if(net!=null&&net.netCents>0L)out.add(PendingPayroll(key,settleTs,net))
+            }
+            weekEnd-=7*24*3600*1000L
+        }
+        return out.sortedBy{it.periodKey}
+    }
     /**
      * Cierra la semana al pagar (dueño 2026-12-01): marca liquidados
      * los préstamos y consumos AUTORIZADOS de la semana y NADA pasa a la siguiente
@@ -630,6 +682,10 @@ object EmployeePayroll {
         val weekStartKey=dateKey(weekStart);val weekEndKey=dateKey(weekEnd)
         val updated=all.map{if(it.employeeId==employeeId&&!it.settled&&(it.type==TYPE_LOAN||it.type==TYPE_CONSUMPTION)&&it.status==STATUS_APPROVED&&dateKey(it.timestamp)>=weekStartKey&&dateKey(it.timestamp)<=weekEndKey)it.copy(settled=true)else it}
         if(!saveEntries(c,updated))return null
+        // Se anota el periodo como pagado (dueño 2026-12-06): solo así
+        // la semana deja de aparecer como pendiente de pago. El periodo
+        // es el sábado que cierra la semana.
+        markPayrollPaid(c,employeeId,payrollWeekEndKey(ts,cfg.payDay))
         return breakdown
     }
     fun entriesForCurrentPeriod(c:Context,employeeId:String=activeId(c),ts:Long=System.currentTimeMillis()):List<Entry>{

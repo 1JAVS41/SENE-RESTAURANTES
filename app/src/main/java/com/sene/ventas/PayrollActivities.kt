@@ -162,6 +162,14 @@ class PayrollEmployeeActivity:FragmentActivity(){
   if(cfg==null){root.addView(payText("El patrón aún no configuró tu sueldo y días laborables."));payShow(root);return}
   val netPay=EmployeePayroll.payrollNet(this,employeeId)
   if(netPay==null){payShow(root);return}
+  // Nómina pendiente de pago de semanas cerradas (dueño 2026-12-06):
+  // al cerrar el ciclo el sábado a medianoche la nómina no se pone
+  // en ceros ni se marca pagada: sigue aquí con su monto hasta que el
+  // patrón confirme el pago. La semana en curso se muestra aparte,
+  // abajo, como siempre.
+  EmployeePayroll.pendingPayrolls(this,employeeId).forEach{pend->
+   root.addView(payText("NÓMINA PENDIENTE DE PAGO\nPeriodo terminado el "+pend.periodKey+"\nSueldo ganado: "+EmployeePayroll.money(pend.breakdown.grossCents)+"\nDescuentos: "+EmployeePayroll.money(pend.breakdown.absenceCents+pend.breakdown.earlyExitCents+pend.breakdown.loanCents+pend.breakdown.consumptionCents)+"\nTOTAL PENDIENTE: "+EmployeePayroll.money(pend.breakdown.netCents)+"\nEl patrón aún no confirma el pago.",20f,true))
+  }
   val abs=netPay.absenceCount;val absenceDeduction=netPay.absenceCents
   val earlyMinutes=netPay.earlyExitMinutes;val earlyDeduction=netPay.earlyExitCents
   val consumption=netPay.consumptionCents;val loans=netPay.loanCents;val net=netPay.netCents
@@ -326,9 +334,18 @@ class PayrollAdminActivity:FragmentActivity(){
    val notDiscounted=netPay.loanRawCents+netPay.consumptionRawCents-netPay.loanCents-netPay.consumptionCents
    if(notDiscounted>0L)root.addView(payText("LO QUE NO CUPO EN EL TOPE: "+EmployeePayroll.money(notDiscounted)+"\nNo se descuenta y no pasa a la siguiente semana.",17f,true))
    root.addView(payText("LÍMITE DEL 50% (DE LO GANADO)\nGanado en el periodo: "+EmployeePayroll.money(cap.earnedCents)+"\nComprometido: "+EmployeePayroll.money(cap.committedCents)+"\nDisponible: "+EmployeePayroll.money(cap.availableCents)))
+   // Nóminas pendientes de pago de semanas cerradas (dueño
+   // 2026-12-06): no se ponen en ceros al cerrar el ciclo, siguen
+   // aquí con su monto hasta que se confirme el pago.
+   val pendingPayrolls=EmployeePayroll.pendingPayrolls(this,selectedId)
+   pendingPayrolls.forEach{pend->
+    root.addView(payText("NÓMINA PENDIENTE DE PAGO · Periodo terminado el "+pend.periodKey+"\nSueldo ganado: "+EmployeePayroll.money(pend.breakdown.grossCents)+"\nDescuentos: "+EmployeePayroll.money(pend.breakdown.absenceCents+pend.breakdown.earlyExitCents+pend.breakdown.loanCents+pend.breakdown.consumptionCents)+"\nTOTAL PENDIENTE: "+EmployeePayroll.money(pend.breakdown.netCents)+"\nTodavía no se confirma el pago.",18f,true))
+   }
    root.addView(payText("HISTORIAL COMPLETO",17f,true))
    EmployeePayroll.entries(this,selectedId).sortedByDescending{it.timestamp}.forEach{e->root.addView(payText(SimpleDateFormat("dd/MM/yyyy HH:mm",Locale("es","MX")).format(Date(e.timestamp))+" · "+e.periodKey+"\n"+(if(e.type==EmployeePayroll.TYPE_LOAN)"PRÉSTAMO" else "CONSUMO")+" · "+(e.reason.ifBlank{e.description})+" · "+EmployeePayroll.money(e.amountCents)+"\n"+EmployeePayroll.entryStateText(e)))}
-   root.addView(payButton("CONFIRMAR PAGO Y CERRAR PERIODO"){AlertDialog.Builder(this).setTitle("CONFIRMAR PAGO").setMessage("¿Ya se pagó a "+profile.name+"? Se marcarán como liquidados los consumos y préstamos autorizados de este periodo. Los préstamos y consumos en espera no se liquidan.").setPositiveButton("SÍ, YA SE PAGÓ"){_,_->val paid=EmployeePayroll.settlePayroll(this,selectedId);if(paid!=null){val period=EmployeePayroll.payrollWeekEndKey(System.currentTimeMillis(),cfg.payDay);SeneSync.emitPayroll(this,selectedId,period,paid.netCents);Toast.makeText(this,"Periodo liquidado.",Toast.LENGTH_LONG).show()}}.setNegativeButton("CANCELAR",null).show()})
+   val pendingToPay=pendingPayrolls.firstOrNull()
+   val payPeriodText=if(pendingToPay!=null)"\nPeriodo: "+pendingToPay.periodKey+"\nTotal: "+EmployeePayroll.money(pendingToPay.breakdown.netCents) else ""
+   root.addView(payButton("CONFIRMAR PAGO Y CERRAR PERIODO"){AlertDialog.Builder(this).setTitle("CONFIRMAR PAGO").setMessage("¿Ya se pagó a "+profile.name+"?"+payPeriodText+"\nSe marcarán como liquidados los consumos y préstamos autorizados de este periodo. Los préstamos y consumos en espera no se liquidan.").setPositiveButton("SÍ, YA SE PAGÓ"){_,_->val settleTs=pendingToPay?.settleTs?:System.currentTimeMillis();val paid=EmployeePayroll.settlePayroll(this,selectedId,settleTs);if(paid!=null){val period=EmployeePayroll.payrollWeekEndKey(settleTs,cfg.payDay);SeneSync.emitPayroll(this,selectedId,period,paid.netCents);Toast.makeText(this,"Periodo liquidado.",Toast.LENGTH_LONG).show()}}.setNegativeButton("CANCELAR",null).show()})
    }
   }
  }
