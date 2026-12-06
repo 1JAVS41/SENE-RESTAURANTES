@@ -1,5 +1,6 @@
 #!/bin/bash
 # Build de la página de descarga de SENE (Cloudflare Pages).
+# actualizacion 2026-12-05 22:36 CST (reintento pagina)
 # Descarga las dos APK y el video desde los enlaces públicos de Muse,
 # verifica que sean los archivos correctos por tamaño y por hash, crea
 # UN ZIP con las dos APK y deja las dos APK sueltas junto con la página
