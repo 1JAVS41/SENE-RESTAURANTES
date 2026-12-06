@@ -22,6 +22,8 @@ h1 .hl{color:#2e5d43}
 .btn.small{font-size:17px;padding:12px 26px}
 .btn.ghost{background:#fff;color:#1a2b3c;border:1px solid #b9c6cf}
 .sep-row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:12px}
+.sep-item{display:flex;flex-direction:column;align-items:center}
+.version{margin:6px 0 0;font-size:13px;color:#6b7a83}
 .sep-note{margin-top:16px;font-size:15px;color:#6b7a83}
 .btnbar{position:fixed;left:0;right:0;bottom:0;z-index:50;background:#fff;padding:10px 12px calc(10px + env(safe-area-inset-bottom));text-align:center;border-top:1px solid #dde3e7;box-shadow:0 -2px 12px rgba(0,0,0,.06)}
 .btnbar .btn{display:block;max-width:480px;margin:0 auto}
@@ -82,8 +84,14 @@ footer .small{font-size:14px}
   <p class="small">La descarga incluye SENE VENTAS y SeneAdmin.</p>
   <p class="sep-note">O descarga por separado:</p>
   <div class="sep-row">
-    <a class="btn small ghost" href="SENE-VENTAS.apk" download>SENE VENTAS</a>
-    <a class="btn small ghost" href="SENE-ADMIN.apk" download>SeneAdmin</a>
+    <div class="sep-item">
+      <a class="btn small ghost" href="SENE-VENTAS.apk" download>SENE VENTAS</a>
+      <p class="version">Versión __VENTAS_VERSION__</p>
+    </div>
+    <div class="sep-item">
+      <a class="btn small ghost" href="SENE-ADMIN.apk" download>SeneAdmin</a>
+      <p class="version">Versión __ADMIN_VERSION__</p>
+    </div>
   </div>
 </header>
 <section>
