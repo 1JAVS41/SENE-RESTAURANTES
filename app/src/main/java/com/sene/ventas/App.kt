@@ -825,21 +825,85 @@ class MainActivity:FragmentActivity(){
   }catch(_:Exception){}
   return null
  }
- private fun printReceiptIfConfigured(ticketId:String,total:Double,items:List<JSONObject>){
+ // Tickets pendientes de imprimir: si la impresora no está conectada cuando se
+ // manda a imprimir un ticket, el ticket se guarda aquí y se imprime solo
+ // cuando la impresora se conecte, o con el botón IMPRIMIR TICKETS PENDIENTES.
+ private fun savePendingTicket(ticketId:String,total:Double,items:List<JSONObject>){
   val prefs=getSharedPreferences("sene_ventas_local",0)
-  val address=prefs.getString("printer_address",null)?:return
-  if(prefs.getString("printer_kind",null)=="ble"){printBleReceipt(ticketId,total,items);return}
+  try{
+   val arr=JSONArray(prefs.getString("pending_tickets","[]")?:"[]")
+   for(i in 0 until arr.length()){if(arr.optJSONObject(i)?.optString("ticketId")==ticketId)return}
+   val itemsArr=JSONArray()
+   for(it in items)itemsArr.put(it)
+   arr.put(JSONObject().put("ticketId",ticketId).put("total",total).put("items",itemsArr))
+   prefs.edit().putString("pending_tickets",arr.toString()).apply()
+  }catch(_:Exception){}
+ }
+ private fun loadPendingTickets():ArrayList<Triple<String,Double,List<JSONObject>>>{
+  val out=ArrayList<Triple<String,Double,List<JSONObject>>>()
+  try{
+   val arr=JSONArray(getSharedPreferences("sene_ventas_local",0).getString("pending_tickets","[]")?:"[]")
+   for(i in 0 until arr.length()){
+    val o=arr.optJSONObject(i)?:continue
+    val itemsArr=o.optJSONArray("items")?:JSONArray()
+    val items=ArrayList<JSONObject>()
+    for(j in 0 until itemsArr.length()){itemsArr.optJSONObject(j)?.let{items.add(it)}}
+    out.add(Triple(o.optString("ticketId"),o.optDouble("total"),items))
+   }
+  }catch(_:Exception){}
+  return out
+ }
+ private fun removePendingTicket(ticketId:String){
+  val prefs=getSharedPreferences("sene_ventas_local",0)
+  try{
+   val arr=JSONArray(prefs.getString("pending_tickets","[]")?:"[]")
+   val kept=JSONArray()
+   for(i in 0 until arr.length()){
+    val o=arr.optJSONObject(i)?:continue
+    if(o.optString("ticketId")!=ticketId)kept.put(o)
+   }
+   prefs.edit().putString("pending_tickets",kept.toString()).apply()
+  }catch(_:Exception){}
+ }
+ private fun pendingTicketCount():Int{
+  return try{JSONArray(getSharedPreferences("sene_ventas_local",0).getString("pending_tickets","[]")?:"[]").length()}catch(_:Exception){0}
+ }
+ private fun printPendingTickets(){
+  if(getSharedPreferences("sene_ventas_local",0).getString("printer_address",null).isNullOrBlank()){runOnUiThread{msg("Primero selecciona y conecta una impresora compatible")};return}
+  val tickets=loadPendingTickets()
+  if(tickets.isEmpty())return
+  printPendingNext(tickets,0)
+ }
+ private fun printPendingNext(tickets:List<Triple<String,Double,List<JSONObject>>>,index:Int){
+  if(index>=tickets.size)return
+  val t=tickets[index]
+  printReceiptIfConfigured(t.first,t.second,t.third,fromQueue=true){ok->
+   if(ok){removePendingTicket(t.first);printPendingNext(tickets,index+1)}
+  }
+ }
+ // No se pudo imprimir: el ticket queda guardado para imprimirlo cuando la
+ // impresora se conecte. Si ya venía de la lista de pendientes, no se duplica.
+ private fun failPrint(ticketId:String,total:Double,items:List<JSONObject>,fromQueue:Boolean){
+  if(!fromQueue)savePendingTicket(ticketId,total,items)
+  runOnUiThread{msg("No se pudo imprimir. El ticket quedó guardado y se imprimirá cuando la impresora se conecte.")}
+ }
+ private fun printReceiptIfConfigured(ticketId:String,total:Double,items:List<JSONObject>,fromQueue:Boolean=false,onDone:((Boolean)->Unit)?=null){
+  val prefs=getSharedPreferences("sene_ventas_local",0)
+  val address=prefs.getString("printer_address",null)?:run{onDone?.invoke(false);return}
+  if(prefs.getString("printer_kind",null)=="ble"){printBleReceipt(ticketId,total,items,fromQueue,onDone);return}
   val isFunprint=isFunprintName(prefs.getString("printer_name",null))
-  if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)return
+  if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){onDone?.invoke(false);return}
   Thread{
    var socket:BluetoothSocket?=printerSocket
    try{
     if(socket==null||!socket.isConnected){
-     val adapter=BluetoothAdapter.getDefaultAdapter()?:return@Thread
-     val connected=openPrinterSocket(adapter.getRemoteDevice(address))?:return@Thread
+     val adapter=BluetoothAdapter.getDefaultAdapter()
+     val connected=if(adapter==null)null else openPrinterSocket(adapter.getRemoteDevice(address))
+     if(connected==null){failPrint(ticketId,total,items,fromQueue);onDone?.invoke(false);return@Thread}
      socket=connected;printerSocket=connected
     }
-    val activeSocket=socket?:return@Thread
+    val activeSocket=socket
+    if(activeSocket==null){failPrint(ticketId,total,items,fromQueue);onDone?.invoke(false);return@Thread}
     val out=java.io.ByteArrayOutputStream()
     out.write(byteArrayOf(0x1B,0x40))
     out.write("SENE VENTAS\nCOMPROBANTE DE VENTA\n".toByteArray(Charsets.UTF_8))
@@ -867,8 +931,10 @@ class MainActivity:FragmentActivity(){
     out.write("\n\n\n".toByteArray(Charsets.UTF_8))
     out.write(byteArrayOf(0x1D,0x56,0x00))
     activeSocket.outputStream.write(out.toByteArray());activeSocket.outputStream.flush()
+    removePendingTicket(ticketId)
     runOnUiThread{msg("Ticket enviado a la impresora Bluetooth")}
-   }catch(e:Exception){try{socket?.close()}catch(_:Exception){};printerSocket=null;runOnUiThread{msg("Venta guardada. No se pudo imprimir; revisa la conexión de la impresora.")}}
+    onDone?.invoke(true)
+   }catch(e:Exception){try{socket?.close()}catch(_:Exception){};printerSocket=null;failPrint(ticketId,total,items,fromQueue);onDone?.invoke(false)}
   }.start()
  }
  private fun buildBleTicketLines(ticketId:String,total:Double,items:List<JSONObject>):List<String>{
@@ -883,16 +949,17 @@ class MainActivity:FragmentActivity(){
   lines.add("");lines.add("TOTAL: "+Store.money(total));lines.add("ESCANEA PARA CORREGIR ESTA VENTA")
   return lines
  }
- private fun printBleReceipt(ticketId:String,total:Double,items:List<JSONObject>){
+ private fun printBleReceipt(ticketId:String,total:Double,items:List<JSONObject>,fromQueue:Boolean=false,onDone:((Boolean)->Unit)?=null){
   val prefs=getSharedPreferences("sene_ventas_local",0)
-  val address=prefs.getString("printer_address",null)?:return
-  if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)return
+  val address=prefs.getString("printer_address",null)?:run{onDone?.invoke(false);return}
+  if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){onDone?.invoke(false);return}
   Thread{
    try{
     val bitmap=CatProtocol.renderTicketBitmap(buildBleTicketLines(ticketId,total,items),ticketId)
     val ok=printBleBitmapBlocking(address,bitmap)
-    runOnUiThread{if(ok)msg("Ticket enviado a la impresora Bluetooth") else msg("Venta guardada. No se pudo imprimir; revisa la conexión de la impresora.")}
-   }catch(e:Exception){runOnUiThread{msg("Venta guardada. No se pudo imprimir; revisa la conexión de la impresora.")}}
+    if(ok){removePendingTicket(ticketId);runOnUiThread{msg("Ticket enviado a la impresora Bluetooth")};onDone?.invoke(true)}
+    else{failPrint(ticketId,total,items,fromQueue);onDone?.invoke(false)}
+   }catch(e:Exception){failPrint(ticketId,total,items,fromQueue);onDone?.invoke(false)}
   }.start()
  }
  private fun printBleBitmapBlocking(address:String,bitmap:Bitmap):Boolean{
@@ -933,6 +1000,8 @@ class MainActivity:FragmentActivity(){
   panel.addView(button("BUSCAR IMPRESORAS VINCULADAS"){loadPairedPrinters(panel,status)})
   panel.addView(button("BUSCAR FUNPRINT POR BLUETOOTH"){scanBlePrinters(panel,status)})
   panel.addView(button("IMPRIMIR TICKET DE PRUEBA",false){printPrinterTest()})
+  val pendingCount=pendingTicketCount()
+  if(pendingCount>0)panel.addView(button("IMPRIMIR TICKETS PENDIENTES ("+pendingCount+")"){printPendingTickets()})
   panel.addView(button("DESVINCULAR DE SENE",false){
    printerSocket?.close();printerSocket=null
    blePrinter?.disconnect();blePrinter=null
@@ -1004,6 +1073,7 @@ class MainActivity:FragmentActivity(){
     blePrinter=printer
     getSharedPreferences("sene_ventas_local",0).edit().putString("printer_address",device.address).putString("printer_name",name).putString("printer_kind","ble").apply()
     runOnUiThread{status.text="IMPRESORA CONECTADA: "+name+" (Funprint)";msg("Impresora conectada. Ya puedes imprimir el ticket de prueba.")}
+    printPendingTickets()
    }catch(e:Exception){runOnUiThread{msg("No se pudo conectar a la Funprint. Enciéndela, acércala y vuelve a intentar.")}}
   }.start()
  }
@@ -1015,6 +1085,7 @@ class MainActivity:FragmentActivity(){
     val name=try{device.name?:device.address}catch(_:Exception){device.address}
     getSharedPreferences("sene_ventas_local",0).edit().putString("printer_address",device.address).putString("printer_name",name).apply()
     runOnUiThread{status.text="IMPRESORA CONECTADA: "+name;msg("Impresora conectada. Ya puedes imprimir el ticket de prueba.")}
+    printPendingTickets()
    }catch(e:Exception){
     runOnUiThread{msg("No se pudo conectar. Si es Funprint, cierra la app Fun Print y vuelve a intentar; verifica que no esté conectada a otro equipo.")}
    }
