@@ -60,7 +60,7 @@ import javax.crypto.spec.SecretKeySpec
  * pendiente y el próximo envío lo vuelve a intentar.
  * No hay botones nuevos ni cambios de pantalla.
  *
- * A13: cada llamada /sync/* se firma con HMAC-SHA-256 (postSigned):
+ * A13: cada llamada /sync/... se firma con HMAC-SHA-256 (postSigned):
  * la clave es el SHA-256 del código de activación guardado cifrado al
  * activar (ActivationApi.savedActivationCode, la misma clave que el
  * servidor guarda como activation_codes.code_hash). Sin código guardado
@@ -145,7 +145,7 @@ object SyncTransport {
         "$timestampSeconds\n$method\n$path\n$body"
 
     /**
-     * POST firmado a /sync/* (A13). Igual que ActivationApi.post (mismos
+     * POST firmado a /sync/... (A13). Igual que ActivationApi.post (mismos
      * tiempos de espera, mismo _http_status y misma _server_time en la
      * respuesta), pero con los encabezados X-Sene-Signature y
      * X-Sene-Timestamp.
