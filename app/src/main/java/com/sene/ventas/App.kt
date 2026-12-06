@@ -1422,20 +1422,52 @@ class MainActivity:FragmentActivity(){
   val startTs=shift.optLong("startTs",0L)
   var dayTotal=0.0;var shiftTotal=0.0
   var dayUnits=0;var shiftUnits=0
-  val dayTickets=mutableSetOf<Long>();val shiftTickets=mutableSetOf<Long>()
+  // Ventas netas por ticket: una corrección (eliminar o cambiar) no debe
+  // seguir contando como venta ni como piezas. El dinero ya es neto porque
+  // los renglones de corrección llevan subtotal negativo (la caja sí se
+  // revierte: SALE_DELETE resta el precio, y en un cambio el neto es la
+  // diferencia entre el nuevo y el original). Aquí se descuentan también
+  // las unidades y los tickets: un producto eliminado ya no cuenta, y un
+  // cambio por otro producto cuenta como una sola venta.
+  val netSubtotal=HashMap<String,Double>()
+  val netUnits=HashMap<String,Int>()
+  val ticketDay=HashMap<String,String>()
+  val ticketShiftTs=HashMap<String,Long>()
+  val correctedQty2=HashMap<String,Int>()
   for(i in 0 until all.length()){
-   val sale=all.optJSONObject(i)?:continue
-   val time=sale.optString("time")
-   val ts=sale.optLong("ts",0L)
-   val amount=sale.optDouble("subtotal",0.0)
-   val qty=sale.optInt("qty",1)
-   if(time.startsWith(today)){
-    dayTotal+=amount;dayUnits+=qty
-    dayTickets.add(if(ts>0L)ts else time.hashCode().toLong())
+   val x=all.optJSONObject(i)?:continue
+   val t=x.optString("type","SALE")
+   if(t=="SALE_DELETE"||t=="SALE_REPLACE_OLD"){
+    val key=x.optString("ticketId")+"|"+x.optString("sourceCode")
+    correctedQty2[key]=(correctedQty2[key]?:0)+x.optInt("qty",1)
    }
-   if(startTs>0L && ts>=startTs){
-    shiftTotal+=amount;shiftUnits+=qty
-    shiftTickets.add(if(ts>0L)ts else time.hashCode().toLong())
+  }
+  for(i in 0 until all.length()){
+   val x=all.optJSONObject(i)?:continue
+   val tid=x.optString("ticketId")
+   netSubtotal[tid]=(netSubtotal[tid]?:0.0)+x.optDouble("subtotal",0.0)
+   val t=x.optString("type","SALE")
+   when(t){
+    "SALE"->{
+     val key=tid+"|"+x.optString("code")
+     val remaining=x.optInt("qty",1)-(correctedQty2[key]?:0)
+     if(remaining>0)netUnits[tid]=(netUnits[tid]?:0)+remaining
+     if(!ticketDay.containsKey(tid))ticketDay[tid]=x.optString("time")
+     if(!ticketShiftTs.containsKey(tid))ticketShiftTs[tid]=x.optLong("ts",0L)
+    }
+    "SALE_REPLACE_NEW"->netUnits[tid]=(netUnits[tid]?:0)+x.optInt("qty",1)
+   }
+  }
+  val dayTickets=mutableSetOf<String>();val shiftTickets=mutableSetOf<String>()
+  for((tid,net) in netSubtotal){
+   val units=netUnits[tid]?:0
+   if(ticketDay[tid]?.startsWith(today)==true){
+    dayTotal+=net;dayUnits+=units
+    if(units>0)dayTickets.add(tid)
+   }
+   if(startTs>0L&&(ticketShiftTs[tid]?:0L)>=startTs){
+    shiftTotal+=net;shiftUnits+=units
+    if(units>0)shiftTickets.add(tid)
    }
   }
   val opening=shift.optDouble("cash",0.0)
