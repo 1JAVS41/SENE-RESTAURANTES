@@ -152,18 +152,22 @@ object SyncTransport {
             }
             val status = ActivationApi.post("/sync/status", JSONObject()
                 .put("installation_id", installationId))
-            if (status.optBoolean("ok") != true) {
-                return outcomeOf(true, "", false, false)
-            }
-            val result = parseStatusResponse(status)
-            if (result.acked.isNotEmpty()) {
-                val batch = extractBatch(packageText)
-                SeneSync.applyAck(context.applicationContext, buildAckText(batch, result.acked))
+            val statusOk = status.optBoolean("ok") == true
+            if (statusOk) {
+                val result = parseStatusResponse(status)
+                if (result.acked.isNotEmpty()) {
+                    val batch = extractBatch(packageText)
+                    SeneSync.applyAck(context.applicationContext, buildAckText(batch, result.acked))
+                }
             }
             // Camino inverso (punto 6): después de cada envío, bajar los
             // cambios de perfil de SeneAdmin. Best-effort: nunca bloquea
-            // el envío ni rompe la app si algo falla.
+            // el envío ni rompe la app si algo falla. Se hace SIEMPRE
+            // en este ciclo, aunque /sync/status haya fallado (B25):
+            // si no, un fallo de estado retrasaría también las
+            // decisiones y los perfiles que ya esperan abajo.
             try { pullReverseProfiles(context.applicationContext, installationId) } catch (_: Exception) { }
+            if (!statusOk) return outcomeOf(true, "", false, false)
             SendOutcome.SENT
         } catch (_: Exception) {
             outcomeOf(false, "", false, true)
@@ -172,19 +176,27 @@ object SyncTransport {
 
     /** Resultado de una bajada de cambios de SeneAdmin. `deferred` son
      * los eventos que quedaron en espera ("todavía no", por ejemplo
-     * una autorización que llegó sin caja suficiente): no van en OK
-     * ni en ERROR y el servidor los vuelve a mandar solos. */
-    data class ReversePull(val applied: Int, val errored: Int, val pulled: Boolean, val deferred: Int = 0)
+     * una autorización que llegó sin caja suficiente) y `pending` los
+     * inválidos o de tipo no esperado: ninguno va en OK ni en ERROR
+     * y el servidor los vuelve a mandar solos. `errored` ya no se
+     * usa (A12: nada se marca ERROR en el camino inverso) y se
+     * conserva en 0 por compatibilidad. */
+    data class ReversePull(val applied: Int, val errored: Int, val pulled: Boolean, val deferred: Int = 0, val pending: Int = 0)
 
     /**
      * Pide los cambios pendientes de SeneAdmin (POST /sync/pending-ventas),
-     * aplica cada TR, cada BT (baja de trabajador) y cada decisión PR
-     * o CO y confirma con POST /sync/ack (direction SENEADMIN).
-     * Best-effort: nunca lanza excepciones. Los eventos que no son TR,
-     * BT ni PR o CO de decisión, o que no se pudieron aplicar, van en
-     * ERROR para que el servidor no los vuelva a mandar (el servidor
-     * los marca y no los re-entrega). Un CO sin R no es una decisión:
-     * es la solicitud, que nunca debe bajar por este camino, y es ERROR.
+     * aplica cada TR, cada BT (baja de trabajador), cada NP (pago de
+     * nómina hecho en SeneAdmin) y cada decisión PR o CO y confirma con
+     * POST /sync/ack (direction SENEADMIN).
+     * Best-effort: nunca lanza excepciones.
+     *
+     * ERROR ya NO es terminal (A12): un tipo no esperado, o un TR/PR/CO/NP
+     * inválido, NO va en ERROR y NO se confirma: queda pendiente y el
+     * servidor lo vuelve a mandar solo en el próximo pull (o cuando este
+     * teléfono ya tenga la versión que lo entiende). Una decisión de
+     * préstamo/consumo que llegue antes de tiempo ya no se pierde. Un CO
+     * sin R no es una decisión: es la solicitud, que nunca debe bajar por
+     * este camino, y también queda pendiente, no en ERROR.
      *
      * Tercera salida, "todavía no" (decisión del dueño 2026-12-02
      * 00:56 CST): si al autorizar un préstamo la caja no alcanza, la
@@ -196,13 +208,45 @@ object SyncTransport {
      * consumo es producto, no dinero de caja, y su decisión nunca
      * queda en espera por caja.
      *
-     * OJO CON EL ORDEN: si SeneAdmin manda una decisión PR o CO antes
-     * de que este teléfono tenga esta versión, la decisión cae en
-     * ERROR y se pierde (el servidor no la vuelve a mandar). Por eso
-     * la APK con este cambio debe estar instalada ANTES de que
-     * SeneAdmin empiece a mandar decisiones.
+     * Bucle hasta vaciar (M26): se repite el pull mientras cada bajada
+     * aplique algo nuevo, hasta 10 pasadas por ciclo, para que más de
+     * 500 eventos inversos pendientes lleguen pronto en vez de tardar
+     * un ciclo de envío por cada tanda. Si una bajada no aplica nada
+     * nuevo (todo lo que queda está en espera o es desconocido), se
+     * para: volver a pedirlo en este mismo ciclo solo repetiría lo
+     * mismo. Esos eventos siguen pendientes en el servidor y vuelven
+     * a bajar en el próximo ciclo.
+     *
+     * El paquete inverso se rechaza entero si su installationId no es
+     * el de este teléfono (B23): nada se aplica y nada se confirma.
      */
     fun pullReverseProfiles(context: Context, installationId: String): ReversePull {
+        val appContext = context.applicationContext
+        var totalApplied = 0
+        var totalDeferred = 0
+        var totalPending = 0
+        var pulled = false
+        // M26: bucle de pulls hasta vaciar (con tope de seguridad).
+        for (pass in 0 until 10) {
+            val one = try {
+                pullReverseOnce(appContext, installationId)
+            } catch (_: Exception) {
+                break
+            }
+            if (!one.pulled) break
+            pulled = true
+            totalApplied += one.applied
+            totalDeferred += one.deferred
+            totalPending += one.pending
+            // Sin progreso en esta pasada, lo que queda está en espera
+            // o es desconocido: no repetirlo en este mismo ciclo.
+            if (one.applied == 0) break
+        }
+        return ReversePull(totalApplied, 0, pulled, totalDeferred, totalPending)
+    }
+
+    /** Una sola bajada de cambios de SeneAdmin (una pasada del bucle). */
+    private fun pullReverseOnce(context: Context, installationId: String): ReversePull {
         val appContext = context.applicationContext
         return try {
             val resp = ActivationApi.post("/sync/pending-ventas", JSONObject().put("installation_id", installationId))
@@ -211,19 +255,25 @@ object SyncTransport {
             if (packageText.isBlank()) return ReversePull(0, 0, false)
             val batch = resp.optString("batch", "")
             val pkg = SeneSyncCore.parseSyncPackage(packageText) ?: return ReversePull(0, 0, false)
+            // B23: el paquete es para otra instalación: rechazarlo
+            // entero, sin aplicar nada ni confirmar nada.
+            if (pkg.installationId != installationId) return ReversePull(0, 0, true)
             val ok = mutableListOf<String>()
-            val errors = mutableListOf<String>()
+            val pending = mutableListOf<String>()
             val deferred = mutableListOf<String>()
             for (fields in pkg.events) {
                 val id = fields["ID"] ?: ""
                 if (id.isBlank()) continue
-                // TR: cambio de perfil. BT: baja de trabajador. PR con R:
+                // TR: cambio de perfil. BT: baja de trabajador. NP:
+                // pago de nómina hecho en SeneAdmin. PR con R:
                 // decisión del patrón sobre un préstamo. CO con R:
                 // decisión del patrón sobre un consumo. Cualquier otro
-                // tipo es ERROR.
+                // tipo, o uno inválido, queda PENDIENTE (A12): no va
+                // en OK ni en ERROR y el servidor lo vuelve a mandar.
                 val applied = when (fields["T"]) {
                     SeneSyncCore.T_WORKER_PROFILE -> SeneSyncCore.applyReverseProfile(appContext, fields)
                     SeneSyncCore.T_WORKER_REMOVED -> SeneSyncCore.applyWorkerRemoval(appContext, fields)
+                    SeneSyncCore.T_PAYROLL -> SeneSyncCore.applyPayrollPayment(appContext, fields)
                     SeneSyncCore.T_LOAN -> SeneSyncCore.applyLoanDecision(appContext, fields)
                     SeneSyncCore.T_CONSUMPTION -> SeneSyncCore.applyConsumptionDecision(appContext, fields)
                     else -> SeneSyncCore.ReverseApply(false, "tipo no esperado en el camino inverso")
@@ -232,8 +282,8 @@ object SyncTransport {
                 // sobre un préstamo o un consumo, avisarle al trabajador
                 // una sola vez. Sale cuando VENTAS se entera por este
                 // camino (al mandar un reporte o al abrir MIS SOLICITUDES);
-                // no es push: VENTAS no tiene FCM. Si la decisión llega
-                // en espera por caja (defer), no se avisa: sigue pendiente.
+                // también llega por FCM con la app cerrada. Si la decisión
+                // llega en espera por caja (defer), no se avisa: sigue pendiente.
                 if (applied.ok) {
                     val decisionType = fields["T"]
                     if (decisionType == SeneSyncCore.T_LOAN || decisionType == SeneSyncCore.T_CONSUMPTION) {
@@ -244,25 +294,26 @@ object SyncTransport {
                         } catch (_: Exception) { }
                     }
                 }
-                // Tres salidas: aplicado (OK), error (ERROR) o
-                // "todavía no" (en ninguna lista: el servidor lo
-                // vuelve a mandar solo en el próximo pull).
-                if (applied.ok) ok.add(id) else if (applied.defer) deferred.add(id) else errors.add(id)
+                // Tres salidas: aplicado (OK), "todavía no" (en ninguna
+                // lista: el servidor lo vuelve a mandar solo en el
+                // próximo pull) o pendiente (tampoco en ninguna lista:
+                // inválido o desconocido, se reintenta después).
+                if (applied.ok) ok.add(id) else if (applied.defer) deferred.add(id) else pending.add(id)
             }
-            if ((ok.isNotEmpty() || errors.isNotEmpty()) && batch.isNotBlank()) {
+            if (ok.isNotEmpty() && batch.isNotBlank()) {
                 try {
                     ActivationApi.post("/sync/ack", JSONObject()
                         .put("installation_id", installationId)
                         .put("batch", batch)
                         .put("ok", JSONArray(ok))
-                        .put("error", JSONArray(errors))
+                        .put("error", JSONArray())
                         .put("direction", "SENEADMIN"))
                 } catch (_: Exception) {
                     // El ACK falló: los eventos siguen pendientes en el
                     // servidor y vuelven a bajar. Nada se pierde.
                 }
             }
-            ReversePull(ok.size, errors.size, true, deferred.size)
+            ReversePull(ok.size, 0, true, deferred.size, pending.size)
         } catch (_: Exception) {
             ReversePull(0, 0, false)
         }

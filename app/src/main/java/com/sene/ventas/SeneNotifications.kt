@@ -1,7 +1,9 @@
 package com.sene.ventas
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlarmManager
+import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -9,6 +11,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
+import android.util.Log
 import androidx.appcompat.app.AlertDialog
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -24,20 +28,21 @@ import org.json.JSONObject
  *  2. El patrón RECHAZÓ el préstamo o el consumo del trabajador.
  *  3. Ya es hora de cerrar el turno.
  *
- * Cómo llega cada uno (sin push nuevo, sin cambio en el servidor):
+ * Cómo llega cada uno (con FCM, que sí existe en VENTAS y funciona:
+ * el token se registra con SeneFcmService y el servidor avisa con
+ * type=sync; ver SeneFcmService y SyncTransport):
  *  - 1 y 2 salen cuando VENTAS se entera de la decisión por el camino
  *    inverso que ya existe (SyncTransport.pullReverseProfiles, después
- *    de mandar un reporte o al abrir MIS SOLICITUDES). VENTAS no tiene
- *    FCM ni registra token, así que el aviso NO puede llegar con la
- *    app cerrada: aparece cuando el trabajador abre la app o manda
- *    un reporte. Si el permiso de avisos aún no está dado, la decisión
+ *    de mandar un reporte o al abrir MIS SOLICITUDES) o por FCM con la
+ *    app cerrada. Si el permiso de avisos aún no está dado, la decisión
  *    queda guardada como pendiente y se muestra en cuanto se dé el
  *    permiso (ver flushPendingNotifications).
  *  - 3 se programa con AlarmManager cuando inicia el turno, para la
  *    hora de salida del turno (inicio + horas de jornada, HOR).
  *    Solo suena si hay un turno abierto; al cerrar el turno se
  *    cancela. Si el teléfono se reinicia, la alarma se vuelve a
- *    programar sola cuando se abre la app con el turno abierto.
+ *    programar sola con el receptor de arranque (BootReceiver) y
+ *    también cuando se abre la app con el turno abierto.
  *
  * Sin repeticiones: cada decisión se avisa una sola vez (por id de
  * solicitud y por aprobado/rechazado) y el cierre una sola vez por
@@ -45,8 +50,9 @@ import org.json.JSONObject
  */
 object SeneNotifications {
 
-    /** Código del permiso de avisos en MainActivity.onRequestPermissionsResult. */
-    const val NOTIFICATION_PERMISSION_REQUEST = 8202
+    /** Código del permiso de avisos en MainActivity.onRequestPermissionsResult.
+     * 8203: el 8202 es solo para el permiso Bluetooth (A15). */
+    const val NOTIFICATION_PERMISSION_REQUEST = 8203
 
     private const val CHANNEL_ID = "sene_avisos"
     private const val PREFS = "sene_notificaciones_v1"
@@ -70,20 +76,79 @@ object SeneNotifications {
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
-    /** Crea el canal de avisos (solo Android 8 en adelante; sin canal no suena nada). */
+    /** Crea el canal de avisos (solo Android 8 en adelante; sin canal no suena nada).
+     * Importancia ALTA (M34): el aviso de cierre debe verse y sonar aunque el
+     * teléfono esté en uso. La importancia de un canal ya creado no se puede
+     * subir, así que si el canal existe con importancia menor se borra y se
+     * vuelve a crear con ALTA. */
     fun ensureChannel(c: Context) {
         if (Build.VERSION.SDK_INT < 26) return
         try {
             val manager = c.applicationContext.getSystemService(NotificationManager::class.java)
                 ?: return
-            if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+            val existing = manager.getNotificationChannel(CHANNEL_ID)
+            if (existing != null && existing.importance >= NotificationManager.IMPORTANCE_HIGH) return
+            if (existing != null) manager.deleteNotificationChannel(CHANNEL_ID)
             manager.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ID,
                     "Avisos de SENE",
-                    NotificationManager.IMPORTANCE_DEFAULT
+                    NotificationManager.IMPORTANCE_HIGH
                 ).apply { description = "Avisos sobre tus solicitudes y tu turno." }
             )
+        } catch (_: Exception) {
+        }
+    }
+
+    // ---------- Pantalla de trabajo en primer plano (M33) ----------
+
+    @Volatile private var workScreenResumed = false
+    @Volatile private var lifecycleRegistered = false
+
+    /**
+     * ¿Está la pantalla de trabajo (MainActivity) en primer plano? Si lo
+     * está, el diálogo "JORNADA LABORAL TERMINADA" ya cubre el aviso de
+     * cierre y la notificación no se publica (M33). Se sabe por los
+     * callbacks de ciclo de vida de la app y, como respaldo para el caso
+     * en que la pantalla ya estaba abierta antes de registrarlos, por la
+     * tarea en primer plano de esta misma app.
+     */
+    fun isWorkScreenForeground(c: Context): Boolean {
+        try {
+            ensureLifecycleTracking(c.applicationContext)
+            if (workScreenResumed) return true
+            val am = c.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                ?: return false
+            @Suppress("DEPRECATION")
+            val tasks = try { am.getRunningTasks(1) } catch (_: Exception) { null } ?: return false
+            val top = tasks.firstOrNull()?.topActivity?.className ?: return false
+            return top == MainActivity::class.java.name
+        } catch (_: Exception) {
+            return false
+        }
+    }
+
+    private fun ensureLifecycleTracking(appContext: Context) {
+        if (lifecycleRegistered) return
+        try {
+            val app = appContext as? Application ?: return
+            synchronized(this) {
+                if (lifecycleRegistered) return
+                app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+                    override fun onActivityResumed(activity: Activity) {
+                        if (activity is MainActivity) workScreenResumed = true
+                    }
+                    override fun onActivityPaused(activity: Activity) {
+                        if (activity is MainActivity) workScreenResumed = false
+                    }
+                    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+                    override fun onActivityStarted(activity: Activity) {}
+                    override fun onActivityStopped(activity: Activity) {}
+                    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+                    override fun onActivityDestroyed(activity: Activity) {}
+                })
+                lifecycleRegistered = true
+            }
         } catch (_: Exception) {
         }
     }
@@ -104,14 +169,14 @@ object SeneNotifications {
         val intent = Intent(app, PayrollLoanRequestsActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         val pending = PendingIntent.getActivity(
-            app, ("dec$entryId").hashCode(), intent,
+            app, ("dec$entryId:${if (approved) "A" else "R"}").hashCode(), intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(app, CHANNEL_ID)
             .setSmallIcon(R.drawable.logo_sene_pv)
             .setContentTitle("SENE VENTAS")
             .setContentText(decisionText(isLoan, approved))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(pending)
             .setAutoCancel(true)
             .build()
@@ -132,7 +197,7 @@ object SeneNotifications {
             .setSmallIcon(R.drawable.logo_sene_pv)
             .setContentTitle("SENE VENTAS")
             .setContentText("Ya es hora de cerrar tu turno.")
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(pending)
             .setAutoCancel(true)
             .build()
@@ -180,6 +245,14 @@ object SeneNotifications {
                 p.edit().putString(KEY_PENDING_CLOSE, shiftId).apply()
                 return
             }
+            // M33: con la pantalla de trabajo en primer plano no se
+            // publica el aviso: el diálogo "JORNADA LABORAL TERMINADA"
+            // ya está cubriendo ese caso. Se marca como avisado para
+            // no volver a sonar después.
+            if (isWorkScreenForeground(c)) {
+                p.edit().putBoolean("close:$shiftId", true).remove(KEY_PENDING_CLOSE).apply()
+                return
+            }
             postCloseTime(c, shiftId)
             p.edit().putBoolean("close:$shiftId", true).remove(KEY_PENDING_CLOSE).apply()
         } catch (_: Exception) {
@@ -193,9 +266,17 @@ object SeneNotifications {
             if (!canPostNotifications(app)) return
             val p = prefs(app)
             val pending = p.getStringSet(KEY_PENDING_DECISIONS, emptySet())?.toList() ?: emptyList()
+            // B32: una entrada mal formada ya no se tira en silencio:
+            // se registra y se conserva, para que no se pierda sin
+            // dejar rastro.
+            val malformed = mutableListOf<String>()
             for (item in pending) {
                 val parts = item.split("|")
-                if (parts.size != 3) continue
+                if (parts.size != 3) {
+                    Log.w("SeneNotifications", "Aviso pendiente con formato inválido: $item")
+                    malformed.add(item)
+                    continue
+                }
                 val entryId = parts[0]
                 val isLoan = parts[1] == "PR"
                 val approved = parts[2] == "A"
@@ -203,7 +284,10 @@ object SeneNotifications {
                 postDecision(app, entryId, isLoan, approved)
                 p.edit().putBoolean(decisionKey(entryId, approved), true).apply()
             }
-            if (pending.isNotEmpty()) p.edit().remove(KEY_PENDING_DECISIONS).apply()
+            if (pending.isNotEmpty()) {
+                if (malformed.isEmpty()) p.edit().remove(KEY_PENDING_DECISIONS).apply()
+                else p.edit().putStringSet(KEY_PENDING_DECISIONS, malformed.toSet()).apply()
+            }
             val pendingClose = p.getString(KEY_PENDING_CLOSE, null)
             if (!pendingClose.isNullOrBlank()) {
                 val shift = Store.shift(app)
@@ -212,9 +296,17 @@ object SeneNotifications {
                     shift.optLong("closingTs", 0L) == 0L &&
                     System.currentTimeMillis() >= end
                 ) {
-                    postCloseTime(app, pendingClose)
-                    p.edit().putBoolean("close:$pendingClose", true)
-                        .remove(KEY_PENDING_CLOSE).apply()
+                    // M33: con la pantalla de trabajo en primer plano
+                    // no se publica el aviso (el diálogo ya cubre el
+                    // caso); se marca como avisado y se quita el pendiente.
+                    if (isWorkScreenForeground(app)) {
+                        p.edit().putBoolean("close:$pendingClose", true)
+                            .remove(KEY_PENDING_CLOSE).apply()
+                    } else {
+                        postCloseTime(app, pendingClose)
+                        p.edit().putBoolean("close:$pendingClose", true)
+                            .remove(KEY_PENDING_CLOSE).apply()
+                    }
                 } else if (shift == null || shift.optString("shiftId") != pendingClose) {
                     p.edit().remove(KEY_PENDING_CLOSE).apply()
                 }
@@ -246,7 +338,7 @@ object SeneNotifications {
                         "hora de cerrar tu turno? Puedes cambiarlo después en los " +
                         "ajustes del teléfono."
                 )
-                .setPositiveButton("SÍ, AVÍSAME") { _, _ ->
+                .setPositiveButton("Sí, avísame") { _, _ ->
                     try {
                         activity.requestPermissions(
                             arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
@@ -255,7 +347,7 @@ object SeneNotifications {
                     } catch (_: Exception) {
                     }
                 }
-                .setNegativeButton("AHORA NO", null)
+                .setNegativeButton("Ahora no", null)
                 .show()
         } catch (_: Exception) {
         }
@@ -343,7 +435,11 @@ object SeneNotifications {
      * Si hay un turno abierto y no hay alarma programada para él
      * (por ejemplo, después de reiniciar el teléfono, o en un turno
      * que empezó antes de esta versión), la programa. No hace nada
-     * si no hay turno abierto o si la alarma ya está puesta.
+     * si no hay turno abierto o si la alarma ya está puesta. Si la
+     * hora de salida YA pasó y el turno sigue abierto (M32), no sale
+     * en silencio: avisa de inmediato (o lo deja pendiente si falta
+     * el permiso; con la pantalla de trabajo en primer plano el
+     * diálogo ya cubre el caso, ver notifyCloseTime).
      */
     fun ensureShiftEndScheduled(c: Context) {
         try {
@@ -355,7 +451,12 @@ object SeneNotifications {
             val shiftId = shift.optString("shiftId").orEmpty()
             val end = shiftEndMillis(shift)
             if (shiftId.isBlank() || end <= 0L) return
-            if (end <= System.currentTimeMillis()) return
+            if (end <= System.currentTimeMillis()) {
+                if (shift.optLong("closingTs", 0L) == 0L && !shift.optBoolean("finishPending", false)) {
+                    notifyCloseTime(app, shiftId)
+                }
+                return
+            }
             val p = prefs(app)
             if (p.getString(KEY_ALARM_SHIFT, null) == shiftId &&
                 p.getLong(KEY_ALARM_END, 0L) == end
@@ -414,6 +515,22 @@ class ShiftEndReceiver : BroadcastReceiver() {
                 return
             }
             SeneNotifications.notifyCloseTime(app, shiftId)
+        } catch (_: Exception) {
+        }
+    }
+}
+
+/**
+ * Receptor de arranque (M32): las alarmas se pierden al reiniciar el
+ * teléfono, así que al arrancar se vuelve a programar el aviso de
+ * cierre del turno abierto (o se avisa de inmediato si su hora ya
+ * pasó). Solo reprograma: nunca inventa un turno ni cierra nada.
+ */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        try {
+            SeneNotifications.ensureShiftEndScheduled(context.applicationContext)
         } catch (_: Exception) {
         }
     }
