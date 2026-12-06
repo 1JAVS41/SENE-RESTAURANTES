@@ -123,7 +123,7 @@ object CatProtocol {
      * Si [qrText] no es nulo, dibuja el código QR al final (para corregir la
      * venta escaneando el ticket) y el folio como texto debajo.
      */
-    fun renderTicketBitmap(lines: List<String>, qrText: String?): Bitmap {
+    fun renderTicketBitmap(lines: List<String>, qrText: String?, folioText: String? = null): Bitmap {
         val width = WIDTH_DOTS
         val paint = Paint().apply {
             color = Color.BLACK
@@ -149,13 +149,12 @@ object CatProtocol {
         }
         val qr = qrText?.takeIf { it.isNotBlank() }
         val hasQr = qr != null
-        // QR GRANDE para que la cámara lo lea: 320 de 384 puntos (83% del
-        // ancho). El folio "SENE-TICKET:<uuid>" tiene 48 caracteres = QR
-        // versión 4 (33x33 módulos); con la zona tranquila de 4 módulos son
-        // 41 módulos en total. A 220 px cada módulo era de 5 puntos
-        // (0.6 mm) y el escáner no lo leía (no pasaba nada); a 320 px cada
-        // módulo es de 7 puntos (0.9 mm).
-        val qrSize = if (hasQr) 320 else 0
+        // QR A TODO LO ANCHO para que la cámara lo lea: 384 de 384 puntos.
+        // El QR nuevo solo lleva el código corto (12 caracteres = QR versión
+        // 1, 21x21 módulos); con la zona tranquila de 4 módulos son 29
+        // módulos en total. A 384 px cada módulo es de 13 puntos (1.6 mm),
+        // casi el doble que el QR anterior de 48 caracteres (0.9 mm).
+        val qrSize = if (hasQr) 384 else 0
         // El folio en líneas que sí caben en los 384 puntos: antes se
         // dibujaba en una sola línea de ~690 px y salía cortado.
         val folioPaint = Paint().apply {
@@ -164,9 +163,10 @@ object CatProtocol {
             textSize = 20f
             isAntiAlias = false
         }
+        val folio = (folioText ?: qrText)?.takeIf { it.isNotBlank() }
         val folioLines = ArrayList<String>()
-        if (qr != null) {
-            var rest = "FOLIO: $qr"
+        if (folio != null) {
+            var rest = "FOLIO: $folio"
             while (folioPaint.measureText(rest) > width) {
                 var cut = rest.length
                 while (cut > 1 && folioPaint.measureText(rest.substring(0, cut)) > width) cut--
@@ -187,10 +187,8 @@ object CatProtocol {
         }
         if (qr != null) {
             try {
-                // Corrección de errores M (15%): el folio de 48 caracteres
-                // sigue siendo versión 4 (33x33, mismo tamaño), pero el QR
-                // aguanta más daño del papel. Margen 4 = zona tranquila
-                // estándar alrededor del QR.
+                // Corrección de errores M (15%): el QR aguanta más daño del
+                // papel. Margen 4 = zona tranquila estándar alrededor del QR.
                 val hints = mapOf(
                     EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
                     EncodeHintType.MARGIN to 4

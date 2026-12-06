@@ -919,7 +919,7 @@ class MainActivity:FragmentActivity(){
      out.write(("FOLIO: "+ticketId+"\n").toByteArray(Charsets.UTF_8))
     }else{
      out.write("ESCANEA PARA CORREGIR ESTA VENTA\n".toByteArray(Charsets.UTF_8))
-     val qr=ticketId.toByteArray(Charsets.UTF_8)
+     val qr=ticketShortCode(ticketId).toByteArray(Charsets.UTF_8)
      val qrLen=qr.size+3
      out.write(byteArrayOf(0x1D,0x28,0x6B,0x04,0x00,0x31,0x41,0x32,0x00))
      out.write(byteArrayOf(0x1D,0x28,0x6B,0x03,0x00,0x31,0x43,0x06))
@@ -955,7 +955,7 @@ class MainActivity:FragmentActivity(){
   if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){onDone?.invoke(false);return}
   Thread{
    try{
-    val bitmap=CatProtocol.renderTicketBitmap(buildBleTicketLines(ticketId,total,items),ticketId)
+    val bitmap=CatProtocol.renderTicketBitmap(buildBleTicketLines(ticketId,total,items),ticketShortCode(ticketId),ticketId)
     val ok=printBleBitmapBlocking(address,bitmap)
     if(ok){removePendingTicket(ticketId);runOnUiThread{msg("Ticket enviado a la impresora Bluetooth")};onDone?.invoke(true)}
     else{failPrint(ticketId,total,items,fromQueue);onDone?.invoke(false)}
@@ -1119,27 +1119,26 @@ class MainActivity:FragmentActivity(){
   AlertDialog.Builder(this).setTitle("CORRECCIÓN DE VENTA")
    .setMessage("Escanea el código QR del ticket que deseas corregir. Solo los tickets emitidos con QR por esta versión podrán localizarse.")
    .setPositiveButton("ESCANEAR TICKET"){_,_->scanningTicketCorrection=true;openScanner()}
-   .setNeutralButton("ESCRIBIR FOLIO"){_,_->beginTicketCorrectionByFolio()}
    .setNegativeButton("CANCELAR",null).show()
  }
- private fun beginTicketCorrectionByFolio(){
-  val folioBox=input("Folio del ticket (empieza con SENE-TICKET:)")
-  val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8));addView(TextView(this@MainActivity).apply{text="Si la cámara no lee el QR, escribe el folio que viene impreso bajo el código del ticket.";textSize=14f;setTextColor(SENE_TEXT)});addView(folioBox)}
-  AlertDialog.Builder(this).setTitle("CORRECCIÓN DE VENTA").setView(content)
-   .setPositiveButton("BUSCAR"){_,_->
-    var value=folioBox.text.toString().trim()
-    if(value.isBlank()){msg("Escribe el folio del ticket");return@setPositiveButton}
-    if(value.startsWith("FOLIO:",true))value=value.substring(6).trim()
-    if(!value.startsWith("SENE-TICKET:"))value="SENE-TICKET:"+value
-    handleTicketCorrectionScan(value)}
-   .setNegativeButton("CANCELAR",null).show()
- }
+ // Código corto del ticket: últimos 12 caracteres del folio (último bloque
+ // del UUID). El QR nuevo solo lleva este código (12 caracteres = QR versión
+ // 1, 21x21 módulos, mucho más grande y fácil de leer para la cámara que
+ // el folio completo de 48 caracteres, que era versión 4, 33x33).
+ private fun ticketShortCode(ticketId:String):String=ticketId.takeLast(12).uppercase()
  private fun handleTicketCorrectionScan(value:String){
-  if(!value.startsWith("SENE-TICKET:")){msg("Ese código no corresponde a un ticket SENE");return}
-  val sales=Store.sales(this);var found=false
-  for(i in 0 until sales.length()){if(sales.optJSONObject(i)?.optString("ticketId")==value){found=true;break}}
-  if(!found){msg("No se encontró el ticket. Verifica que sea un comprobante SENE vigente.");return}
-  correctionTicketId=value
+  val sales=Store.sales(this);var foundId:String?=null
+  if(value.startsWith("SENE-TICKET:")){
+   for(i in 0 until sales.length()){if(sales.optJSONObject(i)?.optString("ticketId")==value){foundId=value;break}}
+  }else{
+   val code=value.trim().uppercase()
+   if(code.length>=8){
+    for(i in sales.length()-1 downTo 0){val id=sales.optJSONObject(i)?.optString("ticketId").orEmpty();if(id.isNotBlank()&&id.uppercase().endsWith(code)){foundId=id;break}}
+   }
+   if(foundId==null){msg("Ese código no corresponde a un ticket SENE");return}
+  }
+  if(foundId==null){msg("No se encontró el ticket. Verifica que sea un comprobante SENE vigente.");return}
+  correctionTicketId=foundId
   AlertDialog.Builder(this).setTitle("TICKET LOCALIZADO")
    .setItems(arrayOf("CAMBIAR PRODUCTO","ELIMINAR PRODUCTO")){_,which->
     correctionAction=if(which==0)"REPLACE" else "DELETE";correctionStage=1
@@ -1252,7 +1251,7 @@ class MainActivity:FragmentActivity(){
  }
  private fun showTicketQr(ticketId:String,total:Double,items:List<JSONObject>){
   try{
-   val matrix=MultiFormatWriter().encode(ticketId,BarcodeFormat.QR_CODE,560,560)
+   val matrix=MultiFormatWriter().encode(ticketShortCode(ticketId),BarcodeFormat.QR_CODE,560,560)
    val pixels=IntArray(560*560)
    for(y in 0 until 560)for(x in 0 until 560)pixels[y*560+x]=if(matrix.get(x,y))0xFF111111.toInt() else 0xFFFFFFFF.toInt()
    val bitmap=Bitmap.createBitmap(pixels,560,560,Bitmap.Config.ARGB_8888)
