@@ -163,7 +163,15 @@ private object SeneLocalAssistant {
         val c = Calendar.getInstance().apply { time = date; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
         val start = c.timeInMillis; c.add(Calendar.DAY_OF_MONTH, 1); return start to c.timeInMillis
     }
-    private fun requestedDate(q: String): Date {
+    // M39 (auditoría 2026-12-07): si la pregunta menciona una fecha que no
+    // se pudo entender (por ejemplo "el 5 de noviembre"), devuelve null
+    // para no contestar con las ventas de otro día.
+    private fun mentionsUnparsedDate(q: String): Boolean {
+        val months = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "setiembre", "octubre", "noviembre", "diciembre")
+        if (months.any { it in q }) return true
+        return Regex("""\b(el|del|día|dia)\s+\d{1,2}\b""").containsMatchIn(q)
+    }
+    private fun requestedDate(q: String): Date? {
         val c = Calendar.getInstance()
         if ("anteayer" in q || "antier" in q) c.add(Calendar.DAY_OF_MONTH, -2)
         else if ("ayer" in q) c.add(Calendar.DAY_OF_MONTH, -1)
@@ -173,6 +181,7 @@ private object SeneLocalAssistant {
                 val y0 = m.groupValues[3].toInt(); val y = if (y0 < 100) 2000 + y0 else y0
                 try { return fmt().parse("%02d/%02d/%04d".format(locale, m.groupValues[1].toInt(), m.groupValues[2].toInt(), y)) ?: Date() } catch (_: Exception) { }
             }
+            if (mentionsUnparsedDate(q)) return null
         }
         return c.time
     }
@@ -259,10 +268,23 @@ private object SeneLocalAssistant {
             if (start <= 0L) return "No encuentro la hora de entrada de hoy."
             return "Entraste hoy a las " + SimpleDateFormat("HH:mm", locale).format(Date(start)) + "."
         }
+        // G6 (auditoría 2026-12-07): "¿A qué hora entro mañana?" se resuelve
+        // con la hora real del horario fijo (WorkerScheduleStore), nunca con
+        // una frase genérica ni con una hora inventada. Sin turno activo se
+        // usa el horario único si solo hay uno guardado; si no hay horario
+        // fijo, se dice.
+        if (("mañana" in q || "manana" in q) && listOf("a que hora entro", "a qué hora entro", "hora de entrada", "a que hora empiezo", "a qué hora empiezo").any { it in q }) {
+            val empId = shiftNow?.optString("employeeId").orEmpty()
+            val schedule = if (empId.isNotBlank()) WorkerScheduleStore.get(a, empId)
+                else WorkerScheduleStore.all(a).singleOrNull()
+            if (schedule == null) return "No encuentro un horario fijo registrado para ti. Pregúntale al patrón a qué hora entras mañana."
+            return "Mañana entras a las " + schedule.entryHour + ", según tu horario fijo."
+        }
         SeneApprovedKnowledge.answer(a, raw)?.let { return it }
 
         val today = fmt().format(Date())
-        val date = requestedDate(q)
+        val parsedDate = requestedDate(q)
+        val date = parsedDate ?: Date()
         val (from, until) = bounds(date)
         val label = fmt().format(date)
         val sales = Store.sales(a); val moves = Store.moves(a); val shift = Store.shift(a); val products = Store.products(a)
@@ -297,9 +319,9 @@ private object SeneLocalAssistant {
                 ).random()
             listOf("cada cuanto", "cada cuánto", "dos horas", "2 horas", "reporte pendiente", "no me deja vender", "no permite vender", "bloqueo de venta").any { it in q } ->
                 listOf(
-                    "SENE solicita compartir un reporte cada 2 horas. Cuando el contador llega a cero, puede bloquear temporalmente el botón de venta hasta que se envíe el reporte pendiente por WhatsApp.",
-                    "El aviso SIGUIENTE REPORTE EN cuenta el tiempo restante. Si aparece REPORTE PENDIENTE: ENVÍA PARA CONTINUAR, genera y comparte el reporte solicitado; después podrás continuar vendiendo.",
-                    "El reporte periódico es un respaldo de los movimientos del turno. No es un cobro adicional: sirve para enviar y conservar la información registrada."
+                    "SENE pide guardar un reporte cada 3 horas. Cuando el contador llega a cero, aparece REPORTE PENDIENTE: GUARDA PARA CONTINUAR y se bloquea temporalmente el botón de venta hasta que guardes el reporte con GUARDAR REPORTE. Al guardarlo, se envía al servidor.",
+                    "El aviso SIGUIENTE REPORTE EN cuenta el tiempo restante para el reporte de cada 3 horas. Si aparece REPORTE PENDIENTE: GUARDA PARA CONTINUAR, toca GUARDAR REPORTE; después podrás continuar vendiendo.",
+                    "El reporte periódico es un respaldo de los movimientos del turno, cada 3 horas. No es un cobro adicional: sirve para guardar y conservar la información registrada en el servidor."
                 ).random()
             listOf("cambiar precio", "modificar precio", "actualizar precio", "precio incorrecto", "subir precio", "bajar precio").any { it in q } ->
                 listOf(
@@ -329,7 +351,7 @@ private object SeneLocalAssistant {
                 listOf(
                     "Si el efectivo recibido es menor que el total, SENE muestra cuánto falta y no registra la venta. Captura el importe correcto que entrega el cliente y cobra solo cuando cubra el total.",
                     "Revisa el TOTAL del ticket y el efectivo recibido. La app calcula automáticamente el cambio o cuánto falta; no confirma una venta con pago insuficiente.",
-                    "No registres un cobro por fuera para cuadrar la caja. Corrige el importe recibido en el campo de pago antes de pulsar COBRAR Y REGISTRAR VENTA."
+                    "No registres un cobro por fuera para cuadrar la caja. Corrige el importe recibido en el campo de pago antes de pulsar COBRAR."
                 ).random()
             listOf("whatsapp no abre", "no abre whatsapp", "no puedo enviar", "no se envia", "no se envía", "cambiar numero", "cambiar número", "numero de reportes", "número de reportes").any { it in q } ->
                 listOf(
@@ -339,9 +361,9 @@ private object SeneLocalAssistant {
                 ).random()
             listOf("iniciar turno", "comenzar turno", "encender y comenzar", "abrir turno", "entrar a ventas").any { it in q } ->
                 listOf(
-                    "En Inicio de Turno escribe el nombre y celular del trabajador y el efectivo inicial de caja chica. Después pulsa ENCENDER Y COMENZAR TURNO. La app prepara el respaldo del inventario y el reporte de inicio.",
-                    "Antes de vender, inicia el turno con los datos del trabajador y cuánto dinero recibe para empezar. Revisa que el inventario esté cargado y confirma con ENCENDER Y COMENZAR TURNO.",
-                    "El turno comienza registrando quién trabajará, su número y el fondo inicial. No pongas como caja inicial el dinero que esperas vender: captura únicamente el efectivo que entregas al inicio."
+                    "Para iniciar tu turno, toca INICIAR TURNO, elige tu perfil, escribe tu PIN y cuenta el dinero de la caja. Después pulsa COMENZAR A TRABAJAR.",
+                    "Antes de vender, inicia el turno: toca INICIAR TURNO, elige tu perfil y escribe tu PIN. Cuenta el dinero que recibes para empezar y confirma con COMENZAR A TRABAJAR.",
+                    "El turno comienza tocando INICIAR TURNO y eligiendo tu perfil con tu PIN. Cuenta únicamente el efectivo que te entregan al inicio para la caja y pulsa COMENZAR A TRABAJAR."
                 ).random()
             listOf("cargar txt", "cargar desde txt", "importar txt", "archivo txt", "inventario desde txt", "cargar inventario").any { it in q } ->
                 listOf(
@@ -357,7 +379,7 @@ private object SeneLocalAssistant {
                 ).random()
             listOf("hacer una venta", "realizar una venta", "cobrar", "cobro", "ticket", "cuanto me pagan", "cuánto me pagan", "dar cambio").any { it in q } ->
                 listOf(
-                    "Para cobrar, escanea los productos para formar el ticket. Captura cuánto te entrega el cliente y revisa TOTAL y Cambio a dar. Pulsa COBRAR Y REGISTRAR VENTA solo cuando el pago sea suficiente.",
+                    "Para cobrar, escanea los productos para formar el ticket. Captura cuánto te entrega el cliente y revisa TOTAL y Cambio a dar. Pulsa COBRAR solo cuando el pago sea suficiente.",
                     "Agrega al ticket únicamente los productos que el cliente comprará. Antes de cobrar, verifica cantidades, total y efectivo recibido. La app calcula el cambio y descuenta las piezas del inventario al guardar la venta.",
                     "Si el cliente entrega más dinero que el total, SENE calcula el cambio. Si entrega menos, te muestra cuánto falta y no registra la venta hasta que el pago cubra el total."
                 ).random()
@@ -375,9 +397,9 @@ private object SeneLocalAssistant {
                 ).random()
             listOf("cerrar turno", "finalizar turno", "terminar turno", "cierre de turno", "reporte final", "enviar reporte", "mandar reporte", "whatsapp").any { it in q } ->
                 listOf(
-                    "Para terminar, usa la opción de reporte o cierre de turno en VENTAS. SENE prepara el reporte con ventas, pagos a proveedores y el inventario actualizado; después permite compartirlo por WhatsApp. Verifica que se haya guardado y enviado.",
+                    "Para terminar, usa la opción de reporte o cierre de turno en VENTAS. SENE prepara el reporte con ventas, pagos a proveedores y el inventario actualizado; al guardarlo, se envía al servidor. Verifica que se haya guardado.",
                     "El reporte de cierre reúne los movimientos del turno y el stock al momento del respaldo. Si es la primera vez, la app puede pedir elegir la carpeta donde guardará los TXT. Sigue el selector y concede permiso a la carpeta.",
-                    "Antes de cerrar, revisa ventas y pagos a proveedores. Genera el reporte final y compártelo al contacto de WhatsApp configurado por el patrón. Conserva el TXT como respaldo."
+                    "Antes de cerrar, revisa ventas y pagos a proveedores. Genera el reporte final y guárdalo; al guardarlo se envía al servidor. Conserva el TXT como respaldo."
                 ).random()
             listOf("soy patron", "soy patrón", "administrador", "pin", "cambiar whatsapp", "numero de whatsapp", "número de whatsapp").any { it in q } ->
                 listOf(
@@ -417,6 +439,7 @@ private object SeneLocalAssistant {
                 "\nCAJA ACTUAL ESTIMADA: " + Store.money(Store.cashBalance(a))
         }
         if (salesQuery) {
+            if (parsedDate == null) return "No entendí qué fecha me pides. Escríbela completa en formato DD/MM/AAAA, por ejemplo: «ventas del 05/11/2026»."
             var total = 0.0; var units = 0; var count = 0
             val names = linkedMapOf<String, Int>()
             for (i in 0 until sales.length()) {
@@ -431,6 +454,7 @@ private object SeneLocalAssistant {
             return "VENTAS DEL " + label + "\nTotal: " + Store.money(total) + "\nRenglones: " + count + "\nPiezas: " + units + "\n\nProductos con movimiento:\n" + detail
         }
         if (moveQuery) {
+            if (parsedDate == null) return "No entendí qué fecha me pides. Escríbela completa en formato DD/MM/AAAA, por ejemplo: «movimientos del 05/11/2026»."
             val found = mutableListOf<String>(); var paid = 0.0
             for (i in 0 until moves.length()) {
                 val x = moves.optJSONObject(i) ?: continue; val ts = x.optLong("ts", 0L)
@@ -582,7 +606,7 @@ private class SeneConversation {
         if (q.contains("ganar 30") || q.contains("que significa ganar"))
             return "Significa que por cada $100 de venta, $30 representan el margen de ganancia, según la forma en que hayas calculado ese porcentaje."
         if (q.contains("que producto me conviene") || q.contains("comparar dos productos"))
-            return "El segundo deja más ganancia por unidad, pero también conviene comparar cuántas unidades vendes y cuánto capital necesitas invertir."
+            return "Para comparar necesito que me digas qué dos productos quieres comparar, y de cada uno su costo y su precio de venta. Sin esos datos no te puedo decir cuál deja más ganancia."
         if (q.contains("20 mas 30") || q.contains("20 + 30")) return "Son 50."
         if (q.contains("explicame como mejorar mis ganancias"))
             return "Claro. Podemos revisar costos, precios, gastos, productos más vendidos y promociones para encontrar oportunidades."

@@ -4,16 +4,23 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
  * Conocimiento conversacional aprobado para SENE IA.
- * Se inicializa una sola vez en almacenamiento local; nunca incluye resultados web.
+ * Se guarda en almacenamiento local; nunca incluye resultados web.
  * Las cinco respuestas se conservan por pregunta y se muestra la variante principal.
+ * Cada versión de la clave vuelve a sembrar las entradas desde el código.
  */
 internal object SeneApprovedKnowledge {
     private const val PREFS = "sene_ia_knowledge"
-    private const val KEY = "approved_knowledge_v1"
+    // G4 (auditoría 2026-12-07): v2. La v1 solo agregaba IDs nuevos y nunca
+    // actualizaba las entradas ya guardadas, así que las correcciones del
+    // código no llegaban a los teléfonos instalados. Con otra clave, seed()
+    // vuelve a sembrar todas las entradas corregidas.
+    private const val KEY = "approved_knowledge_v2"
 
     private data class Entry(
         val id: Int,
@@ -41,7 +48,7 @@ internal object SeneApprovedKnowledge {
                 "Localiza la operación en el historial de ventas y revisa las opciones disponibles. Antes de registrar otra operación para compensarla, verifica qué necesitas corregir.",
                 "Revisa el inventario y, si no tienes permisos para corregirlo, pide al administrador que revise el movimiento.",
                 "Dime qué dato está mal: una venta, un producto, una cantidad o un movimiento. Así puedo orientarte sobre el módulo correcto.",
-                "SENE VENTAS organiza tus operaciones para que puedas identificar los registros que necesitan atención. La posibilidad de modificarlos depende de tus permisos y de las herramientas disponibles en cada módulo."
+                "Para corregir una venta, en la pantalla de VENTAS abre HERRAMIENTAS SENE y toca CORREGIR VENTA. Ahí escaneas el código de barras del ticket y cambias el producto. Una venta no se elimina del historial: se corrige."
             )
         ),
         Entry(3, "¿Cuánto tenemos en caja?", 4,
@@ -60,7 +67,7 @@ internal object SeneApprovedKnowledge {
                 "Puedes consultar el importe de las ventas de cualquier fecha en el historial diario.",
                 "Dime qué día quieres revisar y te ayudaré a conocer el total de ventas registrado.",
                 "SENE VENTAS permite consultar los registros de ventas por fecha para conocer los importes acumulados de cada día.",
-                "Solo pregunta, por ejemplo: «¿Cuánto vendimos el 5 de noviembre?». SENE IA buscará en los registros locales y te mostrará el total vendido en esa fecha.",
+                "Solo pregunta, por ejemplo: «¿Cuánto vendimos el 05/11/2026?». SENE IA buscará en los registros locales y te mostrará el total vendido en esa fecha.",
                 "Puedes dar seguimiento a las operaciones de venta y revisar el desempeño de cada día."
             )
         ),
@@ -71,7 +78,7 @@ internal object SeneApprovedKnowledge {
                 "Busca la venta en el historial y revisa si tienes disponible la opción para eliminarla. Si no aparece, consulta al administrador.",
                 "La eliminación o corrección de una venta depende de tus permisos y de las herramientas disponibles en SENE VENTAS.",
                 "Antes de eliminar, verifica que sea la operación correcta; los cambios pueden afectar registros relacionados.",
-                "Dime qué venta necesitas eliminar y te ayudaré a identificar dónde localizarla y qué opciones tienes disponibles según tus permisos.",
+                "Una venta no se elimina del historial. Para corregirla, en la pantalla de VENTAS abre HERRAMIENTAS SENE y toca CORREGIR VENTA, escanea el código de barras del ticket y cambia el producto.",
                 "SENE VENTAS organiza las operaciones comerciales. Para corregir una venta, revisa las herramientas administrativas y los permisos correspondientes."
             )
         ),
@@ -302,7 +309,7 @@ internal object SeneApprovedKnowledge {
         Entry(41, "¿Cómo puedo corregir una venta?", 1,
             listOf("como puedo corregir una venta", "corregir una venta", "corregir venta", "como corrijo una venta", "corregir una venta cobrada"),
             listOf(
-                "Para corregir una venta que ya cobraste:\n\n1. En la pantalla de VENTAS, abre HERRAMIENTAS SENE.\n2. Toca CORREGIR VENTA.\n3. Escanea el código QR del ticket (el que dice ESCANEA PARA CORREGIR ESTA VENTA).\n4. Escribe el motivo y, si el producto está dañado, márcalo para que no regrese al inventario.\n\nNecesitas el ticket con su código QR. Solo se pueden corregir los tickets que se imprimieron con QR en esta versión.\n\nSi todavía no has cobrado, no la corrijas: usa Limpiar ticket y vuelve a escanear los productos."
+                "Para corregir una venta que ya cobraste:\n\n1. En la pantalla de VENTAS, abre HERRAMIENTAS SENE.\n2. Toca CORREGIR VENTA.\n3. Escanea el código de barras del ticket (el que dice ESCANEA PARA CORREGIR ESTA VENTA).\n4. Escribe el motivo y, si el producto está dañado, márcalo para que no regrese al inventario.\n\nNecesitas el ticket con su código de barras. Los tickets viejos que traen código QR también se pueden corregir escaneando ese QR.\n\nSi todavía no has cobrado, no la corrijas: usa Limpiar ticket y vuelve a escanear los productos."
             )
         ),
         Entry(42, "¿Cómo pedir un préstamo?", 1,
@@ -386,7 +393,7 @@ internal object SeneApprovedKnowledge {
         Entry(55, "Un cliente quiere que le cambie un producto", 1,
             listOf("un cliente quiere que le cambie un producto", "cambiar un producto", "cambio de producto", "el cliente quiere cambiar", "devolver un producto", "cambiar producto", "un cliente quiere cambiar un producto"),
             listOf(
-                "Para cambiarle un producto a un cliente:\n\n1. Pídele el ticket.\n2. En HERRAMIENTAS SENE, toca CORREGIR VENTA.\n3. Escanea el código QR del ticket.\n4. Cambia el producto y escribe el motivo.\n5. Si el producto que devuelve está dañado, márcalo para que no regrese al inventario.\n\nNecesitas el ticket con su código QR."
+                "Para cambiarle un producto a un cliente:\n\n1. Pídele el ticket.\n2. En HERRAMIENTAS SENE, toca CORREGIR VENTA.\n3. Escanea el código de barras del ticket.\n4. Cambia el producto y escribe el motivo.\n5. Si el producto que devuelve está dañado, márcalo para que no regrese al inventario.\n\nNecesitas el ticket con su código de barras. Los tickets viejos que traen código QR también se pueden corregir escaneando ese QR."
             )
         ),
         Entry(56, "Pero el producto que quiere cambiar cuesta menos", 1,
@@ -404,13 +411,13 @@ internal object SeneApprovedKnowledge {
         Entry(58, "Me tengo que ir antes", 1,
             listOf("me tengo que ir antes", "tengo que irme antes", "me tengo que ir", "salir antes del turno", "irme antes", "me voy antes"),
             listOf(
-                "Avísale al patrón primero. Luego cierra tu turno normal: cuenta la caja y toca CERRAR TURNO. Así queda todo en orden."
+                "Avísale al patrón primero. Para salir antes, ve a MI TURNO y toca CAMBIAR DE PERFIL, escribe el motivo y cierra tu turno ahí. Así queda registrado que saliste antes de tiempo."
             )
         ),
         Entry(59, "No me permite cerrar turno, dice que me falta tiempo", 1,
             listOf("no me permite cerrar turno", "no me deja cerrar turno", "no puedo cerrar turno", "dice que me falta tiempo", "cerrar turno me falta tiempo", "no me deja cerrar el turno"),
             listOf(
-                "No puedes cerrarlo tú sola antes de tiempo. El patrón tiene que hacer el cierre forzado, con el motivo. Dile a él."
+                "Sí puedes cerrarlo tú misma antes de tiempo: ve a MI TURNO y toca CAMBIAR DE PERFIL, escribe el motivo y cierra tu turno. Si prefieres, el patrón también puede hacer el cierre forzado."
             )
         ),
         Entry(60, "Mañana no podré venir", 1,
@@ -434,7 +441,7 @@ internal object SeneApprovedKnowledge {
         Entry(63, "¿Puedo faltar mañana?", 1,
             listOf("puedo faltar manana", "puedo faltar", "puedo no venir manana", "falto manana", "puedo faltar al trabajo"),
             listOf(
-                "Sí puedes, pero avísale al patrón y él tiene que aprobarlo como permiso. Si lo aprueba, no es falta pero ese día no se te paga. Si no lo aprueba y no vienes, se te cuenta como falta."
+                "Sí puedes, pero avísale al patrón y él tiene que aprobarlo como permiso. Si lo aprueba, no es falta. Si lo aprueba con goce de sueldo, ese día sí se te paga; si lo aprueba sin goce, ese día no se te paga. Si no lo aprueba y no vienes, se te cuenta como falta."
             )
         ),
         Entry(64, "¿Puedo agarrar una coca?", 1,
@@ -449,13 +456,13 @@ internal object SeneApprovedKnowledge {
                 "Sí, pero no lo agarres nada más: regístralo como consumo en SOLICITA. El patrón tiene que autorizarlo y se te descuenta de tu nómina."
             )
         ),
-        // La hora de entrada de mañana es un dato real del horario fijo del
-        // perfil. Cuando el horario fijo esté guardado en el perfil, esta
-        // entrada debe pasar a resolverse con ese dato en SeneChat.kt.
+        // G6 (auditoría 2026-12-07): la hora de entrada de mañana es un dato
+        // real del horario fijo y se resuelve con ese dato en SeneChat.kt.
+        // Esta respuesta solo queda como respaldo y no inventa ninguna hora.
         Entry(66, "¿A qué hora entro mañana?", 1,
             listOf("a que hora entro manana", "a que hora entro", "hora de entrada de manana", "a que hora empiezo manana", "a que hora entro al trabajo"),
             listOf(
-                "Entras a tu hora de siempre, la de tu horario fijo."
+                "Tu hora de entrada es la de tu horario fijo. Pregúntame «¿A qué hora entro mañana?» y te digo la hora exacta que tienes registrada."
             )
         ),
         Entry(67, "¿Cómo vendo un producto?", 1,
@@ -491,13 +498,13 @@ internal object SeneApprovedKnowledge {
         Entry(72, "¿Cómo pido vacaciones?", 1,
             listOf("como pido vacaciones", "pedir vacaciones", "quiero vacaciones", "solicitar vacaciones", "como solicito vacaciones"),
             listOf(
-                "Pídeselas al patrón. Él las aprueba en SeneAdmin. Cuando te las apruebe, esos días no puedes iniciar turno y no se te cuentan como falta."
+                "Pídeselas al patrón. Él las aprueba en SeneAdmin. Cuando te las apruebe, esos días no puedes iniciar turno y no se te cuentan como falta. Si te las aprueba con goce de sueldo, esos días sí se te pagan; si las aprueba sin goce, no se te pagan."
             )
         ),
         Entry(73, "¿Cómo pido un permiso?", 1,
             listOf("como pido un permiso", "pedir un permiso", "quiero un permiso", "solicitar un permiso", "como solicito un permiso"),
             listOf(
-                "Pídeselo al patrón. Él lo aprueba en SeneAdmin. El día de permiso no se te paga, pero no se te cuenta como falta. En ese día no puedes iniciar turno."
+                "Pídeselo al patrón. Él lo aprueba en SeneAdmin. Si lo aprueba con goce de sueldo, ese día sí se te paga; si lo aprueba sin goce, no se te paga. En cualquier caso no se te cuenta como falta. En ese día no puedes iniciar turno."
             )
         ),
         Entry(74, "¿Qué hago si el escáner no lee el código?", 1,
@@ -590,12 +597,18 @@ internal object SeneApprovedKnowledge {
         return match.answers.getOrNull(match.primary - 1)
     }
 
+    // G5 (auditoría 2026-12-07): el turno guarda expectedEndTs y
+    // expectedEnd (App.kt), no scheduledEnd/endTime/horaSalida.
     fun shiftExitAnswer(context: Context): String? {
         val qShift = Store.shift(context) ?: return null
-        val scheduled = listOf("scheduledEnd", "endTime", "horaSalida", "hora_salida")
-            .map { qShift.optString(it).trim() }.firstOrNull { it.isNotBlank() }
-        return if (scheduled != null) {
-            "Tu hora de salida registrada para este turno es: $scheduled."
+        val endTs = qShift.optLong("expectedEndTs", 0L)
+        if (endTs > 0L) {
+            val hour = SimpleDateFormat("HH:mm", Locale("es", "MX")).format(Date(endTs))
+            return "Tu hora de salida de este turno es a las $hour."
+        }
+        val expected = qShift.optString("expectedEnd").trim()
+        return if (expected.isNotBlank()) {
+            "Tu hora de salida registrada para este turno es: $expected."
         } else {
             "¡Claro! 😊 Vamos a revisar tu horario para saber a qué hora termina tu jornada. No encuentro una hora de salida registrada en este turno. Consulta al patrón o administrador para confirmar tu horario."
         }
