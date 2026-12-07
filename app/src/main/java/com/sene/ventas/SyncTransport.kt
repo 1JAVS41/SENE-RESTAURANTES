@@ -73,14 +73,18 @@ object SyncTransport {
 
     /** Respuesta de /sync/status interpretada. `hasMore` con
      * `nextSince`/`nextSinceId` es la paginación por marca de agua
-     * (A11): mientras haya más confirmados, se sigue con esos valores. */
+     * (A11): mientras haya más confirmados, se sigue con esos valores.
+     * `errored` (M16, auditoría 2026-12-07) son los eventos en error
+     * terminal en el servidor: nunca se van a confirmar y hay que
+     * apartarlos de la cola local en vez de reenviarlos para siempre. */
     data class StatusResult(
         val acked: List<String>,
         val pendingCount: Int,
         val hasMore: Boolean = false,
         val nextSince: String? = null,
         val nextSinceId: String? = null,
-        val ackedTotal: Int = 0
+        val ackedTotal: Int = 0,
+        val errored: List<String> = emptyList()
     )
 
     /** Resultado de un intento de envío (F-10). */
@@ -104,13 +108,20 @@ object SyncTransport {
             val id = arr.optString(i)
             if (id.isNotBlank()) acked.add(id)
         }
+        val errored = mutableListOf<String>()
+        val errArr = body.optJSONArray("errored")
+        if (errArr != null) for (i in 0 until errArr.length()) {
+            val id = errArr.optString(i)
+            if (id.isNotBlank()) errored.add(id)
+        }
         return StatusResult(
             acked,
             body.optInt("pending_count", 0),
             body.optBoolean("has_more", false),
             body.optString("next_since", "").takeIf { it.isNotBlank() },
             body.optString("next_since_id", "").takeIf { it.isNotBlank() },
-            body.optInt("acked_total", 0)
+            body.optInt("acked_total", 0),
+            errored
         )
     }
 
@@ -164,11 +175,13 @@ object SyncTransport {
      * ±300 s de diferencia.
      *
      * Sin código guardado (teléfono aún no activado) la llamada sale
-     * SIN firma y el servidor la acepta (modo transición). Si no se
-     * puede firmar por cualquier otro motivo, también sale sin firma
-     * en vez de romper el envío: mejor sincronizar sin firma que no
-     * sincronizar. Nunca lanza excepciones por la firma misma: si el
-     * envío falla, lo hace como cualquier fallo de red.
+     * SIN firma y el servidor la acepta (modo transición). Si HAY
+     * código guardado y no se puede firmar por cualquier motivo, la
+     * llamada FALLA en vez de salir sin firma (M18, auditoría
+     * 2026-12-07): salir sin firma en silencio dejaba el sync sin
+     * autenticar sin que nadie lo notara. Nunca lanza excepciones por
+     * la firma misma cuando no hay código: si el envío falla, lo hace
+     * como cualquier fallo de red.
      *
      * Pública para que el registro del token FCM (/sync/register-push,
      * SeneFcmTokenRegistrar) pueda usarla con el mismo esquema cuando
@@ -193,8 +206,10 @@ object SyncTransport {
                     val message = signatureMessage(timestampSeconds, "POST", path, body)
                     setRequestProperty("X-Sene-Signature", hmacSha256Hex(key, message))
                     setRequestProperty("X-Sene-Timestamp", timestampSeconds.toString())
-                } catch (_: Exception) {
-                    // No se pudo firmar: sale sin firma (modo transición).
+                } catch (e: Exception) {
+                    // M18: con código guardado, fallar en vez de salir
+                    // sin firma en silencio.
+                    throw IllegalStateException("No se pudo firmar la llamada $path", e)
                 }
             }
         }
@@ -216,7 +231,7 @@ object SyncTransport {
 
     /**
      * Pregunta /sync/status hasta vaciar los confirmados (A11).
-     * Devuelve (todoBien, todosLosIdsConfirmados).
+     * Devuelve (todoBien, todosLosIdsConfirmados, idsEnErrorTerminal).
      *
      * Primera llamada sin marca de agua: los 500 confirmados más
      * recientes, como antes. Si el servidor dice has_more, se sigue
@@ -227,19 +242,25 @@ object SyncTransport {
      * del barrido, se devuelve lo ya recogido con todoBien=false: lo
      * recogido sí se aplica y el próximo envío sigue donde quedó.
      * Con tope de seguridad de 20 páginas por envío.
+     * Los eventos en error terminal (M16) se recogen en todas las
+     * páginas: el servidor los informa en cada respuesta.
      */
-    fun queryStatusAcked(context: Context, installationId: String): Pair<Boolean, List<String>> {
+    fun queryStatusAcked(context: Context, installationId: String): Triple<Boolean, List<String>, List<String>> {
         val appContext = context.applicationContext
         val allAcked = mutableListOf<String>()
+        // El servidor informa TODOS los eventos en error en cada
+        // página (M16): el conjunto evita repetirlos entre páginas.
+        val allErrored = linkedSetOf<String>()
         val first = try {
             postSigned(appContext, "/sync/status", JSONObject().put("installation_id", installationId))
         } catch (_: Exception) {
-            return false to emptyList()
+            return Triple(false, emptyList(), emptyList())
         }
-        if (first.optBoolean("ok") != true) return false to emptyList()
+        if (first.optBoolean("ok") != true) return Triple(false, emptyList(), emptyList())
         var result = parseStatusResponse(first)
         allAcked.addAll(result.acked)
-        if (!result.hasMore) return true to allAcked
+        allErrored.addAll(result.errored)
+        if (!result.hasMore) return Triple(true, allAcked, allErrored.toList())
         var since = "1970-01-01T00:00:00.000Z"
         var sinceId = ""
         for (page in 0 until 20) {
@@ -250,22 +271,23 @@ object SyncTransport {
                     .put("since_id", sinceId)
                     .put("limit", 5000))
             } catch (_: Exception) {
-                return false to allAcked
+                return Triple(false, allAcked, allErrored.toList())
             }
-            if (resp.optBoolean("ok") != true) return false to allAcked
+            if (resp.optBoolean("ok") != true) return Triple(false, allAcked, allErrored.toList())
             result = parseStatusResponse(resp)
             allAcked.addAll(result.acked)
-            if (!result.hasMore) return true to allAcked
+            allErrored.addAll(result.errored)
+            if (!result.hasMore) return Triple(true, allAcked, allErrored.toList())
             val nextSince = result.nextSince
             val nextSinceId = result.nextSinceId
-            if (nextSince.isNullOrBlank() || nextSinceId.isNullOrBlank()) return false to allAcked
+            if (nextSince.isNullOrBlank() || nextSinceId.isNullOrBlank()) return Triple(false, allAcked, allErrored.toList())
             // Sin avance del cursor: no repetir lo mismo para siempre.
-            if (nextSince == since && nextSinceId == sinceId) return false to allAcked
+            if (nextSince == since && nextSinceId == sinceId) return Triple(false, allAcked, allErrored.toList())
             since = nextSince
             sinceId = nextSinceId
         }
         // Tope de seguridad: quedan confirmados sin leer; el próximo envío sigue.
-        return false to allAcked
+        return Triple(false, allAcked, allErrored.toList())
     }
 
     /** Extrae el BATCH=NNNNNN de un paquete [SYNC] (o "" si no viene). Pura. */
@@ -334,14 +356,39 @@ object SyncTransport {
             if (upload.optBoolean("ok") != true) {
                 return outcomeOf(false, upload.optString("error"), false, false)
             }
+            // M17/M22 (auditoría 2026-12-07): el servidor guarda los
+            // válidos y reporta los inválidos por ID y los conflictos
+            // (mismo ID, otro contenido). Esos eventos nunca se van a
+            // guardar: se apartan de la cola local para no re-subirlos
+            // en cada ciclo detrás del resto del paquete.
+            val rejected = mutableListOf<String>()
+            val conflictsArr = upload.optJSONArray("conflicts")
+            if (conflictsArr != null) for (i in 0 until conflictsArr.length()) {
+                val id = conflictsArr.optString(i)
+                if (id.isNotBlank()) rejected.add(id)
+            }
+            val invalidArr = upload.optJSONArray("invalid")
+            if (invalidArr != null) for (i in 0 until invalidArr.length()) {
+                val item = invalidArr.optJSONObject(i)
+                val id = if (item != null) item.optString("id") else invalidArr.optString(i)
+                if (id.isNotBlank()) rejected.add(id)
+            }
+            if (rejected.isNotEmpty()) {
+                try { SeneSync.dropServerRejectedEvents(context.applicationContext, rejected) } catch (_: Exception) { }
+            }
             // A11: se pregunta /sync/status hasta vaciar los confirmados
             // (queryStatusAcked), no una sola vez: con más de 500
             // confirmados entre dos consultas, una sola llamada dejaba
             // la cola sin vaciarse nunca.
-            val (statusOk, ackedIds) = queryStatusAcked(context.applicationContext, installationId)
+            val (statusOk, ackedIds, erroredIds) = queryStatusAcked(context.applicationContext, installationId)
             if (ackedIds.isNotEmpty()) {
                 val batch = extractBatch(packageText)
                 SeneSync.applyAck(context.applicationContext, buildAckText(batch, ackedIds))
+            }
+            // M16: los eventos en error terminal tampoco se reenvían:
+            // se apartan y quedan visibles en lastSyncText.
+            if (erroredIds.isNotEmpty()) {
+                try { SeneSync.dropServerRejectedEvents(context.applicationContext, erroredIds) } catch (_: Exception) { }
             }
             // Camino inverso (punto 6): después de cada envío, bajar los
             // cambios de perfil de SeneAdmin. Best-effort: nunca bloquea

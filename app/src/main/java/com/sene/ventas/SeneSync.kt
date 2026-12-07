@@ -478,8 +478,49 @@ object SeneSyncCore {
                 .put("amount", amount)
                 .put("worker", entry.employee)
                 .put("employeeId", entry.employeeId)
+                // M14 (auditoría 2026-12-07, M27 residual): el id de la
+                // solicitud, para verificar antes de volver a anotar
+                // que este préstamo ya se entregó (ver
+                // hasLoanDeliveryMove): sin él, una re-aplicación no
+                // podía distinguir un movimiento ya anotado de uno nuevo.
+                .put("entryId", entry.id)
                 .put("text", "PRÉSTAMO ENTREGADO A " + entry.employee + " | " + entry.reason + " | " + Store.money(amount) + " | Autorizado por el patrón | Descuento de nómina"))
             true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * ¿Ya se anotó en caja la entrega de este préstamo? (M14,
+     * auditoría 2026-12-07, M27 residual). Coincidencia exacta por
+     * entryId (el que anota [recordLoanDelivery]); para movimientos
+     * anotados antes de este cambio (sin entryId), un único
+     * LOAN_DISBURSEMENT del mismo trabajador, mismo importe y con
+     * fecha igual o posterior a la solicitud. Si hay más de un
+     * candidato viejo, no se da nada por hecho y se devuelve false:
+     * mejor anotar de más con el resguardo del defer que dejar un
+     * préstamo sin entregar por confundirlo con otro igual.
+     */
+    fun hasLoanDeliveryMove(c: Context, entry: EmployeePayroll.Entry): Boolean {
+        return try {
+            val app = c.applicationContext
+            val moves = Store.moves(app)
+            var legacyCandidates = 0
+            for (i in 0 until moves.length()) {
+                val x = moves.optJSONObject(i) ?: continue
+                if (x.optString("type") != "LOAN_DISBURSEMENT") continue
+                if (x.optString("entryId").isNotBlank()) {
+                    if (x.optString("entryId") == entry.id) return true
+                    continue
+                }
+                if (x.optString("employeeId") == entry.employeeId &&
+                    Store.moneyToCents(x.optDouble("amount", 0.0)) == entry.amountCents &&
+                    x.optLong("ts", 0L) >= entry.timestamp) {
+                    legacyCandidates++
+                }
+            }
+            legacyCandidates == 1
         } catch (_: Exception) {
             false
         }
@@ -678,14 +719,30 @@ object SeneSyncCore {
             // que vuelva a bajar; si no se puede anotar, también
             // queda en espera en vez de darse por bueno.
             if (decision.approved && expectedType == EmployeePayroll.TYPE_LOAN && !entry.cashDelivered) {
-                val cashCents = Store.moneyToCents(Store.cashBalance(app))
-                if (!EmployeePayroll.cashCovers(cashCents, entry.amountCents)) {
-                    return ReverseApply(false, "la caja no alcanza para entregar el préstamo", defer = true)
+                // M14 (auditoría 2026-12-07, M27 residual): antes de
+                // volver a anotar, verificar si el movimiento ya quedó
+                // anotado (un guardado de cashDelivered=true fallido
+                // tras anotar dejaba el préstamo para re-anotarse y la
+                // caja restaba el préstamo dos veces). Si ya está
+                // anotado, solo falta marcarlo entregado: no se revisa
+                // la caja (el dinero ya salió) ni se anota de nuevo.
+                val alreadyDelivered = hasLoanDeliveryMove(app, entry)
+                if (!alreadyDelivered) {
+                    val cashCents = Store.moneyToCents(Store.cashBalance(app))
+                    if (!EmployeePayroll.cashCovers(cashCents, entry.amountCents)) {
+                        return ReverseApply(false, "la caja no alcanza para entregar el préstamo", defer = true)
+                    }
+                    if (!recordLoanDelivery(app, entry)) {
+                        return ReverseApply(false, "no se pudo anotar la entrega del préstamo", defer = true)
+                    }
                 }
-                if (!recordLoanDelivery(app, entry)) {
-                    return ReverseApply(false, "no se pudo anotar la entrega del préstamo", defer = true)
+                // Si el guardado de cashDelivered=true falla, NO se da
+                // por buena la aplicación: queda en espera (defer) y
+                // el próximo pull verifica el movimiento ya anotado
+                // antes de volver a anotarlo (ver arriba).
+                if (!EmployeePayroll.updateRequestStatus(app, decision.entryId, EmployeePayroll.STATUS_APPROVED, decision.note, cashDelivered = true)) {
+                    return ReverseApply(false, "no se pudo marcar la entrega del préstamo", defer = true)
                 }
-                EmployeePayroll.updateRequestStatus(app, decision.entryId, EmployeePayroll.STATUS_APPROVED, decision.note, cashDelivered = true)
             }
             return ReverseApply(true)
         }
@@ -796,6 +853,11 @@ object SeneSync {
     private const val KEY_LAST_PACKAGE_BATCH = "last_package_batch"
     private const val KEY_LAST_ACK_TS = "last_ack_ts"
     private const val KEY_LAST_ACK_BATCH = "last_ack_batch"
+    // M16/M17/M22 (auditoría 2026-12-07): eventos que el servidor
+    // rechazó para siempre (en error terminal, inválidos o en
+    // conflicto): se apartan de la cola para no reenviarlos y sus IDs
+    // quedan guardados para mostrarlos en lastSyncText.
+    private const val KEY_REJECTED_IDS = "rejected_ids"
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -912,7 +974,39 @@ object SeneSync {
         val ack = p.getLong(KEY_LAST_ACK_TS, 0L)
         val fmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("es", "MX"))
         val ackText = if (ack > 0) fmt.format(Date(ack)) else "sin confirmación aún"
-        return "Último envío: " + ackText + " · Pendientes: " + pendingCount(c)
+        val rejected = rejectedIds(c).size
+        return "Último envío: " + ackText + " · Pendientes: " + pendingCount(c) +
+            if (rejected > 0) " · $rejected evento(s) rechazados por el servidor" else ""
+    }
+
+    /** IDs apartados por rechazo del servidor (M16/M17/M22). */
+    fun rejectedIds(c: Context): List<String> = try {
+        val a = JSONArray(prefs(c).getString(KEY_REJECTED_IDS, "[]") ?: "[]")
+        List(a.length()) { a.optString(it) }.filter { it.isNotBlank() }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    /**
+     * Aparta eventos de la cola local porque el servidor los rechazó
+     * para siempre (M16: en error terminal; M17: inválidos; M22: en
+     * conflicto con otro contenido). Sin esto se re-subían en cada
+     * paquete y "Pendientes" nunca llegaba a 0. Los IDs quedan
+     * guardados y se muestran en [lastSyncText]: el rechazo deja de
+     * ser silencioso. Devuelve cuántos se apartaron.
+     */
+    @Synchronized
+    fun dropServerRejectedEvents(c: Context, ids: List<String>): Int {
+        val drop = ids.filter { it.isNotBlank() }.toSet()
+        if (drop.isEmpty()) return 0
+        val remaining = pending(c).filter { SeneSyncCore.eventIdOf(it) !in drop }
+        val dropped = pending(c).size - remaining.size
+        if (dropped > 0) savePending(c, remaining)
+        val kept = (rejectedIds(c) + drop).distinct().takeLast(50)
+        val a = JSONArray()
+        kept.forEach { a.put(it) }
+        prefs(c).edit().putString(KEY_REJECTED_IDS, a.toString()).apply()
+        return dropped
     }
 
     // ---------- Emisores por operación ----------
