@@ -564,6 +564,14 @@ internal object SeneApprovedKnowledge {
         val q = normalize(raw)
         if (q.isBlank()) return null
 
+        // L8 (auditoria 2026-12-07): "a que hora entro hoy?" no es la
+        // pregunta de manana (entrada 66): se resuelve con el startTs
+        // real del turno, antes de que el alias "a que hora entro" de
+        // la entrada 66 la robe y devuelva lo generico.
+        if ("hoy" in q && "ayer" !in q && listOf("a que hora entro", "a que hora entre", "hora de entrada", "a que hora empiezo", "cuando entre", "cuando entro").any { q.contains(it) }) {
+            return shiftEntryTodayAnswer(context)
+        }
+
         // Las consultas que requieren datos reales siempre se resuelven con Store, no con frases genéricas.
         if (listOf("cuanto tenemos en caja", "cuanto hay en caja", "saldo de caja").any { q.contains(normalize(it)) }) return null
         if (listOf("cuanto se vendio", "cuanto vendimos", "ventas del dia", "ventas de hoy", "ventas de ayer").any { q.contains(normalize(it)) }) return null
@@ -595,6 +603,17 @@ internal object SeneApprovedKnowledge {
             return answers.optString(item.optInt("primary", match.primary) - 1).takeIf { it.isNotBlank() }
         }
         return match.answers.getOrNull(match.primary - 1)
+    }
+
+    // L8 (auditoria 2026-12-07): hora real de entrada de hoy, del
+    // startTs del turno activo (igual que "a que hora entre hoy?" en
+    // SeneChat.kt, pero para la forma en presente "entro hoy").
+    fun shiftEntryTodayAnswer(context: Context): String {
+        val qShift = Store.shift(context) ?: return "Hoy no iniciaste turno."
+        val startTs = qShift.optLong("startTs", 0L)
+        if (startTs <= 0L) return "No encuentro la hora de entrada de hoy."
+        val hour = SimpleDateFormat("HH:mm", Locale("es", "MX")).format(Date(startTs))
+        return "Entraste hoy a las $hour."
     }
 
     // G5 (auditoría 2026-12-07): el turno guarda expectedEndTs y
