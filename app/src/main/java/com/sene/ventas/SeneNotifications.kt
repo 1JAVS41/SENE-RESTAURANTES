@@ -63,6 +63,9 @@ object SeneNotifications {
     private const val KEY_ALARM_END = "alarma_fin"
     private const val ALARM_REQUEST = 9101
     private const val CLOSE_NOTIFICATION_ID = 9001
+    private const val DECISION_ID_BASE = 100000
+    private const val DECISION_ID_MAX = 2000
+    private const val KEY_DECISION_ID_SEQ = "decision_id_seq"
 
     private fun prefs(c: Context) =
         c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -156,6 +159,22 @@ object SeneNotifications {
     private fun decisionKey(entryId: String, approved: Boolean) =
         "decision:$entryId:${if (approved) "A" else "R"}"
 
+    // L45 (auditoria 2026-12-07): el ID de aviso de decision ya no usa
+    // hashCode() (dos entryId podian colisionar y un aviso pisaba al
+    // otro). ID secuencial por evento, como SeneAdmin: base 100000 +
+    // secuencia guardada (tope 2000, se reutiliza en ciclo); cada
+    // decision guarda su ID para que siempre sea el mismo.
+    private fun decisionNotificationId(c: Context, entryId: String, approved: Boolean): Int {
+        val p = prefs(c)
+        val key = "decision_id:" + decisionKey(entryId, approved)
+        val existing = p.getInt(key, 0)
+        if (existing != 0) return existing
+        val seq = p.getInt(KEY_DECISION_ID_SEQ, 0)
+        val id = DECISION_ID_BASE + (seq % DECISION_ID_MAX)
+        p.edit().putInt(key, id).putInt(KEY_DECISION_ID_SEQ, seq + 1).apply()
+        return id
+    }
+
     private fun decisionText(isLoan: Boolean, approved: Boolean): String = when {
         isLoan && approved -> "Tu préstamo fue aprobado."
         isLoan && !approved -> "Tu préstamo fue rechazado."
@@ -166,10 +185,14 @@ object SeneNotifications {
     private fun postDecision(c: Context, entryId: String, isLoan: Boolean, approved: Boolean) {
         val app = c.applicationContext
         ensureChannel(app)
+        // L49 (auditoria 2026-12-07): sin CLEAR_TASK: mataba la pantalla
+        // de trabajo con el turno abierto; al pulsar Atras desde MIS
+        // SOLICITUDES se salia de la app. Como SeneAdmin: CLEAR_TOP.
         val intent = Intent(app, PayrollLoanRequestsActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val notificationId = decisionNotificationId(app, entryId, approved)
         val pending = PendingIntent.getActivity(
-            app, ("dec$entryId:${if (approved) "A" else "R"}").hashCode(), intent,
+            app, notificationId, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(app, CHANNEL_ID)
@@ -181,14 +204,16 @@ object SeneNotifications {
             .setAutoCancel(true)
             .build()
         (app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
-            ?.notify(("dec$entryId:${if (approved) "A" else "R"}").hashCode(), notification)
+            ?.notify(notificationId, notification)
     }
 
     private fun postCloseTime(c: Context, shiftId: String) {
         val app = c.applicationContext
         ensureChannel(app)
+        // L49 (auditoria 2026-12-07): sin CLEAR_TASK, igual que el aviso
+        // de decision: no se mata la pantalla de trabajo (CLEAR_TOP).
         val intent = Intent(app, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pending = PendingIntent.getActivity(
             app, CLOSE_NOTIFICATION_ID, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
