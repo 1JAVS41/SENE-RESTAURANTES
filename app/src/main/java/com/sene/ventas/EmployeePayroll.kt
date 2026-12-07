@@ -177,7 +177,7 @@ object EmployeePayroll {
         // L10 (auditoria 2026-12-07): se cierran TODOS los turnos abiertos
         // del trabajador, no solo el mas reciente: si llegara a haber dos
         // abiertos, el mas viejo ya no quedaria abierto para siempre.
-        val open=all.indices.filter{it.employeeId==employeeId&&it.startedAt>0L&&it.closedAt==0L}
+        val open=all.indices.filter{all[it].employeeId==employeeId&&all[it].startedAt>0L&&all[it].closedAt==0L}
         if(open.isNotEmpty()){
             for(i in open)all[i]=all[i].copy(closedAt=ts,closureReason=reason,closureSource=source,completedWorkday=completedWorkday)
         } else {

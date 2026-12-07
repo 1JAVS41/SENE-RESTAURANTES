@@ -922,10 +922,10 @@ class MainActivity:FragmentActivity(){
  private fun printPendingNext(tickets:List<PendingTicket>,index:Int){
   if(index>=tickets.size)return
   val t=tickets[index]
-  printReceiptIfConfigured(t.ticketId,t.total,t.items,fromQueue=true,saleDate=t.date){ok->
+  printReceiptIfConfigured(t.ticketId,t.total,t.items,fromQueue=true,onDone={ok->
    if(ok){removePendingTicket(t.ticketId);printPendingNext(tickets,index+1)}
    else{val remaining=tickets.size-index;runOnUiThread{msg("No se pudo imprimir un ticket. Quedan "+remaining+" pendientes.")};printPendingNext(tickets,index+1)}
-  }
+  },saleDate=t.date)
  }
  // No se pudo imprimir: el ticket queda guardado para imprimirlo cuando la
  // impresora se conecte. Si ya venía de la lista de pendientes, no se duplica.
