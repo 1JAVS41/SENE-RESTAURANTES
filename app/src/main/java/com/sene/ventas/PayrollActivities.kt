@@ -70,15 +70,18 @@ class PayrollRequestActivity:FragmentActivity(){
    AlertDialog.Builder(this).setTitle("CONFIRMAR CONSUMO")
     .setMessage(found.optString("name")+"\nCantidad: $q\nImporte: "+EmployeePayroll.money(cents)+"\n\nQueda en espera de autorización del patrón. Se descontará de tu nómina solo cuando él lo autorice.")
     .setPositiveButton("CONFIRMAR"){_,_->
-     val entry=EmployeePayroll.addRequest(this,EmployeePayroll.TYPE_CONSUMPTION,cents,description=found.optString("name")+" x$q",employeeId=workerId,productCode=found.optString("code"),productQty=q)
-     if(entry==null){val cap2=EmployeePayroll.capacity(this,workerId);Toast.makeText(this,if(cap2.earnedCents<=0L)"Todavía no has ganado nada en este periodo. Trabaja primero y luego podrás pedir prestado o consumir." else "No se pudo registrar. Revisa el límite.",Toast.LENGTH_LONG).show();return@setPositiveButton}
      // El producto sale del inventario AL PEDIRLO (decisión del dueño
      // 2026-12-02 11:09 CST, ver NOTAS §10): el trabajador ya se lo
      // lleva al confirmar. La autorización del patrón solo decide si
      // se descuenta de la nómina; si se rechaza, el producto VUELVE
      // al inventario (decisión del dueño 2026-12-02 11:22 CST, ver
      // SeneSyncCore.returnConsumptionStock).
+     // L11 (auditoría 2026-12-07): el stock baja ANTES de emitir la
+     // solicitud: si la app muere entre ambas, no queda un consumo
+     // PENDIENTE en SeneAdmin con el producto todavía en inventario.
      val amount=found.optDouble("price")*q;found.put("stock",found.optInt("stock")-q);Store.saveProducts(this,products)
+     val entry=EmployeePayroll.addRequest(this,EmployeePayroll.TYPE_CONSUMPTION,cents,description=found.optString("name")+" x$q",employeeId=workerId,productCode=found.optString("code"),productQty=q)
+     if(entry==null){found.put("stock",found.optInt("stock")+q);Store.saveProducts(this,products);val cap2=EmployeePayroll.capacity(this,workerId);Toast.makeText(this,if(cap2.earnedCents<=0L)"Todavía no has ganado nada en este periodo. Trabaja primero y luego podrás pedir prestado o consumir." else "No se pudo registrar. Revisa el límite.",Toast.LENGTH_LONG).show();return@setPositiveButton}
      Store.addMove(this,JSONObject().put("type","EMPLOYEE_CONSUMPTION").put("ts",System.currentTimeMillis()).put("time",stampPayroll()).put("amount",amount).put("worker",workerName).put("employeeId",workerId).put("text","CONSUMO DE EMPLEADO: $workerName | "+found.optString("name")+" x$q | "+Store.money(amount)+" | Descuento de nómina"))
      Toast.makeText(this,"Consumo registrado, en espera de autorización. Se descontará de tu nómina cuando el patrón lo autorice.",Toast.LENGTH_LONG).show();draw()
     }.setNegativeButton("VOLVER",null).show()
