@@ -1354,7 +1354,7 @@ function parseSyncEvent(line, from) {
 // Responde { ok, batch, received, stored, duplicates, conflicts, invalid, signed }.
 // `invalid` (M17) son los eventos con problema, por ID y detalle: no se
 // guardaron, pero tampoco bloquearon a los válidos del mismo paquete.
-async function syncUpload(request, env, pre) {
+async function syncUpload(request, env, pre, ctx) {
   const body = pre?.body;
   if (!body || typeof body !== "object") {
     return json({ ok: false, error: "DATOS_INVALIDOS" }, 400);
@@ -1417,14 +1417,18 @@ async function syncUpload(request, env, pre) {
 
   // Aviso push (best-effort): si se guardó al menos un evento nuevo, avisa
   // al instante a quien recibe, para que tome el paquete sin pedir nada.
+  // L6 (auditoría 2026-12-07): el push NO se espera en línea dentro de
+  // /sync/upload (llegaba a ~20 s de espera): se lanza en segundo plano
+  // con ctx.waitUntil y la respuesta sale de inmediato. Sin ctx (fuera de
+  // Workers) se espera como antes, para no perder el aviso.
   // Nunca cambia ni rompe esta respuesta (ver notifySeneAdminSync y
   // notifyVentasSync).
   if (stored > 0) {
-    if (parsed.header.FROM === "SENEADMIN") {
-      await notifyVentasSync(env, installationId, parsed.header.BATCH);
-    } else {
-      await notifySeneAdminSync(env, installationId, parsed.header.BATCH);
-    }
+    const notify = parsed.header.FROM === "SENEADMIN"
+      ? notifyVentasSync(env, installationId, parsed.header.BATCH)
+      : notifySeneAdminSync(env, installationId, parsed.header.BATCH);
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(notify);
+    else await notify;
   }
 
   return json({ ok: true, batch: parsed.header.BATCH, received, stored, duplicates: received - stored - conflicts.length, conflicts, invalid: parsed.invalid || [], signed: sig.signed });
@@ -1767,7 +1771,13 @@ async function getFcmAccessToken(env) {
     signal: AbortSignal.timeout(10000)
   });
 
-  if (!response.ok) throw new Error("token HTTP " + response.status);
+  if (!response.ok) {
+    // L7 (auditoría 2026-12-07): un 401 invalida la caché: el token
+    // guardado ya no vale y no debe seguir usándose hasta caducar
+    // (máx. 1 h); el siguiente aviso pide uno nuevo.
+    if (response.status === 401) fcmAccess = null;
+    throw new Error("token HTTP " + response.status);
+  }
 
   const data = await response.json();
 
@@ -1783,7 +1793,10 @@ function buildFcmMessage(token, batch) {
   return { message: { token, data: { type: "sync", batch }, android: { priority: "high" } } };
 }
 
-async function sendFcmSyncPush(env, token, batch) {
+// L7 (auditoría 2026-12-07): pushTable es la tabla del token de esa app
+// ("push_tokens" SeneAdmin o "push_tokens_ventas" VENTAS); solo se borra
+// el token muerto de esa tabla, nunca de la otra app.
+async function sendFcmSyncPush(env, token, batch, installationId, pushTable) {
   const accessToken = await getFcmAccessToken(env);
 
   if (!accessToken) return false;
@@ -1799,6 +1812,21 @@ async function sendFcmSyncPush(env, token, batch) {
     let snippet = "";
     try { snippet = (await response.text()).slice(0, 200); } catch {}
     console.warn("fcm: envío rechazado HTTP " + response.status + " " + snippet);
+    // L7: un 401 invalida la caché del access token: ya no vale y el
+    // siguiente aviso pide uno nuevo, en vez de fallar hasta caducar.
+    if (response.status === 401) fcmAccess = null;
+    // L7: token muerto (404 o UNREGISTERED): se borra de su tabla para
+    // no reintentarlo en cada subida. Se vuelve a registrar solo al
+    // abrir la app, que es lo que ya lo repara hoy.
+    if ((response.status === 404 || snippet.includes("UNREGISTERED")) && installationId) {
+      const table = pushTable === "push_tokens_ventas" ? "push_tokens_ventas" : "push_tokens";
+      try {
+        await env.DB.prepare("DELETE FROM " + table + " WHERE installation_id=?").bind(installationId).run();
+        console.warn("fcm: token muerto borrado de " + table);
+      } catch (error) {
+        console.warn("fcm: no se pudo borrar el token muerto: " + (error?.message || error));
+      }
+    }
     return false;
   }
 
@@ -1818,7 +1846,7 @@ async function notifySeneAdminSync(env, installationId, batch) {
       return false;
     }
 
-    return await sendFcmSyncPush(env, row.fcm_token, batch);
+    return await sendFcmSyncPush(env, row.fcm_token, batch, installationId, "push_tokens");
   } catch (error) {
     console.warn("fcm: no se pudo avisar a SeneAdmin: " + (error?.message || error));
     return false;
@@ -1838,7 +1866,7 @@ async function notifyVentasSync(env, installationId, batch) {
       return false;
     }
 
-    return await sendFcmSyncPush(env, row.fcm_token, batch);
+    return await sendFcmSyncPush(env, row.fcm_token, batch, installationId, "push_tokens_ventas");
   } catch (error) {
     console.warn("fcm: no se pudo avisar a SENE VENTAS: " + (error?.message || error));
     return false;
@@ -1961,7 +1989,7 @@ export default {
     );
   },
 
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") return new Response(null, { headers: cors });
     const url = new URL(request.url);
     try {
@@ -1987,7 +2015,7 @@ export default {
         let parsedBody = null;
         try { parsedBody = JSON.parse(rawText); } catch { parsedBody = null; }
         const pre = { rawText, body: parsedBody };
-        if (url.pathname === "/sync/upload") return await syncUpload(request, env, pre);
+        if (url.pathname === "/sync/upload") return await syncUpload(request, env, pre, ctx);
         if (url.pathname === "/sync/register-push") return await syncRegisterPush(request, env, pre);
         if (url.pathname === "/sync/pending") return await syncPending(request, env, "VENTAS", pre);
         if (url.pathname === "/sync/pending-ventas") return await syncPending(request, env, "SENEADMIN", pre);
