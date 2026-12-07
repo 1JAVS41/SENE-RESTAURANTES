@@ -822,8 +822,11 @@ class MainActivity:FragmentActivity(){
   if(name==null)return false
   val n=name.trim().uppercase()
   if(n.contains("FUNPRINT")||n.contains("FUN PRINT"))return true
-  val models=listOf("MX05","MX06","MX07","MX08","MX09","MX10","MX11","MX12","MX13","MXW01","GB01","GB02","GB03","GT01","C9","C15","C17","C18","C20","C23","C31","X6","X5","PD01","M2","M3","M5")
-  return models.any{n==it||n.startsWith(it+"-")||n.startsWith(it+"_")||n.startsWith(it+" ")}
+  // L28 (auditoria 2026-12-07): misma lista que CatBlePrinter.isCatPrinterName
+  // (MXW009/MXW010 incluidos) y casa tambien el nombre sin separador
+  // (MX06BT): el modelo seguido de una letra es el mismo modelo.
+  val models=listOf("MX05","MX06","MX07","MX08","MX09","MX10","MX11","MX12","MX13","MXW01","MXW009","MXW010","GB01","GB02","GB03","GT01","C9","C15","C17","C18","C20","C23","C31","X6","X5","PD01","M2","M3","M5")
+  return models.any{n==it||n.startsWith(it+"-")||n.startsWith(it+"_")||n.startsWith(it+" ")||(n.startsWith(it)&&n.length>it.length&&n[it.length].isLetter())}
  }
  private fun openPrinterSocket(device:BluetoothDevice):BluetoothSocket?{
   try{BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery()}catch(_:Exception){}
@@ -1336,6 +1339,9 @@ class MainActivity:FragmentActivity(){
    panel.addView(TextView(this).apply{text="TICKET REGISTRADO";textSize=16f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);gravity=Gravity.CENTER})
    panel.addView(TextView(this).apply{text="TOTAL: "+Store.money(total);textSize=20f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(0xFF168B45.toInt());gravity=Gravity.CENTER;setPadding(0,dp(8),0,dp(6))})
    panel.addView(ImageView(this).apply{setImageBitmap(bitmap);adjustViewBounds=true;scaleType=ImageView.ScaleType.FIT_CENTER})
+   // L26 (auditoria 2026-12-07): la pantalla del ticket muestra el folio
+   // completo como texto, igual que lo imprimen SPP y BLE.
+   panel.addView(TextView(this).apply{text="FOLIO: "+ticketId;textSize=14f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
    panel.addView(TextView(this).apply{text="Conserva este código de barras. Se necesita para corregir esta venta.";textSize=12f;setTextColor(SENE_MUTED);gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
    AlertDialog.Builder(this).setTitle("COMPROBANTE SENE").setView(panel).setPositiveButton("CERRAR",null).setNeutralButton("IMPRIMIR TICKET"){_,_->
     if(getSharedPreferences("sene_ventas_local",0).getString("printer_address",null).isNullOrBlank())showPrinterSetup() else printReceiptIfConfigured(ticketId,total,items)
