@@ -560,7 +560,10 @@ private class ComicThoughtView(context: Context, private val message: String) : 
         p.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
         p.textSize = dp(21f)
         p.setShadowLayer(dp(1.5f), 0f, dp(1f), 0x884A2B00.toInt())
-        canvas.drawText("¡OYE, PATRÓN!", w / 2f, dp(37f), p)
+        // L34 (auditoría 2026-12-07): la burbuja se instala en la pantalla
+        // de ventas del trabajador (App.kt installSeneAdvisor), así que el
+        // saludo es para el trabajador, no para el patrón.
+        canvas.drawText("¡HOLA, TRABAJADOR!", w / 2f, dp(37f), p)
         p.clearShadowLayer()
         p.color = SENE_TEXT
         p.typeface = Typeface.create("sans-serif", Typeface.BOLD_ITALIC)

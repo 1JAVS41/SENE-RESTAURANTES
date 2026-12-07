@@ -20,7 +20,11 @@ internal object SeneApprovedKnowledge {
     // actualizaba las entradas ya guardadas, así que las correcciones del
     // código no llegaban a los teléfonos instalados. Con otra clave, seed()
     // vuelve a sembrar todas las entradas corregidas.
-    private const val KEY = "approved_knowledge_v2"
+    // Leves L32-L41 (auditoría 2026-12-07): v3. Las correcciones son texto
+    // de entradas existentes y entradas quitadas (3, 4, 11) y una
+    // entrada nueva (78), así que sin otra clave los teléfonos instalados
+    // seguirían viendo el texto viejo. Con v3, seed() resiembra todo.
+    private const val KEY = "approved_knowledge_v3"
 
     private data class Entry(
         val id: Int,
@@ -51,27 +55,10 @@ internal object SeneApprovedKnowledge {
                 "Para corregir una venta, en la pantalla de VENTAS abre HERRAMIENTAS SENE y toca CORREGIR VENTA. Ahí escaneas el código de barras del ticket y cambias el producto. Una venta no se elimina del historial: se corrige."
             )
         ),
-        Entry(3, "¿Cuánto tenemos en caja?", 4,
-            listOf("cuanto tenemos en caja", "cuanto hay en caja", "saldo de caja"),
-            listOf(
-                "Consulta el saldo actual de caja registrado en el turno.",
-                "Puedo ayudarte a revisar cuánto dinero hay en caja según los movimientos registrados.",
-                "En el módulo de caja revisa ingresos, retiros, movimientos y saldo disponible, de acuerdo con tus permisos.",
-                "Solo pregunta «¿Cuánto tenemos en caja?» y SENE IA consultará los registros locales para mostrarte el saldo correspondiente.",
-                "SENE VENTAS facilita el control de caja mediante el registro de operaciones y movimientos, para consultar la información financiera del turno."
-            )
-        ),
-        Entry(4, "¿Cuánto se vendió tal día?", 4,
-            listOf("cuanto se vendio tal dia", "cuanto vendimos el", "ventas del dia", "ventas del dia"),
-            listOf(
-                "Puedes consultar el importe de las ventas de cualquier fecha en el historial diario.",
-                "Dime qué día quieres revisar y te ayudaré a conocer el total de ventas registrado.",
-                "SENE VENTAS permite consultar los registros de ventas por fecha para conocer los importes acumulados de cada día.",
-                "Solo pregunta, por ejemplo: «¿Cuánto vendimos el 05/11/2026?». SENE IA buscará en los registros locales y te mostrará el total vendido en esa fecha.",
-                "Puedes dar seguimiento a las operaciones de venta y revisar el desempeño de cada día."
-            )
-        ),
-
+        // L38 (auditoría 2026-12-07): las entradas 3, 4 y 11 se quitaron.
+        // Eran código muerto: answer() las excluía y esas preguntas ya se
+        // resuelven con datos reales en SeneChat.kt (caja del turno,
+        // ventas por fecha y hora de salida del turno).
         Entry(6, "¿Cómo elimino una venta?", 4,
             listOf("como elimino una venta", "quiero eliminar una venta", "borrar una venta"),
             listOf(
@@ -98,7 +85,7 @@ internal object SeneApprovedKnowledge {
             listOf(
                 "Para vender, ingresa al módulo Ventas, busca el producto que deseas vender, agrégalo a la operación y registra la venta siguiendo las opciones disponibles en pantalla.",
                 "¡Claro! Te explico: entra a Ventas, busca el producto o escanea su código, selecciona el artículo, indica la cantidad, revisa los productos agregados y confirma la operación utilizando las opciones disponibles.",
-                "¡Con gusto! Te puedo acompañar durante el proceso. Primero entra a Ventas y dime qué aparece en tu pantalla. Te iré indicando qué hacer.",
+                "¡Con gusto! Te explico los pasos: entra a Ventas, busca o escanea el producto, agrégalo al ticket, revisa el total y toca COBRAR. No veo tu pantalla: si te atoras en un paso, dime en cuál y te explico ese paso.",
                 "¡Vamos a realizar tu primera venta! SENE VENTAS te permite localizar productos, agregarlos a una operación y registrar tus ventas. Si tienes alguna dificultad, dime en qué paso estás y te ayudaré.",
                 "El proceso de venta consiste en seleccionar los productos solicitados, verificar cantidades e importes y registrar la operación. Es importante revisar los datos antes de confirmar."
             )
@@ -108,29 +95,19 @@ internal object SeneApprovedKnowledge {
             listOf(
                 "¡No te preocupes! Estoy aquí para ayudarte. Dime qué parte de la aplicación se te está dificultando y te explicaré cómo utilizarla.",
                 "¡Con gusto te ayudo! Vamos poco a poco. Dime en qué módulo estás y te explicaré qué hacer, paso a paso.",
-                "No te preocupes, aprenderemos juntos. Primero dime qué aparece en tu pantalla y te iré guiando hasta que puedas realizar lo que necesitas.",
+                "No te preocupes, vamos poco a poco. No veo tu pantalla: dime qué quieres hacer o en qué parte te atoraste y te explico cómo hacerlo, paso a paso.",
                 "¡Para eso estoy! 🤖 Puedo orientarte sobre las funciones de SENE VENTAS. Cuéntame qué quieres hacer o qué parte no entiendes y buscaremos la manera más sencilla.",
                 "SENE VENTAS está diseñado para facilitar tus actividades. Si tienes dificultades para utilizarlo, puedo orientarte en el funcionamiento de sus módulos y operaciones."
-            )
-        ),
-        Entry(11, "¿A qué hora salgo?", 2,
-            listOf("a que hora salgo", "hora de salida", "cuando termina mi jornada"),
-            listOf(
-                "Puedo ayudarte a consultar tu horario de salida. Déjame verificar si tienes un horario registrado.",
-                "¡Claro! 😊 Vamos a revisar tu horario para saber a qué hora termina tu jornada.",
-                "Solo pregúntame «¿A qué hora salgo?» y consultaré tu horario registrado para darte la hora de salida correspondiente.",
-                "Tu hora de salida depende del turno que tengas asignado. Si tu horario no aparece registrado, podemos consultar con el administrador.",
-                "SENE IA puede orientarte sobre tus horarios laborales. La hora de salida deberá verificarse conforme al turno asignado y a la información disponible."
             )
         ),
         Entry(12, "¿Qué puedes mejorar?", 5,
             listOf("que puedes mejorar", "que mejorarias", "como puedes mejorar"),
             listOf(
-                "Puedo mejorar aprendiendo de las preguntas y respuestas que se aprueban, para comprenderte mejor y ofrecerte respuestas cada vez más útiles.",
+                "No aprendo de nuestras conversaciones: lo que sé es un conocimiento fijo que el patrón revisa y actualiza. Si una respuesta no te sirve, díselo al patrón para que la corrija.",
                 "Puedo ayudarte a trabajar más fácilmente, orientarte en ventas, inventario, caja y consultas, y explicarte los procesos paso a paso.",
-                "Puedo ampliar mis conocimientos sobre SENE VENTAS, aprender nuevas formas de responder y mejorar mi capacidad para entender lo que necesitas.",
-                "¡Muchas cosas! 🤖 Puedo mejorar mi manera de conversar, comprender tus preguntas, ayudarte a resolver problemas y orientarte mejor durante tu jornada.",
-                "Mi objetivo es evolucionar contigo: mejorar mis respuestas, aprender de las experiencias aprobadas, comprender mejor SENE VENTAS y facilitar cada vez más tus actividades."
+                "Lo que sé de SENE VENTAS es fijo: no aprendo solo ni guardo lo que me cuentas. Si necesitas algo que no sé, díselo al patrón para que lo agregue.",
+                "¡Muchas cosas! 🤖 Puedo explicarte mejor los pasos, ayudarte a resolver problemas y orientarte durante tu jornada, con lo que ya sé de SENE VENTAS.",
+                "Mi objetivo es ayudarte cada vez mejor con lo que ya sé de SENE VENTAS: explicarte los pasos, revisar tus dudas y orientarte durante tu jornada. No aprendo de nuestras conversaciones."
             )
         ),
         Entry(13, "¿Cómo registro una venta?", 1,
@@ -178,7 +155,7 @@ internal object SeneApprovedKnowledge {
         Entry(20, "¿Cómo calculo el valor de mi inventario?", 1,
             listOf("como calculo el valor de mi inventario"),
             listOf(
-                "Multiplica la cantidad existente de cada producto por su costo unitario y suma los resultados. El cálculo depende de que los costos estén correctamente registrados."
+                "En VENTAS no se guarda el costo de compra de los productos, así que el valor del inventario por costo no se puede calcular aquí. Lo que sí puedes calcular es su valor de venta: multiplica la cantidad de cada producto por su precio de venta y suma los resultados."
             )
         ),
         Entry(21, "¿Cómo evito quedarme sin mercancía?", 1,
@@ -202,13 +179,13 @@ internal object SeneApprovedKnowledge {
         Entry(24, "¿Cómo calculo mi ganancia por producto?", 1,
             listOf("como calculo mi ganancia por producto"),
             listOf(
-                "Resta el costo de compra al precio de venta. Para conocer la ganancia real también debes considerar los gastos asociados."
+                "VENTAS no guarda el costo de compra, así que la ganancia por producto no se puede calcular aquí sola. Si sabes cuánto te costó, réstalo al precio de venta: esa es tu ganancia bruta por unidad, antes de otros gastos."
             )
         ),
         Entry(25, "¿Cómo sé cuánto dinero debería haber en caja?", 1,
             listOf("como se cuanto dinero deberia haber en caja"),
             listOf(
-                "Compara el saldo inicial con los ingresos y retiros registrados. El resultado debe coincidir con el efectivo contado, considerando otros medios de pago por separado."
+                "Compara el saldo inicial con los ingresos y retiros registrados. El resultado debe coincidir con el efectivo contado. En VENTAS las ventas son en efectivo: no hay otros medios de pago."
             )
         ),
         Entry(26, "¿Cómo puedo controlar mejor mis gastos?", 1,
@@ -226,7 +203,7 @@ internal object SeneApprovedKnowledge {
         Entry(28, "¿Cómo puedo conseguir clientes nuevos?", 1,
             listOf("como puedo conseguir clientes nuevos"),
             listOf(
-                "Aprovecha las recomendaciones, publica tus productos, mantén visible tu negocio y ofrece promociones que realmente aporten valor."
+                "Aprovecha las recomendaciones de tus clientes, mantén visible tu negocio y ofrece un buen servicio. En VENTAS no hay una función para publicar productos ni para atraer clientes."
             )
         ),
         Entry(29, "¿Cómo puedo lograr que mis clientes regresen?", 1,
@@ -262,7 +239,7 @@ internal object SeneApprovedKnowledge {
         Entry(34, "¿Qué promociones puedo ofrecer?", 1,
             listOf("que promociones puedo ofrecer"),
             listOf(
-                "Puedes probar paquetes, descuentos por cantidad, productos complementarios o promociones temporales. Mide cuáles generan mejores resultados."
+                "En VENTAS no hay una función para crear promociones. Las promociones las decide el patrón; en la app solo se cobra el precio que tiene cada producto."
             )
         ),
         Entry(35, "¿Cómo puedo aumentar mis ventas?", 1,
@@ -292,7 +269,7 @@ internal object SeneApprovedKnowledge {
         Entry(39, "¿Qué debo revisar al cerrar el día?", 1,
             listOf("que debo revisar al cerrar el dia"),
             listOf(
-                "Revisa ventas, efectivo, otros medios de pago, retiros, gastos e inventario. Compara los registros con los resultados reales."
+                "Revisa ventas, efectivo, retiros y el inventario. Compara los registros con los resultados reales. En VENTAS todo se cobra en efectivo: no hay otros medios de pago."
             )
         ),
         Entry(40, "¿Qué indicadores debo revisar cada semana?", 1,
@@ -339,7 +316,7 @@ internal object SeneApprovedKnowledge {
         Entry(46, "¿Cómo agrego productos al inventario?", 1,
             listOf("como agrego productos al inventario", "agregar productos al inventario", "como agrego productos", "agregar productos", "como doy de alta un producto", "agregar producto al inventario"),
             listOf(
-                "Cuando llega mercancía del proveedor:\n\n1. En HERRAMIENTAS SENE, toca AGREGAR INVENTARIO.\n2. Escanea el código del producto o escríbelo.\n3. Escribe el nombre, el precio de venta y cuántos llegaron.\n4. Escribe cuánto le pagarás al proveedor (si no le pagas ahora, escribe 0).\n5. Toca Continuar y confirmar.\n\nEl pago al proveedor se descuenta de la caja al guardar."
+                "Cuando llega mercancía del proveedor:\n\n1. En HERRAMIENTAS SENE, toca AGREGAR INVENTARIO.\n2. Escanea el código del producto o escríbelo.\n3. Si es un producto nuevo, escribe el nombre, el precio de venta y cuántos llegaron. Si ya existe, la app llena sola su nombre y su precio y el precio no se puede cambiar: solo escribe cuántos llegaron.\n4. Escribe cuánto le pagarás al proveedor (si no le pagas ahora, escribe 0).\n5. Toca Continuar y confirmar.\n\nEl pago al proveedor se descuenta de la caja al guardar."
             )
         ),
         Entry(47, "¿Cuál es el PIN de SOY PATRÓN?", 1,
@@ -357,7 +334,7 @@ internal object SeneApprovedKnowledge {
         Entry(49, "Llegó proveedor, ¿qué hago?", 1,
             listOf("llego proveedor", "llego el proveedor", "llega proveedor", "que hago si llega el proveedor", "llego un proveedor"),
             listOf(
-                "Recibe la mercancía y regístrala:\n\n1. En HERRAMIENTAS SENE, toca AGREGAR INVENTARIO.\n2. Escanea el código del producto o escríbelo.\n3. Escribe el nombre, el precio de venta y cuántos llegaron.\n4. Escribe cuánto le pagarás al proveedor (si no le pagas ahora, escribe 0).\n5. Toca Continuar y confirmar.\n\nEl pago al proveedor se descuenta de la caja al guardar."
+                "Recibe la mercancía y regístrala:\n\n1. En HERRAMIENTAS SENE, toca AGREGAR INVENTARIO.\n2. Escanea el código del producto o escríbelo.\n3. Si es un producto nuevo, escribe el nombre, el precio de venta y cuántos llegaron. Si ya existe, la app llena sola su nombre y su precio y el precio no se puede cambiar: solo escribe cuántos llegaron.\n4. Escribe cuánto le pagarás al proveedor (si no le pagas ahora, escribe 0).\n5. Toca Continuar y confirmar.\n\nEl pago al proveedor se descuenta de la caja al guardar."
             )
         ),
         Entry(50, "¿Cuántos años tienes?", 1,
@@ -530,6 +507,15 @@ internal object SeneApprovedKnowledge {
             listOf(
                 "Toca MIS SOLICITUDES. Ahí ves tus préstamos y consumos, y si ya los autorizó el patrón o siguen en espera."
             )
+        ),
+        // L41 (auditoría 2026-12-07): hueco de cobertura caja por fecha.
+        // Pregunta 46 del entrenamiento 2026-12-04, con su respuesta
+        // aprobada tal cual: la caja de otro día solo la ve el patrón.
+        Entry(78, "¿Cuánto había en caja ayer?", 1,
+            listOf("cuanto habia en caja ayer", "cuanto habia en caja", "caja de ayer", "caja de otro dia", "cuanto habia en caja el", "ver la caja de ayer", "cuanto teniamos en caja ayer", "caja por fecha", "cuanto habia en caja anteayer"),
+            listOf(
+                "En MI TURNO ves cuánto debe haber en caja. Si quieres verlo por fecha, el patrón lo ve en SeneAdmin, en CAJA."
+            )
         )
     )
 
@@ -573,11 +559,12 @@ internal object SeneApprovedKnowledge {
         }
 
         // Las consultas que requieren datos reales siempre se resuelven con Store, no con frases genéricas.
+        // L38 (auditoría 2026-12-07): las entradas 3, 4 y 11 ya no existen;
+        // estas preguntas se contestan con datos reales en SeneChat.kt.
         if (listOf("cuanto tenemos en caja", "cuanto hay en caja", "saldo de caja").any { q.contains(normalize(it)) }) return null
         if (listOf("cuanto se vendio", "cuanto vendimos", "ventas del dia", "ventas de hoy", "ventas de ayer").any { q.contains(normalize(it)) }) return null
 
         val match = entries
-            .filter { it.id !in setOf(3, 4, 11) }
             .map { entry ->
                 val score = (entry.aliases + entry.question)
                     .map(::normalize)

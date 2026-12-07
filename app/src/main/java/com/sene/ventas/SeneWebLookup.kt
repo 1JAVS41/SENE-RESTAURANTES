@@ -10,6 +10,10 @@ import java.net.URLEncoder
 /**
  * Búsqueda web gratuita sin clave, cuenta ni facturación.
  * Las consultas y respuestas se mantienen solo en memoria de esta sesión.
+ * L37 (auditoría 2026-12-07): la pregunta nunca sale tal cual al buscador.
+ * sanitizeQuery quita antes de enviar los datos sensibles (PIN, códigos,
+ * teléfonos y cualquier secuencia de 4 o más dígitos); si no queda una
+ * consulta útil, no se busca nada.
  */
 internal object SeneWebLookup {
     fun shouldSearch(question: String): Boolean {
@@ -21,9 +25,23 @@ internal object SeneWebLookup {
                 "que hay en internet", "información actualizada", "noticias de hoy").any { it in q }
     }
 
+    // L37 (auditoría 2026-12-07): quita de la consulta lo que nunca debe
+    // salir del teléfono (PIN, contraseña, clave, códigos, teléfonos y
+    // cualquier número de 4 o más dígitos). Devuelve null si no queda una
+    // consulta útil, para no enviar nada al buscador.
+    private fun sanitizeQuery(question: String): String? {
+        var q = question.trim()
+        q = q.replace(Regex("""(?i)\b(pin|contraseña|contrase\w*|clave|password)\b[^a-z0-9\u00e1\u00e9\u00ed\u00f3\u00fa\u00f1]*\w*"""), " ")
+        q = q.replace(Regex("""\d{4,}"""), " ")
+        q = q.replace(Regex("""\s+"""), " ").trim()
+        if (q.length < 3) return null
+        if (!Regex("""[a-z\u00e1\u00e9\u00ed\u00f3\u00fa\u00f1]{3,}""").containsMatchIn(q.lowercase(java.util.Locale("es", "MX")))) return null
+        return q.take(240)
+    }
+
     fun search(question: String): String? {
-        val query = question.trim().take(240)
-        if (query.isBlank()) return null
+        val query = sanitizeQuery(question)
+            ?: return "No puedo buscar eso en Internet porque tu pregunta incluye un número o un dato privado, como un PIN. Quita ese dato y vuelve a preguntar."
         val snippets = searchDuckDuckGoHtml(query)
         if (snippets.isNotEmpty()) {
             return "INVESTIGACIÓN EN INTERNET\n" +

@@ -33,7 +33,7 @@ internal fun Activity.showSeneChat() {
         setPadding(0, d(4), 0, d(5))
     })
     root.addView(TextView(this).apply {
-        text = "Pregúntame por ventas, fechas, movimientos, caja e inventario. Si mencionas Internet, web, nube o red, buscaré información y mostraré un resumen con enlaces para abrir las fuentes. SENE no guarda las consultas ni los resultados web. La consulta se envía a DuckDuckGo, que aplica sus propias políticas de privacidad. Tus datos de ventas e inventario no se envían al buscador."
+        text = "Pregúntame por ventas, fechas, movimientos, caja e inventario. Si mencionas Internet, web, nube o red, buscaré información y mostraré un resumen con enlaces para abrir las fuentes. SENE no guarda las consultas ni los resultados web. La consulta se envía a DuckDuckGo, que aplica sus propias políticas de privacidad. Tus datos de ventas e inventario no se envían al buscador. No escribas tu PIN ni códigos en la búsqueda: se quitan antes de enviar la consulta."
         textSize = 13f; setTextColor(SENE_MUTED); setPadding(d(5), d(5), d(5), d(10))
     })
     val conversation = SeneConversation()
