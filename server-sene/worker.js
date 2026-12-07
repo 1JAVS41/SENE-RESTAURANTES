@@ -36,6 +36,23 @@ const sha256 = async value => {
 };
 const validText = (v, min, max) => typeof v === "string" && v.trim().length >= min && v.trim().length <= max;
 
+// M48 (auditoría 2026-12-07): el bloqueo por 5 intentos fallidos ya no es
+// para siempre: caduca tras 1 hora de enfriamiento. Devuelve true si el
+// código sigue bloqueado; si locked_at tiene más de 1 hora, limpia el
+// bloqueo (locked_at NULL y contador a 0) y devuelve false para permitir
+// el intento. Los contadores de /redeem y traspaso siguen compartidos
+// (misma tabla activation_codes, sin cambio de esquema); solo caduca el
+// bloqueo. Se usa en redeemCode y en transferAccountDevice.
+const CODE_LOCK_COOLDOWN_MS = 60 * 60 * 1000;
+async function codeStillLocked(db, row) {
+  if (!row.locked_at && row.attempt_count < 5) return false;
+  if (row.locked_at && Date.now() - new Date(row.locked_at).getTime() > CODE_LOCK_COOLDOWN_MS) {
+    await db.prepare("UPDATE activation_codes SET locked_at=NULL, attempt_count=0 WHERE id=?").bind(row.code_id).run();
+    return false;
+  }
+  return true;
+}
+
 /**
  * Productor de eventos de licencia para SENE GUARDIÁN (canal del propietario).
  *
@@ -232,9 +249,12 @@ async function createRequest(request, env) {
   if (type === "renewal" && !business) {
     return json({ ok: false, error: "NEGOCIO_NO_ENCONTRADO", message: "No encontramos ese negocio. Revisa el nombre registrado." }, 404);
   }
-  if (type === "renewal" && business.installation_id && business.installation_id !== installationId) {
-    return json({ ok: false, error: "DISPOSITIVO_NO_AUTORIZADO", message: "Este negocio está vinculado a otro dispositivo." }, 403);
-  }
+  // M47 (auditoría 2026-12-07): renovar desde un teléfono nuevo SÍ se
+  // permite. Ya NO se rechaza la renovación con installation_id distinto:
+  // el rebind del dispositivo ocurre al canjear el código nuevo, en
+  // redeemCode (UPDATE businesses SET installation_id=...). La corrección
+  // G2 sigue intacta abajo: renewal con business.status "pending" se
+  // rechaza con 409 NEGOCIO_NO_ACTIVADO.
   if (type === "renewal" && business.status === "blocked") {
     return json({ ok: false, error: "NEGOCIO_BLOQUEADO" }, 403);
   }
@@ -247,9 +267,13 @@ async function createRequest(request, env) {
       message: "Este negocio aún no está activado. Elige ACTIVAR NEGOCIO NUEVO." }, 409);
   }
 
+  // M47: buscar la solicitud pendiente por dispositivo O por negocio, para
+  // que una renovación desde un teléfono nuevo también vea la solicitud
+  // activa del mismo negocio (y devuelva SOLICITUD_ACTIVA en vez de crear
+  // una segunda). Para un negocio nuevo business es null y b.id no casa.
   const pending = await db.prepare(
-    "SELECT r.id,r.folio,r.expires_at,r.amount_cents FROM activation_requests r JOIN businesses b ON b.id=r.business_id WHERE b.installation_id=? AND r.status='pending' ORDER BY r.created_at DESC LIMIT 1"
-  ).bind(installationId).first();
+    "SELECT r.id,r.folio,r.expires_at,r.amount_cents FROM activation_requests r JOIN businesses b ON b.id=r.business_id WHERE (b.installation_id=? OR b.id=?) AND r.status='pending' ORDER BY r.created_at DESC LIMIT 1"
+  ).bind(installationId, business?.id || "").first();
   if (pending && new Date(pending.expires_at).getTime() > Date.now()) {
     return json({ ok: false, error: "SOLICITUD_ACTIVA", folio: pending.folio, amount_cents: pending.amount_cents, expires_at: pending.expires_at }, 409);
   }
@@ -391,8 +415,11 @@ async function redeemCode(request, env) {
   // solicitud nueva lo reemplaza, o si se bloquea por intentos fallidos.
   if (row.consumed_at) return json({ ok: false, error: "CODIGO_YA_UTILIZADO" }, 409);
   if (row.invalidated_at) return json({ ok: false, error: "CODIGO_INVALIDADO" }, 409);
-  if (row.locked_at || row.attempt_count >= 5) return json({ ok: false, error: "CODIGO_BLOQUEADO" }, 429);
-  if (row.installation_id !== installationId) return json({ ok: false, error: "DISPOSITIVO_NO_AUTORIZADO" }, 403);
+  if (await codeStillLocked(db, row)) return json({ ok: false, error: "CODIGO_BLOQUEADO" }, 429);
+  // M47: una renovación puede canjearse desde un teléfono nuevo: el canje
+  // rebindará el dispositivo (UPDATE businesses abajo). La activación
+  // sigue exigiendo el dispositivo que pidió el código.
+  if (row.request_type !== "renewal" && row.installation_id !== installationId) return json({ ok: false, error: "DISPOSITIVO_NO_AUTORIZADO" }, 403);
 
   const suppliedHash = await sha256(code);
   if (suppliedHash !== row.code_hash) {
@@ -416,8 +443,11 @@ async function redeemCode(request, env) {
         .bind(row.request_id, row.code_id, activatedAt),
       db.prepare("UPDATE payments SET verification_status='verified',verified_at=? WHERE request_id=? AND EXISTS (SELECT 1 FROM activation_codes WHERE id=? AND consumed_at=?)")
         .bind(activatedAt, row.request_id, row.code_id, activatedAt),
-      db.prepare("UPDATE businesses SET status='active',activated_at=COALESCE(activated_at,?),expires_at=?,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM activation_codes WHERE id=? AND consumed_at=?)")
-        .bind(activatedAt, expiresAt, activatedAt, row.business_id, row.code_id, activatedAt),
+      // M47: el canje rebindará el dispositivo: installation_id pasa a ser
+      // el del teléfono que canjea. En activación es el mismo valor que ya
+      // tenía (el chequeo de arriba lo exige); en renovación es el nuevo.
+      db.prepare("UPDATE businesses SET status='active',installation_id=?,activated_at=COALESCE(activated_at,?),expires_at=?,updated_at=? WHERE id=? AND EXISTS (SELECT 1 FROM activation_codes WHERE id=? AND consumed_at=?)")
+        .bind(installationId, activatedAt, expiresAt, activatedAt, row.business_id, row.code_id, activatedAt),
       db.prepare("INSERT INTO subscriptions (id,business_id,request_id,starts_at,expires_at,created_at) SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM activation_codes WHERE id=? AND consumed_at=?)")
         .bind(crypto.randomUUID(), row.business_id, row.request_id, starts.toISOString(), expiresAt, activatedAt, row.code_id, activatedAt)
     ]);
@@ -433,7 +463,7 @@ async function redeemCode(request, env) {
   // en D1 y la respuesta al cliente no cambia.
   await notifyGuardianOwner(env, {
     event_type: row.request_type + ".completed",
-    installation_id: row.installation_id,
+    installation_id: installationId, // M47: el dispositivo que canjeó (tras el rebind)
     folio: row.folio,
     request_type: row.request_type,
     created_at: row.created_at,
@@ -663,7 +693,7 @@ async function transferAccountDevice(request, env) {
     return json({ ok: false, error: "NEGOCIO_BLOQUEADO" }, 403);
   }
   if (row.invalidated_at) return json({ ok: false, error: "CODIGO_INVALIDADO" }, 409);
-  if (row.locked_at || row.attempt_count >= 5) return json({ ok: false, error: "CODIGO_BLOQUEADO" }, 429);
+  if (await codeStillLocked(db, row)) return json({ ok: false, error: "CODIGO_BLOQUEADO" }, 429);
 
   // El código original autoriza el traspaso aunque ya esté consumido:
   // se verifica su hash sin exigir solicitud pendiente ni código sin usar.
