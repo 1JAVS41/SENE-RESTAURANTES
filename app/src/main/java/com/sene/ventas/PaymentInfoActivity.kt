@@ -75,14 +75,35 @@ class PaymentInfoActivity : Activity() {
             })
         }
 
+        // M46 (auditoria 2026-12-07): sin folio no se abre el pago; el
+        // pago por Stripe sin folio no se puede emparejar con ninguna
+        // solicitud y el QR no se puede entregar solo.
+        if (folio.isBlank()) {
+            root.addView(TextView(this).apply {
+                text = "Todavía no tienes una solicitud registrada. Primero envía tu solicitud en VINCULAR SENE VENTAS: así tu pago queda ligado a tu folio y te llega tu QR por WhatsApp."
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(GREEN_DARK)
+                setPadding(dp(12), dp(13), dp(12), dp(13))
+                background = rounded(Color.WHITE, 14, SENE_BORDER)
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) }
+            })
+        }
+
         val payButton = Button(this).apply {
             text = "PAGAR CON TARJETA"
+            isEnabled = folio.isNotBlank()
             isAllCaps = false
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             background = rounded(0xFF168B45.toInt(), 14)
             setOnClickListener {
+                if (folio.isBlank()) {
+                    Toast.makeText(this@PaymentInfoActivity, "Primero registra tu solicitud en VINCULAR SENE VENTAS para que tu pago quede ligado a tu folio.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
                 val url = stripeLinkFor(amountCents)
                 if (url == null) {
                     Toast.makeText(this@PaymentInfoActivity, "Importe no reconocido", Toast.LENGTH_LONG).show()

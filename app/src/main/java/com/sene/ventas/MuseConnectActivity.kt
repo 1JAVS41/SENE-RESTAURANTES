@@ -73,46 +73,28 @@ class MuseConnectActivity : Activity() {
         checkLicense()
     }
 
-    private fun parseLicenseExpiry(raw: String): Long {
-        val patterns = listOf("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'")
-        for (pattern in patterns) try {
-            val parser = SimpleDateFormat(pattern, Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-            val parsed = parser.parse(raw)
-            if (parsed != null) return parsed.time
-        } catch (_: Exception) {
-        }
-        return 0L
-    }
-
+    // M42 (auditoria 2026-12-07): esta pantalla decidia con el reloj del
+    // telefono (System.currentTimeMillis). Ahora usa la misma puerta que el
+    // resto de la app: ActivationApi.licenseStatus (pregunta al servidor
+    // cuando toca y guarda la hora verificada) y gateAllowsLicense con la
+    // hora verificada. Atrasar el reloj ya no muestra como activa una
+    // licencia vencida. Sin hora verificada ni respuesta del servidor la
+    // puerta no abre, igual que runLicenseGate en App.kt.
     private fun checkLicense() {
         Thread {
-            val savedExpiry = ActivationApi.savedLicenseExpiry(this)
-            val savedMillis = parseLicenseExpiry(savedExpiry)
-            val now = System.currentTimeMillis()
-            val twoDaysMillis = 2L * 24L * 60L * 60L * 1000L
-            val needsServer = savedMillis <= 0L || savedMillis <= now || savedMillis - now <= twoDaysMillis
-            var active: Boolean
-            var expiryMillis = savedMillis
-            var business = ActivationApi.savedLicenseBusiness(this)
-            if (needsServer) {
-                val status = try {
-                    ActivationApi.subscriptionStatus(this)
-                } catch (_: Exception) {
-                    null
-                }
-                if (status != null) {
-                    val serverExpiry = parseLicenseExpiry(status.optString("expires_at"))
-                    if (serverExpiry > 0L) expiryMillis = serverExpiry
-                    val serverBusiness = status.optString("business_name")
-                    if (serverBusiness.isNotBlank()) business = serverBusiness
-                    active = if (status.has("active")) status.optBoolean("active", false)
-                    else expiryMillis > System.currentTimeMillis()
-                } else {
-                    active = expiryMillis > System.currentTimeMillis()
-                }
-            } else {
-                active = expiryMillis > now
+            val status = try {
+                ActivationApi.licenseStatus(this)
+            } catch (_: Exception) {
+                null
             }
+            val trustedNow = ActivationApi.trustedNowMillis(this)
+            val active = ActivationApi.gateAllowsLicense(trustedNow, status)
+            val serverExpiry = ActivationApi.parseLicenseExpiryMillis(status?.optString("expires_at").orEmpty())
+            val expiryMillis = if (serverExpiry > 0L) serverExpiry
+            else ActivationApi.parseLicenseExpiryMillis(ActivationApi.savedLicenseExpiry(this))
+            val serverBusiness = status?.optString("business_name").orEmpty()
+            val business = if (serverBusiness.isNotBlank()) serverBusiness
+            else ActivationApi.savedLicenseBusiness(this)
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) draw(active, expiryMillis, business)
             }

@@ -372,8 +372,14 @@ class QrConnectActivity : Activity() {
                     // aquí (mismo folio guardado) o está activa en este
                     // teléfono para este negocio; solo falta conectar y
                     // pasar los datos a SeneAdmin.
-                    finishConnection(conn, ActivationApi.savedLicenseExpiry(this)
-                        .ifBlank { status?.optString("expires_at").orEmpty() }, alreadyActive = true)
+                    // M45 (auditoria 2026-12-07): guardar folio y código
+                    // también en este camino, igual que en el camino ok y
+                    // en finishTransfer; sin esto el teléfono quedaba sin
+                    // savedActivationCode y el sync salía sin firmar.
+                    val alreadyActiveExpiry = ActivationApi.savedLicenseExpiry(this)
+                        .ifBlank { status?.optString("expires_at").orEmpty() }
+                    ActivationApi.saveActivationCredential(this, conn.folio, conn.code, alreadyActiveExpiry)
+                    finishConnection(conn, alreadyActiveExpiry, alreadyActive = true)
                 } else {
                     drawMain()
                     AlertDialog.Builder(this).setTitle("No se pudo activar")

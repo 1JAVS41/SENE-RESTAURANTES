@@ -101,6 +101,18 @@ class AccountLoginActivity : Activity() {
             textSize = 13f; gravity = Gravity.CENTER; setTextColor(SENE_MUTED); setPadding(0, dp(2), 0, dp(6))
         })
         root.addView(action("PAGAR", false) {
+            // M46 (auditoria 2026-12-07): sin folio pendiente no se abre
+            // el pago; un pago sin folio no se puede emparejar con ninguna
+            // solicitud y el QR no se puede entregar solo.
+            if (ActivationApi.pendingFolio(this).isBlank()) {
+                AlertDialog.Builder(this).setTitle("PRIMERO REGISTRA TU SOLICITUD")
+                    .setMessage("Para pagar necesitas primero enviar tu solicitud en VINCULAR SENE VENTAS con el nombre del titular, tu WhatsApp y el nombre del negocio. Así tu pago queda ligado a tu folio y te llega tu QR por WhatsApp.")
+                    .setPositiveButton("IR A LA SOLICITUD") { _, _ ->
+                        startActivity(android.content.Intent(this, ActivationActivity::class.java))
+                    }
+                    .setNegativeButton("CANCELAR", null).show()
+                return@action
+            }
             startActivity(android.content.Intent(this, PaymentInfoActivity::class.java)
                 .putExtra("folio", ActivationApi.pendingFolio(this))
                 .putExtra("amount_cents", ActivationApi.pendingAmount(this)))

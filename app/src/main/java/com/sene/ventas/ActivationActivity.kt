@@ -124,7 +124,13 @@ class ActivationActivity : Activity() {
         root.addView(action("VOLVER", false) { finish() })
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(root) }
         setContentView(scroll)
-        pending.visibility = android.view.View.VISIBLE
+        // M46 (auditoria 2026-12-07): PAGAR solo tiene sentido con una
+        // solicitud pendiente (folio que emparejar). Sin folio, un pago
+        // por Stripe no se puede emparejar con ninguna solicitud y el QR
+        // no se puede entregar solo. El botón se oculta hasta que haya
+        // una solicitud registrada.
+        pending.visibility = if (ActivationApi.pendingFolio(this).isNotBlank())
+            android.view.View.VISIBLE else android.view.View.GONE
         updateRequestFormLock()
     }
 
@@ -133,7 +139,7 @@ class ActivationActivity : Activity() {
         if (::pending.isInitialized) {
             val hasPending = ActivationApi.pendingFolio(this).isNotBlank()
             updateRequestFormLock()
-            pending.visibility = android.view.View.VISIBLE
+            pending.visibility = if (hasPending) android.view.View.VISIBLE else android.view.View.GONE
             countdownLabel.visibility = if (hasPending) android.view.View.VISIBLE else android.view.View.GONE
             countdownHandler.removeCallbacks(countdownTick)
             if (hasPending) countdownHandler.post(countdownTick)
@@ -265,6 +271,14 @@ class ActivationActivity : Activity() {
 
     private fun openPayment() {
         val folio = ActivationApi.pendingFolio(this)
+        if (folio.isBlank()) {
+            // M46 (auditoria 2026-12-07): sin folio pendiente no se abre
+            // el pago; el pago sin folio no se puede emparejar solo.
+            AlertDialog.Builder(this).setTitle("PRIMERO REGISTRA TU SOLICITUD")
+                .setMessage("Para pagar necesitas primero enviar tu solicitud con el nombre del titular, tu WhatsApp y el nombre del negocio. Así tu pago queda ligado a tu folio y te llega tu QR por WhatsApp.")
+                .setPositiveButton("ENTENDIDO", null).show()
+            return
+        }
         startActivity(Intent(this, PaymentInfoActivity::class.java)
             .putExtra("folio", folio)
             .putExtra("amount_cents", ActivationApi.pendingAmount(this)))
