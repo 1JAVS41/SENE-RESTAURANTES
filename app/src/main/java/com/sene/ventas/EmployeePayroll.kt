@@ -232,18 +232,21 @@ object EmployeePayroll {
      * "no tenía registro", no faltas. Sin ninguna fecha conocida (ni
      * creación ni primer turno) no se cuenta ninguna falta: esos días
      * son "sin registro", no faltas. Hoy no se cuenta: el día no ha
-     * terminado.
+     * terminado. Excepción (G8, auditoría 2026-12-07): al calcular el
+     * neto de una semana ya cerrada, el día de pago SÍ se cuenta como
+     * posible falta (el día ya terminó), igual que SeneAdmin; se pide
+     * con [includeToday].
      * Los días con vacaciones o permiso APROBADO (timeOffDates,
      * yyyy-MM-dd) tampoco son falta (decisión del dueño 2026-12-01):
      * esos días no cuentan en la nómina.
      */
-    fun countAbsences(periodStartMillis:Long,createdAtMillis:Long,todayMillis:Long,workDaysOfWeek:Set<Int>,attendedDates:Set<String>,timeOffDates:Set<String> = emptySet(),firstShiftMillis:Long=0L):Int{
+    fun countAbsences(periodStartMillis:Long,createdAtMillis:Long,todayMillis:Long,workDaysOfWeek:Set<Int>,attendedDates:Set<String>,timeOffDates:Set<String> = emptySet(),firstShiftMillis:Long=0L,includeToday:Boolean=false):Int{
         val start=absenceStartMillis(createdAtMillis,firstShiftMillis)
         if(start<=0L)return 0
         val begin=maxOf(periodStartMillis,start)
         val cal=Calendar.getInstance().apply{timeInMillis=begin;set(Calendar.HOUR_OF_DAY,0);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0)}
         val today=dateKey(todayMillis);var count=0;var guard=0
-        while(dateKey(cal.timeInMillis)<today&&guard++<8){
+        while(guard++<8&&(if(includeToday)dateKey(cal.timeInMillis)<=today else dateKey(cal.timeInMillis)<today)){
             if(cal.get(Calendar.DAY_OF_WEEK) in workDaysOfWeek&&dateKey(cal.timeInMillis) !in attendedDates&&dateKey(cal.timeInMillis) !in timeOffDates)count++
             cal.add(Calendar.DAY_OF_YEAR,1)
         }
@@ -511,7 +514,13 @@ object EmployeePayroll {
         val weekStart=dateKey(weekStartMillis);val weekEnd=dateKey(weekEndMillis)
         val attended=attendance.filter{it.employeeId==employeeId&&it.startedAt>0L}.map{it.date}.toSet()
         val firstShift=attendance.filter{it.employeeId==employeeId&&it.startedAt>0L}.minOfOrNull{it.startedAt}?:0L
-        val absenceCount=countAbsences(weekStartMillis,createdAtMillis?:0L,nowMillis,workDaysOfWeek,attended,timeOffDates,firstShift)
+        // G8 (auditoría 2026-12-07): si la semana ya cerró (nowMillis
+        // llegó al final del día de pago), ese día también puede ser
+        // falta, igual que SeneAdmin (semana cerrada: end = periodEnd).
+        // En la semana en curso hoy nunca se cuenta: el día no ha
+        // terminado (SeneAdmin: hasta ayer).
+        val weekClosed=nowMillis>=weekEndMillis+86399999L
+        val absenceCount=countAbsences(weekStartMillis,createdAtMillis?:0L,nowMillis,workDaysOfWeek,attended,timeOffDates,firstShift,includeToday=weekClosed)
         val absenceRaw=absenceDeductionCents(weeklySalaryCents,workDays,absenceCount)
         val earlyDays=earlyExitByDay(weeklySalaryCents,workDays,dailyHours,employeeId,attendance,weekStart,weekEnd,nowMillis)
         val earlyRaw=earlyDays.sumOf{it.deductionCents}
@@ -743,10 +752,14 @@ object EmployeePayroll {
     data class PendingPayroll(val periodKey:String,val settleTs:Long,val breakdown:NetBreakdown)
     /**
      * Nóminas pendientes de pago: semanas ya cerradas (su sábado ya
-     * pasó) con neto mayor o igual a cero y que todavía no se han
-     * pagado. Una semana cerrada con neto $0 (todo descontado)
-     * también se muestra: si no, nunca se podría confirmar su pago
-     * y sus préstamos quedarían sin liquidar.
+     * pasó) que todavía no se han pagado y que tienen algo que pagar
+     * (M1, auditoría 2026-12-07): bruto mayor que cero, o préstamo o
+     * consumo que descuente, igual que SeneAdmin
+     * (reconstructClosedPendingPayrolls). Una semana cerrada con neto
+     * $0 por descuentos sí se muestra (bruto mayor que cero): si no,
+     * nunca se podría confirmar su pago y sus préstamos quedarían sin
+     * liquidar. Una semana con bruto $0 y sin movimientos no se
+     * muestra: el trabajador ni existía aún en esa semana.
      * La semana en curso NO sale aquí (todavía se está trabajando);
      * solo semanas cerradas. Ordenadas de la más vieja a la más
      * reciente: se paga primero la más vieja. Se revisan hasta 8
@@ -763,7 +776,7 @@ object EmployeePayroll {
             if(key !in paid){
                 val settleTs=weekEnd+86399999L
                 val net=payrollNet(c,employeeId,settleTs)
-                if(net!=null&&net.netCents>=0L)out.add(PendingPayroll(key,settleTs,net))
+                if(net!=null&&(net.grossCents>0L||net.loanCents>0L||net.consumptionCents>0L))out.add(PendingPayroll(key,settleTs,net))
             }
             weekEnd-=7*24*3600*1000L
         }

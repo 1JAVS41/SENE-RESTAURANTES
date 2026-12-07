@@ -12,8 +12,12 @@ import java.util.Calendar
  * iniciar turno durante esos días. La información la aprueba el patrón
  * en SeneAdmin y viaja a VENTAS dentro del evento TR (campos VAC y
  * PER, ver docs/DICCIONARIO-SYNC-v1.md §6 TR): cada TR trae la
- * lista COMPLETA de lo aprobado para ese trabajador; lo que no viene,
- * deja de estar aprobado (así se cancela uno). Los campos VAG y PEG
+ * lista COMPLETA de lo aprobado vigente o futuro para ese trabajador;
+ * lo que ya no viene de lo vigente o futuro deja de estar aprobado
+ * (así se cancela uno). Los periodos ya pasados no viajan en el TR y
+ * VENTAS no los borra al reemplazar la lista (M2, auditoría
+ * 2026-12-07): su goce y su bloqueo ya contaron en semanas cerradas.
+ * Los campos VAG y PEG
  * traen solo lo aprobado CON GOCE DE SUELDO (orden del dueño
  * 2026-12-06): VAC/PER bloquean el turno, VAG/PEG deciden si ese día
  * se paga en la nómina.
@@ -269,17 +273,27 @@ object WorkerTimeOff {
     }
 
     /**
-     * Reemplaza TODA la lista aprobada de un trabajador por la que trae
-     * el TR nuevo (la lista completa que manda SeneAdmin). Así, un
-     * periodo que ya no viene queda cancelado. Idempotente: guardar dos
-     * veces lo mismo deja lo mismo.
+     * Reemplaza la lista aprobada vigente o futura de un trabajador por
+     * la que trae el TR nuevo (la lista completa que manda SeneAdmin).
+     * Así, un periodo vigente o futuro que ya no viene queda cancelado.
+     * Los periodos ya pasados (terminaron antes de hoy) NO se borran
+     * (M2, auditoría 2026-12-07): el TR nuevo ya no los trae (SeneAdmin
+     * solo manda lo vigente o futuro) y borrarlos haría perder el
+     * crédito de goce de semanas cerradas y contaría ese día como
+     * falta. Si un periodo pasado se solapa con uno nuevo (por ejemplo,
+     * SeneAdmin lo alargó), manda el nuevo y el viejo no se conserva.
+     * Idempotente: guardar dos veces lo mismo deja lo mismo.
      */
     @Synchronized
     fun replaceForWorker(c: Context, employeeId: String, nuevos: List<WorkerTimeOffCore.TimeOff>) {
+        val hoy = WorkerTimeOffCore.hoyString(System.currentTimeMillis())
         val resto = all(c).filter { it.employeeId != employeeId }
         val limpios = nuevos.filter { it.employeeId == employeeId }
             .sortedWith(compareBy({ it.inicioDia }, { it.finDia }))
-        save(c, resto + limpios)
+        val pasados = all(c).filter { it.employeeId == employeeId && it.finDia < hoy }
+            .filter { viejo -> limpios.none { nuevo -> viejo.finDia >= nuevo.inicioDia && viejo.inicioDia <= nuevo.finDia } }
+            .sortedWith(compareBy({ it.inicioDia }, { it.finDia }))
+        save(c, resto + pasados + limpios)
     }
 
     /** Días con vacaciones/permiso aprobado de un trabajador (AAAA-MM-DD). */
