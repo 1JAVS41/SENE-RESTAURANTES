@@ -238,6 +238,14 @@ async function createRequest(request, env) {
   if (type === "renewal" && business.status === "blocked") {
     return json({ ok: false, error: "NEGOCIO_BLOQUEADO" }, 403);
   }
+  // G2 (auditoría 2026-12-07): una renovación solo vale para un negocio
+  // active o expired. Un negocio pending nunca se activó: renovarlo
+  // cobraría $100 en vez de los $299 de la activación, y el canje lo
+  // pondría active con 30 días. Ese caso debe pedir ACTIVACIÓN.
+  if (type === "renewal" && business.status === "pending") {
+    return json({ ok: false, error: "NEGOCIO_NO_ACTIVADO",
+      message: "Este negocio aún no está activado. Elige ACTIVAR NEGOCIO NUEVO." }, 409);
+  }
 
   const pending = await db.prepare(
     "SELECT r.id,r.folio,r.expires_at,r.amount_cents FROM activation_requests r JOIN businesses b ON b.id=r.business_id WHERE b.installation_id=? AND r.status='pending' ORDER BY r.created_at DESC LIMIT 1"
@@ -1024,7 +1032,7 @@ const retryAtIso = seconds => new Date(Date.now() + seconds * 1000).toISOString(
 // ---------------------------------------------------------------------------
 
 const SYNC_VENTAS_TYPES = new Set(["V", "IE", "IS", "SI", "MC", "PD", "CA", "CC", "AE", "AS", "PR", "CO", "NP", "TR", "PE"]);
-const SYNC_SENEADMIN_TYPES = new Set(["TR", "BT", "PR", "CO"]);
+const SYNC_SENEADMIN_TYPES = new Set(["TR", "BT", "PR", "CO", "NP"]);
 
 // El dinero viaja como decimal con hasta 2 decimales ("123.45") o entero
 // ("250000"); ambas formas se aceptan.
@@ -1040,6 +1048,29 @@ function syncIsInt(v, min, max) {
 }
 function syncIsHourMinute(v) {
   return typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+}
+// M21 (auditoría 2026-12-07): una lista de periodos del TR es "-" (nada)
+// o "AAAA-MM-DD/AAAA-MM-DD" separados por comas, con inicio <= fin y
+// fechas reales. Un periodo mal escrito perdía días con goce en silencio.
+function syncIsPeriodList(v) {
+  if (typeof v !== "string" || v.length === 0) return false;
+  if (v === "-") return true;
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+  for (const part of v.split(",")) {
+    const slash = part.indexOf("/");
+    if (slash <= 0) return false;
+    const start = part.slice(0, slash);
+    const end = part.slice(slash + 1);
+    if (!dateRe.test(start) || !dateRe.test(end)) return false;
+    const startMs = Date.parse(start + "T00:00:00.000Z");
+    const endMs = Date.parse(end + "T00:00:00.000Z");
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) return false;
+  }
+  return true;
+}
+// M21: el par sal+hash del PIN de VENTAS (PSL/PPH): sal 32 hex, hash 64 hex.
+function syncIsHex(v, length) {
+  return typeof v === "string" && new RegExp("^[0-9a-fA-F]{" + length + "}$").test(v);
 }
 // Ningún campo puede ser larguísimo (P, la lista de productos de una venta,
 // admite hasta 4000 caracteres).
@@ -1157,6 +1188,16 @@ function validateSyncEventFields(type, from, f) {
         const days = f.DLAB.split(",");
         if (days.length === 0 || days.length > 7 || days.some(d => !syncIsInt(d, 1, 7))) return "DLAB inválido en evento " + f.ID;
       }
+      // M21: los campos nuevos del TR (VAG/PEG/VAC/PER/PSL/PPH) ya no
+      // pasan sin comprobar: un periodo mal escrito perdía días con
+      // goce sin error ni aviso (la nómina pagaba $0 por un día con
+      // goce). Igual que ya se validan HE/HX/TOL.
+      if (f.VAG !== undefined && !syncIsPeriodList(f.VAG)) return "VAG inválido en evento " + f.ID;
+      if (f.PEG !== undefined && !syncIsPeriodList(f.PEG)) return "PEG inválido en evento " + f.ID;
+      if (f.VAC !== undefined && !syncIsPeriodList(f.VAC)) return "VAC inválido en evento " + f.ID;
+      if (f.PER !== undefined && !syncIsPeriodList(f.PER)) return "PER inválido en evento " + f.ID;
+      if (f.PSL !== undefined && !syncIsHex(f.PSL, 32)) return "PSL inválido en evento " + f.ID;
+      if (f.PPH !== undefined && !syncIsHex(f.PPH, 64)) return "PPH inválido en evento " + f.ID;
       return null;
     }
     case "PE":
@@ -1170,8 +1211,13 @@ function validateSyncEventFields(type, from, f) {
   }
 }
 
-// Interpreta un paquete [SYNC]. Devuelve { header, events } o
-// { error } con el detalle del primer problema encontrado.
+// Interpreta un paquete [SYNC]. Devuelve { header, events, invalid } o
+// { error } con el detalle del primer problema estructural (paquete vacío,
+// cabecera mala, N distinto del número de eventos). Los eventos con
+// problema NO rechazan el paquete entero (M17, auditoría 2026-12-07:
+// un solo evento inválido bloqueaba toda la subida): los válidos se
+// guardan y los inválidos se reportan por ID en `invalid`, como ya se
+// hace con `conflicts`, para que el emisor los aparte y no los reenvíe.
 function parseSyncPackage(text, installationId) {
   if (typeof text !== "string" || text.trim().length === 0) {
     return { error: "paquete vacío" };
@@ -1236,15 +1282,22 @@ function parseSyncPackage(text, installationId) {
   }
 
   // Los eventos se interpretan ya con FROM conocido (A14): cada lado solo
-  // puede mandar sus tipos, con sus campos y rangos.
+  // puede mandar sus tipos, con sus campos y rangos. Un evento con
+  // problema no tira el paquete: queda en `invalid` con su ID y su
+  // detalle, y los demás se guardan (M17).
   const events = [];
+  const invalid = [];
   for (const line of ecLines) {
     const parsed = parseSyncEvent(line, header.FROM);
-    if (parsed.error) return { error: parsed.error };
+    if (parsed.error) {
+      const idMatch = line.match(/ID=([^|]*)/);
+      invalid.push({ id: idMatch ? idMatch[1] : "", detail: parsed.error });
+      continue;
+    }
     events.push(parsed.event);
   }
 
-  return { header, events };
+  return { header, events, invalid };
 }
 
 // Interpreta una línea [EC]. Devuelve { event } o { error }.
@@ -1280,8 +1333,9 @@ function parseSyncEvent(line, from) {
   }
 
   // A14: cada lado solo puede mandar sus tipos, y cada tipo solo con sus
-  // campos y rangos. Un paquete con un evento de otro lado se rechaza
-  // entero (PAQUETE_INVALIDO) para que el emisor lo corrija y reenvíe.
+  // campos y rangos. Un evento de otro lado no se guarda: queda en
+  // `invalid` (M17) para que el emisor lo aparte, sin bloquear al resto
+  // del paquete.
   const allowed = from === "SENEADMIN" ? SYNC_SENEADMIN_TYPES : SYNC_VENTAS_TYPES;
   if (!allowed.has(fields.T)) {
     return { error: "T " + fields.T + " no permitido para " + from + " en evento " + fields.ID };
@@ -1297,7 +1351,9 @@ function parseSyncEvent(line, from) {
 // Guarda cada evento con INSERT OR IGNORE por event_id: un reenvío con
 // otro BATCH no duplica. Un ID que ya existe con OTRO contenido se rechaza
 // (B21) sin guardar ese evento; el resto del paquete sí se guarda.
-// Responde { ok, batch, received, stored, duplicates, conflicts, signed }.
+// Responde { ok, batch, received, stored, duplicates, conflicts, invalid, signed }.
+// `invalid` (M17) son los eventos con problema, por ID y detalle: no se
+// guardaron, pero tampoco bloquearon a los válidos del mismo paquete.
 async function syncUpload(request, env, pre) {
   const body = pre?.body;
   if (!body || typeof body !== "object") {
@@ -1371,7 +1427,7 @@ async function syncUpload(request, env, pre) {
     }
   }
 
-  return json({ ok: true, batch: parsed.header.BATCH, received, stored, duplicates: received - stored - conflicts.length, conflicts, signed: sig.signed });
+  return json({ ok: true, batch: parsed.header.BATCH, received, stored, duplicates: received - stored - conflicts.length, conflicts, invalid: parsed.invalid || [], signed: sig.signed });
 }
 
 // POST /sync/pending { installation_id, limit? } — SeneAdmin pide los
@@ -1830,6 +1886,16 @@ async function syncStatus(request, env, pre) {
     "SELECT COUNT(*) AS n FROM sync_events WHERE installation_id=? AND status='pending' AND " + dirFilter
   ).bind(installationId).first();
 
+  // M16 (auditoría 2026-12-07): los eventos en error terminal (10
+  // intentos fallidos, A12) nunca se vuelven a entregar y /sync/status
+  // no los mencionaba: el emisor los re-subía para siempre sin saber
+  // que estaban perdidos. Se informan aquí para que el emisor deje de
+  // reenviarlos y los marque visibles.
+  const erroredRows = await env.DB.prepare(
+    "SELECT event_id FROM sync_events WHERE installation_id=? AND status='error' AND " + dirFilter + " ORDER BY acked_at ASC LIMIT 5000"
+  ).bind(installationId).all();
+  const errored = (erroredRows?.results || []).map(r => r.event_id);
+
   const since = typeof body.since === "string" ? body.since.trim() : "";
   const sinceMs = since ? Date.parse(since) : NaN;
 
@@ -1854,6 +1920,7 @@ async function syncStatus(request, env, pre) {
     return json({
       ok: true,
       acked: page.map(r => r.event_id),
+      errored,
       pending_count: Number(pendingRow?.n) || 0,
       acked_total: ackedTotal,
       has_more: hasMore,
@@ -1873,6 +1940,7 @@ async function syncStatus(request, env, pre) {
   return json({
     ok: true,
     acked,
+    errored,
     pending_count: Number(pendingRow?.n) || 0,
     acked_total: ackedTotal,
     has_more: ackedTotal > acked.length,
