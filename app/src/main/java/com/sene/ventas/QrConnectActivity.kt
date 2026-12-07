@@ -208,6 +208,20 @@ class QrConnectActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        // L51 (auditoría 2026-12-07): el pase a SeneAdmin no se da por
+        // bueno sin mirar el resultado: QrReceiveActivity devuelve
+        // RESULT_CANCELED cuando la clave compartida no se guardó, y
+        // ese caso se avisa como fallo, no como éxito. Esta rama se
+        // atiende antes del retorno general por RESULT_OK, porque si
+        // no, un resultado cancelado saldría en silencio.
+        if (requestCode == SENEADMIN_REQUEST) {
+            if (resultCode == RESULT_OK) {
+                Toast.makeText(this, "Datos enviados a SeneAdmin.", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(this, "No se pudieron pasar los datos a SeneAdmin. Vuelve a escanear el QR para pasarlos.", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         if (resultCode != RESULT_OK) return
         when (requestCode) {
             CAMERA_QR_REQUEST -> {
@@ -228,9 +242,6 @@ class QrConnectActivity : Activity() {
                 } else {
                     processImageUri(uri)
                 }
-            }
-            SENEADMIN_REQUEST -> {
-                Toast.makeText(this, "Datos enviados a SeneAdmin.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -620,9 +631,19 @@ class QrConnectActivity : Activity() {
         } else {
             content.addView(body("La clave compartida no se pudo guardar. Escanea el QR de nuevo."))
         }
-        content.addView(body("Pasando tus datos a SeneAdmin…"))
-        content.addView(action("VOLVER", false) { finish() })
-        passToSeneAdmin()
+        // L55 (auditoría 2026-12-07): si la clave compartida no se
+        // guardó en VENTAS, no se le pasa nada a SeneAdmin: SeneAdmin
+        // recibiría la clave y VENTAS no la tendría. Se avisa y el
+        // usuario vuelve a escanear el QR para guardar la clave y
+        // pasar los datos.
+        if (keySaved) {
+            content.addView(body("Pasando tus datos a SeneAdmin…"))
+            content.addView(action("VOLVER", false) { finish() })
+            passToSeneAdmin()
+        } else {
+            content.addView(body("No se pasaron los datos a SeneAdmin porque la clave compartida no se pudo guardar. Vuelve a escanear el QR."))
+            content.addView(action("VOLVER", false) { finish() })
+        }
     }
 
     private fun passToSeneAdmin() {

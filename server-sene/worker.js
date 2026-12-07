@@ -1882,6 +1882,10 @@ async function notifyVentasSync(env, installationId, batch) {
 // ascendente, hasta `limit` (por defecto 500, máximo 5000), con has_more
 // y next_since/next_since_id para seguir. Así la cola local se vacía
 // aunque haya más de 500 confirmados entre dos consultas.
+// L15 (auditoría 2026-12-07): next_since/next_since_id se devuelven
+// siempre (también en modo viejo, con el confirmado más viejo de la
+// página), para que el cliente guarde la marca de agua y no barra el
+// historial completo desde 1970 en cada envío.
 async function syncStatus(request, env, pre) {
   const body = pre?.body;
   if (!body || typeof body !== "object") {
@@ -1945,6 +1949,11 @@ async function syncStatus(request, env, pre) {
     const hasMore = found.length > limit;
     const page = hasMore ? found.slice(0, limit) : found;
     const last = page.length > 0 ? page[page.length - 1] : null;
+    // L15 (auditoría 2026-12-07): next_since/next_since_id se devuelven
+    // siempre (no solo con has_more), como cursor del último confirmado
+    // de la página: el cliente guarda esa marca de agua y el siguiente
+    // ciclo pide solo los confirmados posteriores, sin barrer el
+    // historial completo desde 1970.
     return json({
       ok: true,
       acked: page.map(r => r.event_id),
@@ -1952,19 +1961,25 @@ async function syncStatus(request, env, pre) {
       pending_count: Number(pendingRow?.n) || 0,
       acked_total: ackedTotal,
       has_more: hasMore,
-      next_since: hasMore && last ? last.acked_at : null,
-      next_since_id: hasMore && last ? last.event_id : null,
+      next_since: last ? last.acked_at : null,
+      next_since_id: last ? last.event_id : null,
       signed: sig.signed
     });
   }
 
   // Modo viejo (sin marca de agua): los 500 confirmados más recientes,
   // como antes, más has_more y acked_total para detectar el tope.
+  // L15: también se devuelve el cursor del confirmado más viejo de la
+  // página (next_since/next_since_id), para que el cliente siembre su
+  // marca de agua y los ciclos siguientes usen el modo marca de agua
+  // en vez de barrer desde 1970. has_more se conserva como antes para
+  // los clientes viejos que aún barren.
   const ackedRows = await env.DB.prepare(
-    "SELECT event_id FROM sync_events WHERE installation_id=? AND status='acked' AND " + dirFilter + " ORDER BY acked_at DESC LIMIT 500"
+    "SELECT event_id, acked_at FROM sync_events WHERE installation_id=? AND status='acked' AND " + dirFilter + " ORDER BY acked_at DESC LIMIT 500"
   ).bind(installationId).all();
 
   const acked = (ackedRows?.results || []).map(r => r.event_id);
+  const oldest = ackedRows?.results?.length > 0 ? ackedRows.results[ackedRows.results.length - 1] : null;
   return json({
     ok: true,
     acked,
@@ -1972,8 +1987,8 @@ async function syncStatus(request, env, pre) {
     pending_count: Number(pendingRow?.n) || 0,
     acked_total: ackedTotal,
     has_more: ackedTotal > acked.length,
-    next_since: null,
-    next_since_id: null,
+    next_since: oldest ? oldest.acked_at : null,
+    next_since_id: oldest ? oldest.event_id : null,
     signed: sig.signed
   });
 }

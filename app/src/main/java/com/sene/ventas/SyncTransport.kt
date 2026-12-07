@@ -100,6 +100,15 @@ object SyncTransport {
     private const val KEY_RETRY_PACKAGE = "package"
     private const val KEY_RETRY_INSTALLATION_ID = "installation_id"
 
+    // L15 (auditoría 2026-12-07, A11): marca de agua de /sync/status —
+    // (acked_at, event_id) del último confirmado que este teléfono ya
+    // vio. Con ella cada ciclo pide solo los confirmados nuevos, en vez
+    // de barrer todos los confirmados históricos desde 1970 cada vez
+    // que el negocio acumula más de 500.
+    private const val STATUS_PREFS = "sene_sync_status"
+    private const val KEY_STATUS_SINCE = "status_since"
+    private const val KEY_STATUS_SINCE_ID = "status_since_id"
+
     /** Interpreta el JSON de /sync/status. Sin teléfono ni red: pura. */
     fun parseStatusResponse(body: JSONObject): StatusResult {
         val acked = mutableListOf<String>()
@@ -245,25 +254,54 @@ object SyncTransport {
      * Los eventos en error terminal (M16) se recogen en todas las
      * páginas: el servidor los informa en cada respuesta.
      */
+    // L15 (auditoría 2026-12-07, A11): /sync/status con marca de agua
+    // guardada. Sin marca (primera vez con este arreglo) se hace una
+    // sola llamada vieja — los 500 confirmados más recientes — y se
+    // siembra la marca con su confirmado más viejo; los ciclos
+    // siguientes ya solo piden los confirmados posteriores a esa marca,
+    // en páginas de 5000 hasta has_more=false. Así ya no se barre el
+    // historial completo desde 1970 en cada envío cuando el negocio
+    // acumula más de 500 confirmados. La marca avanza solo con el
+    // cursor que devuelve el servidor (next_since/next_since_id del
+    // último confirmado de cada página); sin avance del cursor se para
+    // para no repetir lo mismo para siempre. Los confirmados anteriores
+    // a la marca que siguieran en la cola local ya los barrió el código
+    // viejo en cada ciclo, así que no se pierde ninguno nuevo.
     fun queryStatusAcked(context: Context, installationId: String): Triple<Boolean, List<String>, List<String>> {
         val appContext = context.applicationContext
         val allAcked = mutableListOf<String>()
         // El servidor informa TODOS los eventos en error en cada
         // página (M16): el conjunto evita repetirlos entre páginas.
         val allErrored = linkedSetOf<String>()
-        val first = try {
-            postSigned(appContext, "/sync/status", JSONObject().put("installation_id", installationId))
-        } catch (_: Exception) {
-            return Triple(false, emptyList(), emptyList())
+        val statusPrefs = appContext.getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE)
+        val storedSince = statusPrefs.getString(KEY_STATUS_SINCE, null).orEmpty()
+        val storedSinceId = statusPrefs.getString(KEY_STATUS_SINCE_ID, null).orEmpty()
+        if (storedSince.isBlank()) {
+            val first = try {
+                postSigned(appContext, "/sync/status", JSONObject().put("installation_id", installationId))
+            } catch (_: Exception) {
+                return Triple(false, emptyList(), emptyList())
+            }
+            if (first.optBoolean("ok") != true) return Triple(false, emptyList(), emptyList())
+            val result = parseStatusResponse(first)
+            allAcked.addAll(result.acked)
+            allErrored.addAll(result.errored)
+            // Semilla con since_id vacío: si varios confirmados comparten
+            // la misma marca de tiempo, el siguiente ciclo los vuelve a
+            // pedir y no se pierde ninguno (los repetidos no hacen daño:
+            // applyAck solo quita de la cola lo que sigue ahí).
+            val seedSince = result.nextSince
+            if (!seedSince.isNullOrBlank()) {
+                statusPrefs.edit().putString(KEY_STATUS_SINCE, seedSince)
+                    .putString(KEY_STATUS_SINCE_ID, "").apply()
+            }
+            return Triple(true, allAcked, allErrored.toList())
         }
-        if (first.optBoolean("ok") != true) return Triple(false, emptyList(), emptyList())
-        var result = parseStatusResponse(first)
-        allAcked.addAll(result.acked)
-        allErrored.addAll(result.errored)
-        if (!result.hasMore) return Triple(true, allAcked, allErrored.toList())
-        var since = "1970-01-01T00:00:00.000Z"
-        var sinceId = ""
+        var since = storedSince
+        var sinceId = storedSinceId
         for (page in 0 until 20) {
+            val prevSince = since
+            val prevSinceId = sinceId
             val resp = try {
                 postSigned(appContext, "/sync/status", JSONObject()
                     .put("installation_id", installationId)
@@ -274,19 +312,24 @@ object SyncTransport {
                 return Triple(false, allAcked, allErrored.toList())
             }
             if (resp.optBoolean("ok") != true) return Triple(false, allAcked, allErrored.toList())
-            result = parseStatusResponse(resp)
+            val result = parseStatusResponse(resp)
             allAcked.addAll(result.acked)
             allErrored.addAll(result.errored)
-            if (!result.hasMore) return Triple(true, allAcked, allErrored.toList())
             val nextSince = result.nextSince
             val nextSinceId = result.nextSinceId
+            if (!nextSince.isNullOrBlank() && !nextSinceId.isNullOrBlank()) {
+                since = nextSince
+                sinceId = nextSinceId
+                statusPrefs.edit().putString(KEY_STATUS_SINCE, since)
+                    .putString(KEY_STATUS_SINCE_ID, sinceId).apply()
+            }
+            if (!result.hasMore) return Triple(true, allAcked, allErrored.toList())
             if (nextSince.isNullOrBlank() || nextSinceId.isNullOrBlank()) return Triple(false, allAcked, allErrored.toList())
             // Sin avance del cursor: no repetir lo mismo para siempre.
-            if (nextSince == since && nextSinceId == sinceId) return Triple(false, allAcked, allErrored.toList())
-            since = nextSince
-            sinceId = nextSinceId
+            if (nextSince == prevSince && nextSinceId == prevSinceId) return Triple(false, allAcked, allErrored.toList())
         }
-        // Tope de seguridad: quedan confirmados sin leer; el próximo envío sigue.
+        // Tope de seguridad: quedan confirmados sin leer; la marca ya
+        // avanzó hasta lo leído, así que el próximo envío sigue desde ahí.
         return Triple(false, allAcked, allErrored.toList())
     }
 
@@ -354,6 +397,12 @@ object SyncTransport {
                 .put("installation_id", installationId)
                 .put("package", packageText))
             if (upload.optBoolean("ok") != true) {
+                // L16 (auditoría 2026-12-07, B25 parcial): aunque la
+                // subida falle, este ciclo sí hace el pull inverso: las
+                // decisiones y los perfiles de SeneAdmin no deben
+                // esperar al próximo envío exitoso. Best-effort, igual
+                // que el pull tras una subida bien.
+                try { pullReverseProfiles(context.applicationContext, installationId) } catch (_: Exception) { }
                 return outcomeOf(false, upload.optString("error"), false, false)
             }
             // M17/M22 (auditoría 2026-12-07): el servidor guarda los
@@ -400,6 +449,11 @@ object SyncTransport {
             if (!statusOk) return outcomeOf(true, "", false, false)
             SendOutcome.SENT
         } catch (_: Exception) {
+            // L16: también cuando la subida lanzó excepción (sin red o
+            // sin respuesta del servidor), se intenta el pull inverso
+            // antes de dar el ciclo por fallido; si tampoco hay red, el
+            // pull falla solo y no rompe nada.
+            try { pullReverseProfiles(context.applicationContext, installationId) } catch (_: Exception) { }
             outcomeOf(false, "", false, true)
         }
     }
