@@ -169,17 +169,25 @@ object EmployeePayroll {
     @Synchronized fun recordShiftEnd(c:Context,employeeId:String,ts:Long=System.currentTimeMillis(),reason:String="",source:String="",completedWorkday:Boolean=false):Boolean{
         if(employeeId.isBlank())return false
         val key=dateKey(ts);val all=attendance(c).toMutableList()
-        // Se cierra el turno abierto más reciente, sin importar la
-        // fecha: un turno que cruza la medianoche empezó ayer y se
-        // cierra hoy (igual que SeneAdmin). Solo si no hay ningún
-        // turno abierto se cierra el primero que haya ese día (o se
-        // agrega el registro si no hay ninguno).
-        val i=all.indexOfLast{it.employeeId==employeeId&&it.startedAt>0L&&it.closedAt==0L}.takeIf{it>=0}?:all.indexOfFirst{it.employeeId==employeeId&&it.date==key}
-        // Si el turno de ese día ya está cerrado, no se vuelve a cerrar ni
-        // se emite otra salida: es el mismo cierre (por ejemplo, si se
-        // reintentó guardar el reporte después de un error).
-        if(i>=0&&all[i].closedAt>0L)return true
-        if(i>=0)all[i]=all[i].copy(closedAt=ts,closureReason=reason,closureSource=source,completedWorkday=completedWorkday) else all.add(Attendance(employeeId,key,0L,ts,reason,source,completedWorkday))
+        // Se cierran los turnos abiertos, sin importar la fecha: un turno
+        // que cruza la medianoche empezó ayer y se cierra hoy (igual que
+        // SeneAdmin). Solo si no hay ningún turno abierto se cierra el
+        // primero que haya ese día (o se agrega el registro si no hay
+        // ninguno).
+        // L10 (auditoria 2026-12-07): se cierran TODOS los turnos abiertos
+        // del trabajador, no solo el mas reciente: si llegara a haber dos
+        // abiertos, el mas viejo ya no quedaria abierto para siempre.
+        val open=all.indices.filter{it.employeeId==employeeId&&it.startedAt>0L&&it.closedAt==0L}
+        if(open.isNotEmpty()){
+            for(i in open)all[i]=all[i].copy(closedAt=ts,closureReason=reason,closureSource=source,completedWorkday=completedWorkday)
+        } else {
+            val i=all.indexOfFirst{it.employeeId==employeeId&&it.date==key}
+            // Si el turno de ese día ya está cerrado, no se vuelve a cerrar ni
+            // se emite otra salida: es el mismo cierre (por ejemplo, si se
+            // reintentó guardar el reporte después de un error).
+            if(i>=0&&all[i].closedAt>0L)return true
+            if(i>=0)all[i]=all[i].copy(closedAt=ts,closureReason=reason,closureSource=source,completedWorkday=completedWorkday) else all.add(Attendance(employeeId,key,0L,ts,reason,source,completedWorkday))
+        }
         val ok=saveAttendance(c,all)
         if(ok)SeneSync.emitAttendanceOut(c,employeeId,Store.shift(c)?.optString("shiftId").orEmpty(),ts,reason)
         return ok
