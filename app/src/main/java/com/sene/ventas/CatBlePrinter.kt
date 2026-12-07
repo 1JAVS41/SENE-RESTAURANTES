@@ -371,11 +371,10 @@ class CatBlePrinter(context: Context, val address: String) {
         }
         val done = connectLatch?.await(timeoutMs, TimeUnit.MILLISECONDS) ?: false
         connectLatch = null
+        // L30 (auditoria 2026-12-07): si el latch expiro no se da por buena
+        // la conexion aunque writeChar ya exista: sin confirmacion no se
+        // sabe si la impresora quedo lista para imprimir.
         if (!done || !connectOk) {
-            if (writeChar != null && gatt != null) {
-                isConnected = true
-                return true
-            }
             lastError = lastError ?: "No respondió la impresora"
             disconnect()
             return false
@@ -405,6 +404,13 @@ class CatBlePrinter(context: Context, val address: String) {
                 while (paused && waited < 5000) {
                     Thread.sleep(200)
                     waited += 200
+                }
+                // L30 (auditoria 2026-12-07): si sigue en pausa tras 5 s
+                // por bufer lleno, no se escribe igual: se aborta y el
+                // ticket queda pendiente en vez de perderse o mezclarse.
+                if (paused) {
+                    lastError = "La impresora sigue en pausa (búfer lleno)"
+                    return false
                 }
                 val end = minOf(offset + chunkSize, job.size)
                 val chunk = job.copyOfRange(offset, end)
@@ -489,12 +495,16 @@ class CatBlePrinter(context: Context, val address: String) {
             if (name.isNullOrBlank()) return false
             val n = name.trim().uppercase()
             if (n.contains("FUNPRINT") || n.contains("FUN PRINT")) return true
+            // L28 (auditoria 2026-12-07): misma lista que App.kt.isFunprintName
+            // (M2/M3/M5 incluidos) y casa tambien el nombre sin separador
+            // (MX06BT): el modelo seguido de una letra es el mismo modelo.
             val models = listOf(
                 "MX05", "MX06", "MX07", "MX08", "MX09", "MX10", "MX11", "MX12", "MX13",
                 "MXW01", "MXW009", "MXW010", "GB01", "GB02", "GB03", "GT01",
-                "C9", "C15", "C17", "C18", "C20", "C23", "C31", "X6", "X5", "PD01"
+                "C9", "C15", "C17", "C18", "C20", "C23", "C31", "X6", "X5", "PD01",
+                "M2", "M3", "M5"
             )
-            return models.any { n == it || n.startsWith(it + "-") || n.startsWith(it + "_") || n.startsWith(it + " ") }
+            return models.any { n == it || n.startsWith(it + "-") || n.startsWith(it + "_") || n.startsWith(it + " ") || (n.startsWith(it) && n.length > it.length && n[it.length].isLetter()) }
         }
     }
 }
