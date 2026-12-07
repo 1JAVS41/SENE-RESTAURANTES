@@ -196,12 +196,15 @@ object CatProtocol {
                 }
                 canvas.drawBitmap(codeBmp, ((width - barcodeWidth) / 2).toFloat(), y.toFloat(), null)
                 y += barcodeHeight
-                for (fl in folioLines) {
-                    canvas.drawText(fl, (width - folioPaint.measureText(fl)) / 2, (y + 24).toFloat(), folioPaint)
-                    y += lineHeight
-                }
             } catch (_: Exception) {
-                // Sin código: el folio ya viene como texto en las líneas del ticket.
+                // Si falla el codigo, el folio se dibuja igual abajo, fuera del try.
+            }
+            // M33 (auditoria 2026-12-07): el folio se dibuja fuera del try del
+            // codigo de barras: si el dibujo del codigo falla, el ticket sale
+            // sin codigo pero CON folio.
+            for (fl in folioLines) {
+                canvas.drawText(fl, (width - folioPaint.measureText(fl)) / 2, (y + 24).toFloat(), folioPaint)
+                y += lineHeight
             }
         }
         return bmp
