@@ -189,27 +189,36 @@ object ActivationApi {
         )
     }
 
-    // F-08: decisión pura de la puerta (sin teléfono ni red). Solo se abre con prueba
-    // de licencia vigente a la hora confiable: sin hora confiable, sin respuesta, sin
-    // licencia activa, vencida según el servidor, o con la fecha ya pasada, no se abre.
+    // F-08 / M43 (auditoria 2026-12-07): decisión pura de la puerta (sin teléfono ni red).
+    // Regla: se abre si el último estado conocido dice licencia activa y no vencida.
+    // Con hora confiable, la fecha de vencimiento guardada además debe ser posterior
+    // a esa hora. Sin hora confiable (teléfono reiniciado o más de 24 h sin verificar)
+    // NO se bloquea solo por eso: mandan los campos active/expired del último estado
+    // y la fecha guardada ya viene comparada en ese estado (ver cachedLicenseStatus).
+    // Sin estado, sin licencia activa, con expired, o con la fecha ya pasada según
+    // la hora confiable, no se abre.
     fun gateAllowsLicense(trustedNow: Long?, status: JSONObject?): Boolean {
-        if (trustedNow == null) return false
         if (status == null) return false
         if (status.optBoolean("active") != true) return false
         if (status.optBoolean("expired")) return false
         val serverExpiryMillis = parseLicenseExpiryMillis(status.optString("expires_at").orEmpty())
-        if (serverExpiryMillis > 0L && serverExpiryMillis <= trustedNow) return false
+        if (trustedNow != null && serverExpiryMillis > 0L && serverExpiryMillis <= trustedNow) return false
         return true
     }
 
     // Estado de licencia armado solo con lo guardado en el teléfono, sin llamar al servidor.
     // Devuelve null si no hay ninguna fecha guardada. La fecha de vencimiento no cambia.
+    // M43: sin hora verificada (teléfono reiniciado o más de 24 h sin verificar) ya no
+    // se devuelve null: la fecha guardada se compara con el reloj del teléfono, solo
+    // para saber si ya venció. Atrasar el reloj puede mostrar como vigente una licencia
+    // vencida hasta que vuelva a haber internet y se verifique; es el costo de no
+    // bloquear el trabajo sin red. Solo se bloquea si la licencia venció según la
+    // fecha guardada.
     fun cachedLicenseStatus(context: Context): JSONObject? {
         val expiry = savedLicenseExpiry(context)
         val expiryMillis = parseLicenseExpiryMillis(expiry)
         if (expiry.isBlank() || expiryMillis <= 0L) return null
-        // F-08: sin hora verificada no se puede saber si la fecha ya pasó: no hay estado guardado.
-        val now = trustedNowMillis(context) ?: return null
+        val now = trustedNowMillis(context) ?: System.currentTimeMillis()
         val expired = expiryMillis <= now
         return JSONObject()
             .put("ok", true)
@@ -306,8 +315,10 @@ object ActivationApi {
     fun pendingFolio(context: Context): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("pending_folio", "").orEmpty()
 
+    // L57: sin pendiente guardado el importe por defecto es el de activación nueva
+    // ($299 = 29900 centavos), no el de renovación ($100 = 10000 centavos).
     fun pendingAmount(context: Context): Int =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("pending_amount_cents", 10000)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("pending_amount_cents", 29900)
 
     fun pendingExpiresAt(context: Context): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("pending_expires_at", "").orEmpty()

@@ -2399,10 +2399,15 @@ private const val IMPORT_FILE_REQUEST=7418
 private const val START_INVENTORY_TREE_REQUEST=7416
 private const val INVENTORY_TREE_REQUEST=7417
 private const val SCAN_CODES="scan_codes"
-// A10: una sola puerta de licencia para toda la app. La hora que manda es la
-// de internet (o la última verificada guardada), nunca el reloj del teléfono.
-// Sin red se permite con el último estado verificado; solo se bloquea si la
-// licencia ya venció según lo guardado.
+// A10 / M43: una sola puerta de licencia para toda la app. Regla: sin red se
+// permite trabajar con la fecha guardada mientras la licencia no esté vencida
+// según esa fecha guardada; no se bloquea solo por no tener hora verificada.
+// Con internet (o con hora verificada guardada, válida 24 h) la comparación usa
+// esa hora verificada, nunca el reloj del teléfono. Sin hora verificada (teléfono
+// reiniciado o más de 24 h sin verificar) y sin red, la fecha guardada se compara
+// con el reloj del teléfono solo para detectar si ya venció: atrasar el reloj
+// puede mostrar como vigente una licencia vencida hasta que vuelva a haber
+// internet. Solo se bloquea si la licencia venció según la fecha guardada.
 private fun runLicenseGate(activity:Activity,onResult:(allowed:Boolean,message:String)->Unit){
  Thread{
   val status=try{ActivationApi.licenseStatus(activity)}catch(_:Exception){ActivationApi.cachedLicenseStatus(activity)}

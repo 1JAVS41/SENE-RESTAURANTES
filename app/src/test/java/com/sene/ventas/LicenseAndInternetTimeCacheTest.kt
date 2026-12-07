@@ -112,8 +112,10 @@ class LicenseAndInternetTimeCacheTest {
         assertNull(ActivationApi.trustedNowMillis(0L, 10_000L, 70_000L))
     }
 
-    // F-08: la puerta solo se abre con prueba de licencia vigente a la hora confiable.
-    // La función pura no recibe el reloj del teléfono: atrasarlo no cambia nada.
+    // F-08 / M43: la puerta se abre con el último estado verificado de licencia vigente.
+    // Con hora confiable, la fecha además debe ser posterior a esa hora; sin hora
+    // confiable no se bloquea solo por eso. La función pura no recibe el reloj del
+    // teléfono: atrasarlo no cambia nada.
 
     private fun licenseJson(active: Boolean, expired: Boolean, expiresAt: String) = JSONObject()
         .put("ok", true).put("active", active).put("expired", expired).put("expires_at", expiresAt)
@@ -138,10 +140,14 @@ class LicenseAndInternetTimeCacheTest {
     }
 
     @Test
-    fun puerta_sinInternetSinVerificacionGuardada_noEntra() {
+    fun puerta_sinInternetSinVerificacionGuardada_entraSiElUltimoEstadoDiceActiva() {
+        // M43: sin hora verificada ya no se bloquea solo por eso: manda el último
+        // estado verificado (activo y no vencido). Sin estado, sigue sin entrar.
         val status = licenseJson(true, false, "2026-12-16T00:00:00.000Z")
-        assertFalse(ActivationApi.gateAllowsLicense(null, status))
+        assertTrue(ActivationApi.gateAllowsLicense(null, status))
+        assertFalse(ActivationApi.gateAllowsLicense(null, licenseJson(false, true, "2023-01-01T00:00:00.000Z")))
         assertFalse(ActivationApi.gateAllowsLicense(1_700_000_000_000L, null))
+        assertFalse(ActivationApi.gateAllowsLicense(null, null))
     }
 
     @Test
