@@ -42,7 +42,17 @@ object WorkerScheduleStore {
      */
     fun lateMinutes(schedule: Schedule, nowTs: Long): Int {
         val entry = schedule.entryHour.substring(0, 2).toInt() * 60 + schedule.entryHour.substring(3, 5).toInt()
-        val late = minutesOfDay(nowTs) - entry - schedule.toleranceMin.coerceAtLeast(0)
+        val exit = schedule.exitHour.substring(0, 2).toInt() * 60 + schedule.exitHour.substring(3, 5).toInt()
+        var delta = minutesOfDay(nowTs) - entry
+        if (exit <= entry) {
+            // Turno nocturno (auditoría 2026-12-07 M8): la entrada de
+            // después de medianoche pertenece al turno que empezó el día
+            // anterior; entrar a las 00:30 a un turno de 22:00 son
+            // ~150 min tarde, no 0.
+            if (delta > 720) delta -= 1440
+            if (delta <= -720) delta += 1440
+        }
+        val late = delta - schedule.toleranceMin.coerceAtLeast(0)
         return late.coerceAtLeast(0)
     }
 
