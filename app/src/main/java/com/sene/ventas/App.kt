@@ -815,6 +815,18 @@ class MainActivity:FragmentActivity(){
  private var bleScanCallback:ScanCallback?=null
  private var bleScanHandler=Handler(Looper.getMainLooper())
  private val printerSppUuid=UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+ // L27 (auditoria 2026-12-07): el ancho de papel se guarda y SE APLICA al
+ // imprimir, en SPP y en BLE. 57/58 mm: 384 puntos y 32 caracteres por linea
+ // (57 mm un poco menos, 30); 80 mm: 576 puntos y 48 caracteres por linea.
+ // El nombre del producto se recorta a (caracteres por linea - 6), asi con
+ // 58 mm queda en 26 como antes y con 80 mm cabe mas texto.
+ private fun paperWidthMm():Int{
+  val w=getSharedPreferences("sene_ventas_local",0).getInt("paper_width_mm",58)
+  return if(w==57||w==80)w else 58
+ }
+ private fun ticketCharsPerLine():Int=when(paperWidthMm()){57->30;80->48;else->32}
+ private fun ticketNameMaxChars():Int=ticketCharsPerLine()-6
+ private fun paperWidthDots():Int=CatProtocol.widthDotsForPaper(paperWidthMm())
  @Volatile private var isPrinting=false
  private fun tryBeginPrint():Boolean{synchronized(this){if(isPrinting)return false;isPrinting=true;return true}}
  private fun endPrint(){synchronized(this){isPrinting=false}}
@@ -828,7 +840,18 @@ class MainActivity:FragmentActivity(){
   val models=listOf("MX05","MX06","MX07","MX08","MX09","MX10","MX11","MX12","MX13","MXW01","MXW009","MXW010","GB01","GB02","GB03","GT01","C9","C15","C17","C18","C20","C23","C31","X6","X5","PD01","M2","M3","M5")
   return models.any{n==it||n.startsWith(it+"-")||n.startsWith(it+"_")||n.startsWith(it+" ")||(n.startsWith(it)&&n.length>it.length&&n[it.length].isLetter())}
  }
+ // L29 (auditoria 2026-12-07): los "3 intentos" son 3 reintentos de verdad:
+ // cada intento prueba las 3 variantes de socket (seguro, inseguro y
+ // reflexion), con una pausa corta entre intentos. Se llama siempre desde
+ // un hilo en segundo plano, nunca desde la pantalla.
  private fun openPrinterSocket(device:BluetoothDevice):BluetoothSocket?{
+  repeat(3){attempt->
+   openPrinterSocketOnce(device)?.let{return it}
+   if(attempt<2){try{Thread.sleep(500)}catch(_:InterruptedException){}}
+  }
+  return null
+ }
+ private fun openPrinterSocketOnce(device:BluetoothDevice):BluetoothSocket?{
   try{BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery()}catch(_:Exception){}
   try{
    val s=device.createRfcommSocketToServiceRecord(printerSppUuid)
@@ -933,7 +956,7 @@ class MainActivity:FragmentActivity(){
     out.write("SENE VENTAS\nCOMPROBANTE DE VENTA\n".toByteArray(Charsets.UTF_8))
     out.write(("FECHA: "+printedDate+"\n").toByteArray(Charsets.UTF_8))
     for(item in items){
-     val name=item.optString("name").take(26)
+     val name=item.optString("name").take(ticketNameMaxChars())
      val qty=item.optInt("qty",1)
      val amount=Store.money(item.optDouble("subtotal"))
      out.write(("$name x$qty  $amount\n").toByteArray(Charsets.UTF_8))
@@ -966,7 +989,7 @@ class MainActivity:FragmentActivity(){
   val lines=ArrayList<String>()
   lines.add("SENE VENTAS");lines.add("COMPROBANTE DE VENTA");lines.add("FECHA: "+(saleDate?.takeIf{it.isNotBlank()}?:items.firstOrNull()?.optString("time")?.takeIf{it.isNotBlank()}?:stamp()))
   for(item in items){
-   val name=item.optString("name").take(26)
+   val name=item.optString("name").take(ticketNameMaxChars())
    val qty=item.optInt("qty",1)
    val amount=Store.money(item.optDouble("subtotal"))
    lines.add("$name x$qty  $amount")
@@ -981,7 +1004,7 @@ class MainActivity:FragmentActivity(){
   if(!tryBeginPrint()){failPrint(ticketId,total,items,fromQueue);onDone?.invoke(false);return}
   Thread{
    try{
-    val bitmap=CatProtocol.renderTicketBitmap(buildBleTicketLines(ticketId,total,items,saleDate),ticketShortCode(ticketId),ticketId)
+    val bitmap=CatProtocol.renderTicketBitmap(buildBleTicketLines(ticketId,total,items,saleDate),ticketShortCode(ticketId),ticketId,widthDots=paperWidthDots())
     val ok=printBleBitmapBlocking(address,bitmap)
     if(ok){removePendingTicket(ticketId);runOnUiThread{msg("Ticket enviado a la impresora Bluetooth")};endPrint();onDone?.invoke(true)}
     else{failPrint(ticketId,total,items,fromQueue);endPrint();onDone?.invoke(false)}
@@ -1000,7 +1023,7 @@ class MainActivity:FragmentActivity(){
   if(address.isNullOrBlank()){msg("Primero selecciona y conecta una impresora compatible");return}
   Thread{
    try{
-    val bitmap=CatProtocol.renderTicketBitmap(listOf("SENE VENTAS","PRUEBA DE IMPRESION","Bluetooth BLE / Funprint","","Conexion correcta"),null)
+    val bitmap=CatProtocol.renderTicketBitmap(listOf("SENE VENTAS","PRUEBA DE IMPRESION","Bluetooth BLE / Funprint","","Conexion correcta"),null,widthDots=paperWidthDots())
     val ok=printBleBitmapBlocking(address,bitmap)
     runOnUiThread{if(ok)msg("Ticket de prueba enviado a la impresora") else msg("Falló la impresión. Comprueba papel, conexión y que la impresora esté encendida.")}
    }catch(e:Exception){runOnUiThread{msg("Falló la impresión. Comprueba papel, conexión y que la impresora esté encendida.")}}
@@ -1021,6 +1044,21 @@ class MainActivity:FragmentActivity(){
   panel.addView(TextView(this).apply{text="Para las clásicas: primero vincula la impresora desde los ajustes Bluetooth de Android (si te pide PIN, prueba 0000). Si es Funprint, cierra la app Fun Print antes de conectar, porque la impresora solo se conecta a una app a la vez. Después vuelve aquí y selecciona el dispositivo vinculado. Para Funprint MX10 usa el botón BUSCAR FUNPRINT POR BLUETOOTH: no necesita estar vinculada.";textSize=12f;setTextColor(SENE_MUTED);setPadding(0,dp(8),0,dp(8))})
   val status=TextView(this).apply{text="Impresora: "+(getSharedPreferences("sene_ventas_local",0).getString("printer_name",null)?: "Sin configurar");textSize=13f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);setPadding(dp(12),dp(10),dp(12),dp(10));background=rounded(SENE_TINT,12)}
   panel.addView(status)
+  // L27 (auditoria 2026-12-07): selector de ancho de papel (57/58/80 mm).
+  // Se guarda en SharedPreferences y se aplica de verdad al imprimir
+  // (SPP: caracteres por linea; BLE: ancho en puntos del bitmap).
+  val widthLabel=TextView(this).apply{text="Ancho de papel: "+paperWidthMm()+" mm";textSize=13f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);setPadding(dp(12),dp(10),dp(12),dp(10));background=rounded(SENE_TINT,12)}
+  panel.addView(widthLabel)
+  panel.addView(button("CAMBIAR ANCHO DE PAPEL",false){
+   val widths=intArrayOf(57,58,80)
+   val labels=arrayOf("57 mm (papel angosto)","58 mm (la más común)","80 mm (papel ancho)")
+   AlertDialog.Builder(this).setTitle("ANCHO DE PAPEL").setSingleChoiceItems(labels,widths.indexOf(paperWidthMm())){d,which->
+    getSharedPreferences("sene_ventas_local",0).edit().putInt("paper_width_mm",widths[which]).apply()
+    widthLabel.text="Ancho de papel: "+widths[which]+" mm"
+    msg("Ancho de papel: "+widths[which]+" mm. Los tickets se imprimirán con ese ancho.")
+    d.dismiss()
+   }.setNegativeButton("CANCELAR",null).show()
+  })
   val dialog=AlertDialog.Builder(this).setTitle("CONECTE SU IMPRESORA").setView(ScrollView(this).apply{addView(panel)}).setNegativeButton("CERRAR",null).create()
   panel.addView(button("ABRIR AJUSTES BLUETOOTH",false){try{startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))}catch(_:Exception){msg("No se pudieron abrir los ajustes Bluetooth")}})
   panel.addView(button("BUSCAR IMPRESORAS VINCULADAS"){loadPairedPrinters(panel,status)})

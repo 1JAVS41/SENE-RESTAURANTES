@@ -48,6 +48,11 @@ object CatProtocol {
     const val WIDTH_DOTS = 384
     const val BYTES_PER_ROW = 48
 
+    // L27 (auditoria 2026-12-07): ancho en puntos segun el papel elegido.
+    // 57/58 mm: 384 puntos (lo de siempre); 80 mm: 576 puntos.
+    fun widthDotsForPaper(paperWidthMm: Int): Int = if (paperWidthMm == 80) 576 else 384
+    fun bytesPerRowForWidth(widthDots: Int): Int = widthDots / 8
+
     private const val CMD_FEED = 0xA1
     private const val CMD_LINE = 0xA2
     private const val CMD_GET_STATE = 0xA3
@@ -118,13 +123,14 @@ object CatProtocol {
     }
 
     /**
-     * Dibuja el ticket en una imagen de 384 puntos de ancho.
+     * Dibuja el ticket en una imagen de [widthDots] puntos de ancho
+     * (384 para papel de 57/58 mm, 576 para papel de 80 mm; L27).
      * Si [barcodeText] no es nulo, dibuja el código de barras Code 128 al
      * final (para corregir la venta escaneando el ticket) y el folio como
      * texto debajo.
      */
-    fun renderTicketBitmap(lines: List<String>, barcodeText: String?, folioText: String? = null): Bitmap {
-        val width = WIDTH_DOTS
+    fun renderTicketBitmap(lines: List<String>, barcodeText: String?, folioText: String? = null, widthDots: Int = WIDTH_DOTS): Bitmap {
+        val width = widthDots.coerceIn(384, 576)
         val paint = Paint().apply {
             color = Color.BLACK
             typeface = Typeface.MONOSPACE
@@ -154,7 +160,7 @@ object CatProtocol {
         // Ancho 384 puntos (todo el papel) y alto 100 puntos (12.5 mm):
         // las barras son altas y el escáner lo lee por una sola línea,
         // mucho más fácil que la cuadrícula del QR.
-        val barcodeWidth = if (hasCode) 384 else 0
+        val barcodeWidth = if (hasCode) width else 0
         val barcodeHeight = if (hasCode) 100 else 0
         // El folio en líneas que sí caben en los 384 puntos: antes se
         // dibujaba en una sola línea de ~690 px y salía cortado.
@@ -214,7 +220,9 @@ object CatProtocol {
      * Convierte la imagen a filas de 48 bytes. Bit 0 = punto de la izquierda,
      * 1 = negro. Quita las filas blancas del final.
      */
-    fun bitmapToRows(bmp: Bitmap): List<ByteArray> {
+    // L27: las filas tienen tantos bytes como pide el ancho del bitmap
+    // (48 bytes para 384 puntos, 72 para 576 puntos de papel de 80 mm).
+    fun bitmapToRows(bmp: Bitmap, bytesPerRow: Int = BYTES_PER_ROW): List<ByteArray> {
         val w = bmp.width
         val h = bmp.height
         val pixels = IntArray(w * h)
@@ -222,7 +230,7 @@ object CatProtocol {
         val all = ArrayList<ByteArray>(h)
         var lastNonBlank = -1
         for (y in 0 until h) {
-            val row = ByteArray(BYTES_PER_ROW)
+            val row = ByteArray(bytesPerRow)
             var blank = true
             for (x in 0 until w) {
                 if (pixels[y * w + x] and 0xFFFFFF != 0xFFFFFF) {
@@ -344,8 +352,27 @@ class CatBlePrinter(context: Context, val address: String) {
         connectLatch?.countDown()
     }
 
-    /** Conecta por BLE. Devuelve true si quedó lista para imprimir. */
+    /**
+     * Conecta por BLE. Devuelve true si quedó lista para imprimir.
+     * L29 (auditoria 2026-12-07): 2 intentos de verdad (antes un solo
+     * connectGatt), con una pausa corta entre ellos. El timeout de 12 s
+     * por intento no cambia. Usar solo desde un hilo en segundo plano.
+     */
     fun connectBlocking(timeoutMs: Long = 12000): Boolean {
+        if (isConnected && gatt != null) return true
+        repeat(2) { attempt ->
+            if (connectBlockingOnce(timeoutMs)) return true
+            if (attempt < 1) {
+                try {
+                    Thread.sleep(500)
+                } catch (_: InterruptedException) {
+                }
+            }
+        }
+        return false
+    }
+
+    private fun connectBlockingOnce(timeoutMs: Long): Boolean {
         if (isConnected && gatt != null) return true
         if (gatt != null) disconnect()
         lastError = null
@@ -388,7 +415,7 @@ class CatBlePrinter(context: Context, val address: String) {
             lastError = "Impresora no conectada"
             return false
         }
-        val job = CatProtocol.buildJob(CatProtocol.bitmapToRows(bitmap))
+        val job = CatProtocol.buildJob(CatProtocol.bitmapToRows(bitmap, CatProtocol.bytesPerRowForWidth(bitmap.width)))
         val chunkSize = (mtu - 3).coerceIn(20, 200)
         val g = gatt ?: return false
         val ch = writeChar ?: return false
