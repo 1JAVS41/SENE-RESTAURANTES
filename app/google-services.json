@@ -26,6 +26,25 @@
     },
     {
       "client_info": {
+        "mobilesdk_app_id": "1:1075094903162:android:8ce4447e7b0941d5e55ec3",
+        "android_client_info": {
+          "package_name": "com.sene.restaurantes"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCP8h5haws0Qj3_PjaRohyGHjwFERkArxo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
         "mobilesdk_app_id": "1:1075094903162:android:ec1b3020ba323d90e55ec3",
         "android_client_info": {
           "package_name": "com.sene.ventas"
