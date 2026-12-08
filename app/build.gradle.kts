@@ -3,11 +3,11 @@ android {
     namespace = "com.sene.ventas"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.sene.ventas"
+        applicationId = "com.sene.restaurantes"
         minSdk = 23
         targetSdk = 35
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.0.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
