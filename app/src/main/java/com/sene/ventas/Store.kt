@@ -48,6 +48,18 @@ object Store {
  fun stockUpdatedAtText(c:Context):String{val ts=root(c).optLong("stockUpdatedAt",0L);return if(ts>0L)java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss",java.util.Locale("es","MX")).format(java.util.Date(ts)) else "Sin registro previo de actualización"}
  fun saveSales(c:Context,a:JSONArray){db(c).replace("sales",a);try{ReportFile.update(c)}catch(_:Exception){}}
  fun saveShift(c:Context,s:JSONObject?){val r=root(c);if(s==null)r.remove("shift")else r.put("shift",s);put(c,r)}
+// MESAS (restaurante): comandas por mesa (Mesa 1..10). Se guardan en
+// "datos" como un arreglo de mesas; cada mesa tiene su id y sus
+// renglones. Un renglón es igual que un renglón de venta: code, name,
+// qty, price, freeSale. No se descuenta inventario hasta cobrar la mesa.
+ fun mesas(c:Context):JSONArray{
+  val stored=root(c).optJSONArray("mesas")
+  if(stored!=null)return stored
+  val fresh=JSONArray()
+  for(id in 1..10)fresh.put(JSONObject().put("id",id).put("lines",JSONArray()))
+  return fresh
+ }
+ fun saveMesas(c:Context,a:JSONArray){val r=root(c);r.put("mesas",a);put(c,r)}
  fun addSale(c:Context,x:JSONObject){addSales(c,listOf(x))}
  fun addSales(c:Context,items:List<JSONObject>){if(items.isEmpty())return;val employeeId=shift(c)?.optString("employeeId").orEmpty();items.forEach{if(it.optString("employeeId").isBlank()&&employeeId.isNotBlank())it.put("employeeId",employeeId)};db(c).appendMany("sales",items);try{ReportFile.update(c)}catch(_:Exception){}}
  fun addMove(c:Context,x:JSONObject){val employeeId=shift(c)?.optString("employeeId").orEmpty();if(x.optString("employeeId").isBlank()&&employeeId.isNotBlank())x.put("employeeId",employeeId);db(c).append("moves",x);try{ReportFile.update(c)}catch(_:Exception){}}

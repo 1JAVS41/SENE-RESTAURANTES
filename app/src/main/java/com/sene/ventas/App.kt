@@ -771,7 +771,19 @@ class MainActivity:FragmentActivity(){
  private val ticket=linkedMapOf<String,Int>();// VENTA LIBRE: renglones sin código de barras. Cada uno es su propio
 // renglón del ticket (cantidad 1) con nombre y precio en centavos.
 // No descuentan inventario porque no son productos guardados.
-private data class FreeSaleItem(val id:String,val name:String,val priceCents:Long);private val freeSaleItems=ArrayList<FreeSaleItem>();private var freeSaleCounter=0;private var scanningTicketCorrection=false;private var scanningLocateProduct=false;private var correctionStage=0;private var correctionTicketId="";private var correctionAction="";private var correctionOriginalCode="";private lateinit var code:EditText;private lateinit var paid:EditText;private lateinit var ticketView:LinearLayout;private lateinit var totalView:TextView;private lateinit var sell:Button;private var searchQuery="";private var selectedCategory="Todos";private lateinit var gridContainer:LinearLayout;private lateinit var cartTitle:TextView;private lateinit var chipsRow:LinearLayout;private val h=Handler(Looper.getMainLooper())
+private data class FreeSaleItem(val id:String,val name:String,val priceCents:Long);private val freeSaleItems=ArrayList<FreeSaleItem>();private var freeSaleCounter=0;
+// MESAS: comanda de la mesa abierta (0 = ninguna). Las líneas viven en
+// mesaLines (JSONArray) y se guardan en Store.mesas en cada cambio, para
+// que no se pierdan al salir de la pantalla.
+private var mesaAbierta:Int=0
+private var mesaLines:JSONArray=JSONArray()
+private var mesasAvisoConfirmado=false
+private lateinit var mesaTicketView:LinearLayout
+private lateinit var mesaTotalView:TextView
+private lateinit var mesaPaid:EditText
+private lateinit var mesaSell:Button
+private lateinit var mesaCode:EditText
+private lateinit var mesaCartTitle:TextViewprivate var scanningTicketCorrection=false;private var scanningLocateProduct=false;private var correctionStage=0;private var correctionTicketId="";private var correctionAction="";private var correctionOriginalCode="";private lateinit var code:EditText;private lateinit var paid:EditText;private lateinit var ticketView:LinearLayout;private lateinit var totalView:TextView;private lateinit var sell:Button;private var searchQuery="";private var selectedCategory="Todos";private lateinit var gridContainer:LinearLayout;private lateinit var cartTitle:TextView;private lateinit var chipsRow:LinearLayout;private val h=Handler(Looper.getMainLooper())
  private var reportDialog:AlertDialog?=null
  private lateinit var countdownView:TextView
  private lateinit var lastSyncView:TextView
@@ -1643,6 +1655,7 @@ private data class FreeSaleItem(val id:String,val name:String,val priceCents:Lon
  }
  private fun draw(){
   val v=page("VENTAS"){showToolsMenu()}
+  mesaAbierta=0
   // HOY: solo los tickets vendidos hoy, netos de correcciones. Un producto
   // eliminado o reemplazado ya no cuenta como venta; un cambio por otro
   // producto cuenta como una venta. Así la venta corregida no sigue
@@ -1671,6 +1684,7 @@ private data class FreeSaleItem(val id:String,val name:String,val priceCents:Lon
 scanRow.addView(button("ESCANEAR PRODUCTO"){openScanner()},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(8);topMargin=dp(7);bottomMargin=dp(7)})
 scanRow.addView(button("VENTA LIBRE",false){showFreeSaleDialog()},LinearLayout.LayoutParams(0,-2,1f).apply{topMargin=dp(7);bottomMargin=dp(7)})
 v.addView(scanRow)
+v.addView(button("MESAS",false){showMesas()})
   code=input("Código de barras");v.addView(code)
   v.addView(button("AGREGAR AL TICKET",false){addCode(code.text.toString());code.setText("")})
   v.addView(TextView(this).apply{text="PRODUCTOS";textSize=20f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);setPadding(dp(4),dp(14),dp(4),dp(6))})
@@ -1722,7 +1736,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    .setView(scroll)
    .setPositiveButton("Agregar seleccionados"){_,_->
     var selected=0
-    for(i in codes.indices){if(boxes[i].isChecked){selected++;addCode(codes[i])}}
+    for(i in codes.indices){if(boxes[i].isChecked){selected++;if(mesaAbierta!=0)addCodeMesa(codes[i]) else addCode(codes[i])}}
     if(selected==0)msg("No seleccionaste productos verificados")
    }
    .setNegativeButton("Cancelar",null)
@@ -1769,12 +1783,212 @@ private fun showFreeSaleDialog(){
    if(name.isBlank()){nameField.error="Escribe el nombre del producto";return@setOnClickListener}
    val price=parseAmount(priceField.text.toString())
    if(price==null||price<=0){priceField.error="Escribe un precio válido";return@setOnClickListener}
-   freeSaleCounter++
-   freeSaleItems.add(FreeSaleItem("LIBRE-"+freeSaleCounter,name,Store.moneyToCents(price)))
-   dialog.dismiss();refresh();msg("Venta libre agregada al ticket: "+name)
+   if(mesaAbierta!=0){
+    mesaLines.put(JSONObject().put("code","").put("name",name).put("qty",1).put("price",price).put("freeSale",true))
+    guardarMesa();dialog.dismiss();refreshMesa();msg("Venta libre agregada a la Mesa $mesaAbierta: "+name)
+   }else{
+    freeSaleCounter++
+    freeSaleItems.add(FreeSaleItem("LIBRE-"+freeSaleCounter,name,Store.moneyToCents(price)))
+    dialog.dismiss();refresh();msg("Venta libre agregada al ticket: "+name)
+   }
   }
  }
  dialog.show()
+}
+// MESAS: lista de mesas (Mesa 1..10). Cada mesa muestra LIBRE u OCUPADA
+// con su total. Al tocar una mesa se abre su comanda.
+private fun showMesas(){
+ val mesas=Store.mesas(this)
+ val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
+ val dialog=AlertDialog.Builder(this).setTitle("MESAS").setView(ScrollView(this).apply{addView(list)}).setNegativeButton("CERRAR",null).create()
+ for(i in 0 until mesas.length()){
+  val mesa=mesas.optJSONObject(i)?:continue
+  val id=mesa.optInt("id",i+1)
+  val lines=mesa.optJSONArray("lines")?:JSONArray()
+  var totalCents=0L
+  for(j in 0 until lines.length()){
+   val l=lines.optJSONObject(j)?:continue
+   totalCents+=Store.moneyToCents(l.optDouble("price",0.0)*l.optInt("qty",1))
+  }
+  val ocupada=lines.length()>0
+  val estado=if(ocupada)"OCUPADA · "+Store.moneyCents(totalCents) else "LIBRE"
+  val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(15),dp(13),dp(15),dp(13));background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER);isClickable=true;isFocusable=true}
+  row.addView(TextView(this).apply{text="Mesa $id";textSize=17f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT)},LinearLayout.LayoutParams(0,-2,1f))
+  row.addView(TextView(this).apply{text=estado;textSize=15f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(if(ocupada)0xFFB3261E.toInt() else GREEN_DARK)})
+  list.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})
+  row.setOnClickListener{dialog.dismiss();abrirMesa(id)}
+ }
+ dialog.show()
+}
+
+// MESAS: abre la comanda de una mesa. Carga sus renglones guardados.
+private fun abrirMesa(id:Int){
+ mesaAbierta=id
+ mesaLines=JSONArray()
+ val mesas=Store.mesas(this)
+ for(i in 0 until mesas.length()){
+  val mesa=mesas.optJSONObject(i)?:continue
+  if(mesa.optInt("id")==id){
+   val lines=mesa.optJSONArray("lines")?:JSONArray()
+   for(j in 0 until lines.length())mesaLines.put(lines.optJSONObject(j)?:continue)
+   break
+  }
+ }
+ drawMesa(id)
+}
+
+// MESAS: guarda los renglones de la mesa abierta en el teléfono.
+private fun guardarMesa(){
+ if(mesaAbierta==0)return
+ val mesas=Store.mesas(this)
+ for(i in 0 until mesas.length()){
+  val mesa=mesas.optJSONObject(i)?:continue
+  if(mesa.optInt("id")==mesaAbierta){mesa.put("lines",mesaLines);break}
+ }
+ Store.saveMesas(this,mesas)
+}
+
+// MESAS: mesas con comanda (ocupadas), para avisar al cerrar el turno.
+private fun mesasOcupadas():List<Int>{
+ val ocupadas=ArrayList<Int>()
+ val mesas=Store.mesas(this)
+ for(i in 0 until mesas.length()){
+  val mesa=mesas.optJSONObject(i)?:continue
+  if((mesa.optJSONArray("lines")?:JSONArray()).length()>0)ocupadas.add(mesa.optInt("id",i+1))
+ }
+ return ocupadas
+}
+
+// MESAS: pantalla de la comanda de una mesa. Se agregan productos
+// escaneando o con VENTA LIBRE, igual que en el ticket normal. Cada
+// renglón se quita con −. COBRAR crea una venta normal y libera la mesa.
+private fun drawMesa(mesaId:Int){
+ val v=page("Mesa $mesaId")
+ val scanRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+ scanRow.addView(button("ESCANEAR PRODUCTO"){openScanner()},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(8);topMargin=dp(7);bottomMargin=dp(7)})
+ scanRow.addView(button("VENTA LIBRE",false){showFreeSaleDialog()},LinearLayout.LayoutParams(0,-2,1f).apply{topMargin=dp(7);bottomMargin=dp(7)})
+ v.addView(scanRow)
+ mesaCode=input("Código de barras");v.addView(mesaCode)
+ v.addView(button("AGREGAR A LA COMANDA",false){addCodeMesa(mesaCode.text.toString());mesaCode.setText("")})
+ mesaCartTitle=TextView(this).apply{text="COMANDA (0)";textSize=18f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);setPadding(dp(4),dp(14),dp(4),dp(6))};v.addView(mesaCartTitle)
+ mesaTicketView=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8));background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER)};v.addView(mesaTicketView)
+ mesaPaid=input("¿Con cuánto te pagan?",true);v.addView(mesaPaid)
+ mesaTotalView=txt("TOTAL: $0.00\nCambio: $0.00 | Falta: $0.00",22f);v.addView(mesaTotalView)
+ mesaPaid.addTextChangedListener(object:android.text.TextWatcher{override fun beforeTextChanged(s:CharSequence?,a:Int,c:Int,d:Int){};override fun onTextChanged(s:CharSequence?,a:Int,b:Int,c:Int){refreshMesa()};override fun afterTextChanged(s:android.text.Editable?) {}})
+ mesaSell=button("COBRAR",false){if(parseAmount(mesaPaid.text.toString())==null){mesaPaid.requestFocus();mesaPaid.background=rounded(0xFFFFF1F0.toInt(),14,0xFFE53935.toInt());mesaPaid.error="Introduce con cuánto te pagan";msg("Introduce con cuánto te pagan para continuar");return@button};cobrarMesa()};v.addView(mesaSell)
+ v.addView(button("VOLVER",false){mesaAbierta=0;draw()})
+ display(v);refreshMesa()
+}
+
+// MESAS: dibuja los renglones de la comanda, el total y el botón COBRAR.
+private fun refreshMesa(){
+ if(!::mesaTicketView.isInitialized)return
+ mesaTicketView.removeAllViews()
+ if(mesaLines.length()==0)mesaTicketView.addView(TextView(this).apply{text="Comanda vacía";textSize=16f;setTextColor(SENE_MUTED);setPadding(dp(8),dp(8),dp(8),dp(8))})
+ var totalCents=0L
+ var count=0
+ for(idx in 0 until mesaLines.length()){
+  val l=mesaLines.optJSONObject(idx)?:continue
+  val price=l.optDouble("price",0.0);val qty=l.optInt("qty",1)
+  totalCents+=Store.moneyToCents(price*qty);count+=qty
+  val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(4),dp(6),dp(4),dp(6))}
+  val label=if(l.optBoolean("freeSale",false))l.optString("name")+"\n"+Store.money(price)+" (venta libre)" else l.optString("name")+"\n"+Store.money(price)+" c/u"
+  row.addView(TextView(this).apply{text=label;textSize=13f;setTextColor(SENE_TEXT)},LinearLayout.LayoutParams(0,-2,1f))
+  val minus=Button(this).apply{text="−";textSize=18f;minWidth=dp(42);setOnClickListener{
+   val n=l.optInt("qty",1)-1
+   if(n<=0)mesaLines.remove(idx) else l.put("qty",n)
+   guardarMesa();refreshMesa()
+  }};row.addView(minus)
+  row.addView(TextView(this).apply{text=qty.toString();textSize=16f;gravity=Gravity.CENTER;setTextColor(SENE_TEXT);setPadding(dp(8),0,dp(8),0)})
+  mesaTicketView.addView(row)
+  mesaTicketView.addView(View(this).apply{setBackgroundColor(SENE_BORDER)},LinearLayout.LayoutParams(-1,dp(1)))
+ }
+ val entered=parseAmount(mesaPaid.text.toString());val enteredCents=entered?.let{Store.moneyToCents(it)};val diffCents=(enteredCents?:0L)-totalCents
+ mesaTotalView.text="TOTAL: "+Store.moneyCents(totalCents)+"\n"+if(diffCents>=0)"Cambio a dar: "+Store.moneyCents(diffCents) else "Falta: "+Store.moneyCents(-diffCents)
+ if(::mesaSell.isInitialized){
+  val ready=enteredCents!=null&&enteredCents>=totalCents&&totalCents>0L&&!due()
+  mesaSell.text="COBRAR";mesaSell.background=if(ready)rounded(GREEN_MAIN,14)else rounded(0xFF9E9E9E.toInt(),14);mesaSell.setTextColor(0xFFFFFFFF.toInt());mesaSell.isEnabled=!due();mesaSell.alpha=if(due())0.45f else 1f
+ }
+ if(::mesaPaid.isInitialized&&entered!=null)mesaPaid.background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER)
+ if(::mesaCartTitle.isInitialized)mesaCartTitle.text="COMANDA ("+count+")"
+}
+
+// MESAS: agrega un producto escaneado a la comanda. No descuenta
+// inventario todavía; solo revisa que haya existencia suficiente.
+private fun addCodeMesa(c:String){
+ if(c.isBlank()){msg("Escribe o escanea un código");return}
+ val p=Store.products(this)
+ for(i in 0 until p.length()){
+  val x=p.optJSONObject(i)?:continue
+  if(x.optString("code")==c){
+   if(x.optInt("stock")<=0){offerSupplierInventory(c,x.optString("name"));return}
+   var current=0
+   var existing:JSONObject?=null
+   for(j in 0 until mesaLines.length()){
+    val l=mesaLines.optJSONObject(j)?:continue
+    if(!l.optBoolean("freeSale",false)&&l.optString("code")==c){existing=l;current=l.optInt("qty",1);break}
+   }
+   if(current>=x.optInt("stock")){msg("No puedes agregar más unidades. Stock disponible: "+x.optInt("stock"));return}
+   if(existing!=null)existing.put("qty",current+1)
+   else mesaLines.put(JSONObject().put("code",c).put("name",x.optString("name")).put("qty",1).put("price",x.optDouble("price")).put("freeSale",false))
+   guardarMesa();refreshMesa();return
+  }
+ }
+ offerSupplierInventory(c,null)
+}
+
+// MESAS: cobra la comanda. Crea una venta normal con su folio y su
+// ticket, descuenta el inventario como una venta normal y libera la mesa.
+private fun cobrarMesa(){
+ if(due()){showReportAlert();return}
+ if(mesaLines.length()==0){msg("Comanda vacía. Escanea un producto o agrega una venta libre.");return}
+ val products=Store.products(this);val list=mutableListOf<Pair<JSONObject,Int>>()
+ var totalCents=0L
+ for(idx in 0 until mesaLines.length()){
+  val l=mesaLines.optJSONObject(idx)?:continue
+  totalCents+=Store.moneyToCents(l.optDouble("price",0.0)*l.optInt("qty",1))
+  if(l.optBoolean("freeSale",false))continue
+  var found:JSONObject?=null
+  for(i in 0 until products.length()){val item=products.optJSONObject(i);if(item?.optString("code")==l.optString("code")){found=item;break}}
+  if(found==null){msg("Producto no encontrado: "+l.optString("code"));return}
+  if(found.optInt("stock")<l.optInt("qty",1)){msg("Stock insuficiente: "+found.optString("name")+". Quedan "+found.optInt("stock"));return}
+  list.add(found to l.optInt("qty",1))
+ }
+ val total=totalCents/100.0
+ val payment=parseAmount(mesaPaid.text.toString())?:0.0
+ if(payment<total){msg("Falta dinero");return}
+ val change=payment-total;val availableCash=Store.cashBalance(this)
+ if(Store.moneyToCents(change)>Store.moneyToCents(availableCash)){AlertDialog.Builder(this).setTitle("NO HAY CAMBIO SUFICIENTE").setMessage("No tienes efectivo suficiente para entregar el cambio.\n\nCambio que debes entregar: "+Store.money(change)+"\nEfectivo disponible en caja: "+Store.money(availableCash)+"\n\nInforma al cliente: «Disculpe, por el momento no tengo cambio suficiente».\n\nLa venta no se realizará.").setPositiveButton("ACEPTAR",null).show();return}
+ val shift=Store.shift(this)?:JSONObject();val saleTime=stamp();val saleTs=System.currentTimeMillis()
+ val ticketId="SENE-TICKET:"+UUID.randomUUID().toString();val saleItems=ArrayList<JSONObject>()
+ for((item,quantity) in list){
+  item.put("stock",item.optInt("stock")-quantity)
+  saleItems.add(JSONObject().put("ts",saleTs).put("time",saleTime).put("ticketId",ticketId)
+   .put("code",item.optString("code")).put("name",item.optString("name")).put("qty",quantity)
+   .put("price",item.optDouble("price")).put("subtotal",Store.moneyToCents(item.optDouble("price")*quantity)/100.0)
+   .put("worker",shift.optString("worker")).put("employeeId",shift.optString("employeeId")).put("type","SALE"))
+ }
+ for(idx in 0 until mesaLines.length()){
+  val l=mesaLines.optJSONObject(idx)?:continue
+  if(!l.optBoolean("freeSale",false))continue
+  saleItems.add(JSONObject().put("ts",saleTs).put("time",saleTime).put("ticketId",ticketId)
+   .put("code","").put("name",l.optString("name")).put("qty",1)
+   .put("price",l.optDouble("price")).put("subtotal",Store.moneyToCents(l.optDouble("price"))/100.0)
+   .put("worker",shift.optString("worker")).put("employeeId",shift.optString("employeeId")).put("type","SALE")
+   .put("freeSale",true))
+ }
+ Store.addSales(this,saleItems)
+ Store.saveProducts(this,products)
+ val reloadedProducts=Store.products(this);var stockOk=true
+ for((soldItem,soldQty) in list){var found=false;for(i in 0 until reloadedProducts.length()){val pr=reloadedProducts.optJSONObject(i)?:continue;if(pr.optString("code")==soldItem.optString("code")){found=true;if(pr.optInt("stock")!=soldItem.optInt("stock"))stockOk=false;break}};if(!found)stockOk=false}
+ if(!stockOk)Store.saveProducts(this,products)
+ SeneSync.emitSale(this,ticketId,list.map{it.first.optString("code") to it.second},total,shift.optString("employeeId"),shift.optString("shiftId"),saleTs)
+ val units=list.sumOf{it.second}+saleItems.count{it.optBoolean("freeSale",false)}
+ mesaLines=JSONArray();guardarMesa()
+ val mesaCobrada=mesaAbierta;mesaAbierta=0
+ showTicketBarcode(ticketId,total,saleItems)
+ msg("Mesa $mesaCobrada cobrada: "+units+" piezas | Total "+Store.money(total)+" | Cambio "+Store.money(change))
+ draw()
 }
  private fun refresh(){if(!::ticketView.isInitialized)return;val p=Store.products(this);ticketView.removeAllViews();val ticketPairs=ArrayList<Pair<Double,Int>>();if(ticket.isEmpty()&&freeSaleItems.isEmpty())ticketView.addView(TextView(this).apply{text="Ticket vacío";textSize=16f;setTextColor(SENE_MUTED);setPadding(dp(8),dp(8),dp(8),dp(8))});for((c,q) in ticket.toMap()){var product:JSONObject?=null;for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==c){product=x;break}};val x=product?:continue;ticketPairs.add(x.optDouble("price") to q);val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(4),dp(6),dp(4),dp(6))};val name=TextView(this).apply{text=x.optString("name")+"\n"+Store.money(x.optDouble("price"))+" c/u";textSize=13f;setTextColor(SENE_TEXT)};row.addView(name,LinearLayout.LayoutParams(0,-2,1f));val minus=Button(this).apply{text="−";textSize=18f;minWidth=dp(42);setOnClickListener{val n=(ticket[c]?:0)-1;if(n<=0)ticket.remove(c)else ticket[c]=n;refresh();refreshGrid()}};row.addView(minus);row.addView(TextView(this).apply{text=q.toString();textSize=16f;gravity=Gravity.CENTER;setTextColor(SENE_TEXT);setPadding(dp(8),0,dp(8),0)});val plus=Button(this).apply{text="+";textSize=18f;minWidth=dp(42);setOnClickListener{val current=ticket[c]?:0;val stock=x.optInt("stock");if(current>=stock)msg("No puedes agregar más unidades. Stock disponible: $stock")else{ticket[c]=current+1;refresh();refreshGrid()}}};row.addView(plus);ticketView.addView(row);ticketView.addView(View(this).apply{setBackgroundColor(SENE_BORDER)},LinearLayout.LayoutParams(-1,dp(1)))};for(item in freeSaleItems){ticketPairs.add(item.priceCents/100.0 to 1);val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(4),dp(6),dp(4),dp(6))};val name=TextView(this).apply{text=item.name+"\n"+Store.moneyCents(item.priceCents)+" (venta libre)";textSize=13f;setTextColor(SENE_TEXT)};row.addView(name,LinearLayout.LayoutParams(0,-2,1f));val minus=Button(this).apply{text="−";textSize=18f;minWidth=dp(42);setOnClickListener{freeSaleItems.remove(item);refresh()}};row.addView(minus);row.addView(TextView(this).apply{text="1";textSize=16f;gravity=Gravity.CENTER;setTextColor(SENE_TEXT);setPadding(dp(8),0,dp(8),0)});ticketView.addView(row);ticketView.addView(View(this).apply{setBackgroundColor(SENE_BORDER)},LinearLayout.LayoutParams(-1,dp(1)))};val totalCents=ticketTotalCents(ticketPairs);val entered=parseAmount(paid.text.toString());val enteredCents=entered?.let{Store.moneyToCents(it)};val diffCents=(enteredCents?:0L)-totalCents;totalView.text="TOTAL: "+Store.moneyCents(totalCents)+"\n"+if(diffCents>=0)"Cambio a dar: "+Store.moneyCents(diffCents) else "Falta: "+Store.moneyCents(-diffCents);if(::sell.isInitialized){val ready=enteredCents!=null&&enteredCents>=totalCents&&totalCents>0L&&!due();sell.text="COBRAR";sell.background=if(ready)rounded(GREEN_MAIN,14)else rounded(0xFF9E9E9E.toInt(),14);sell.setTextColor(0xFFFFFFFF.toInt());sell.isEnabled=!due();sell.alpha=if(due())0.45f else 1f};if(::paid.isInitialized&&entered!=null)paid.background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER);if(::cartTitle.isInitialized)cartTitle.text="CARRITO ("+(ticket.values.sum()+freeSaleItems.size)+")"}
 
@@ -1877,6 +2091,19 @@ private fun showFreeSaleDialog(){
   draw()
  }
  private fun sendReport(final:Boolean){
+  // MESAS: si se cierra el turno con mesas ocupadas, avisar. Las comandas
+  // se quedan guardadas; el cierre no las borra.
+  if(final&&!mesasAvisoConfirmado){
+   val ocupadas=mesasOcupadas()
+   if(ocupadas.isNotEmpty()){
+    AlertDialog.Builder(this).setTitle("HAY MESAS OCUPADAS")
+     .setMessage("Hay "+ocupadas.size+" mesa(s) ocupada(s): "+ocupadas.joinToString(", ") { "Mesa $it" }+".\n\nSi cierras el turno, las comandas se quedan guardadas y se pueden cobrar después.")
+     .setPositiveButton("CERRAR ASÍ"){_,_->mesasAvisoConfirmado=true;sendReport(true)}
+     .setNegativeButton("REVISAR MESAS",null).show()
+    return
+   }
+  }
+  mesasAvisoConfirmado=false
   // Al cerrar el turno se pregunta cuánto efectivo hay en caja, para
   // mandarlo en el cierre y compararlo con lo esperado.
   if(final){
@@ -2022,7 +2249,7 @@ private fun showFreeSaleDialog(){
   panel.addView(TextView(this).apply{text="Última actualización de inventario: "+Store.stockUpdatedAtText(this@MainActivity);textSize=12f;setTextColor(SENE_MUTED);setPadding(dp(5),dp(2),dp(5),dp(10))})
  AlertDialog.Builder(this).setTitle("INVENTARIO · EXISTENCIAS").setView(scroll).setPositiveButton("CERRAR",null).show()
  }
- override fun onActivityResult(r:Int,c:Int,d:Intent?){super.onActivityResult(r,c,d);if(r==TREE_REPORT_REQUEST&&c!=RESULT_OK){clearPendingClose();return};if(r==TREE_REPORT_REQUEST&&c==RESULT_OK){val tree=d?.data?:return;try{contentResolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION);getSharedPreferences("sene_ventas_local",0).edit().putString("report_tree_uri",tree.toString()).apply();WorkerProfiles.all(this).forEach{WorkerArchive.ensureProfileFolders(this,it.id,it.name)};if(pendingFinalReport)sendReport(true) else completeReport(false,tree)}catch(e:Exception){msg("No se pudo guardar el acceso a la carpeta: "+(e.message?:"error"))};return};if(r==SAVE_REPORT_REQUEST&&c==RESULT_OK){val uri=d?.data?:return;try{val file=ReportFile.update(this);contentResolver.openOutputStream(uri)?.use{out->file.inputStream().use{it.copyTo(out)}};msg("Reporte TXT guardado en la ubicación que elegiste")}catch(e:Exception){msg("No se pudo guardar el TXT: "+(e.message?:"error"))};return};if(r==SCAN_REQUEST){if(c!=RESULT_OK){clearScanState();return};val codes=d?.getStringArrayListExtra(SCAN_CODES);if(codes.isNullOrEmpty()){clearScanState();return};val scanned=codes.last();when{scanningLocateProduct->{scanningLocateProduct=false;handleLocateProductScan(scanned)};scanningTicketCorrection->{scanningTicketCorrection=false;handleTicketCorrectionScan(scanned)};correctionStage>0->handleCorrectionProductScan(scanned);else->reviewScannedCodes(codes)};return};val x=IntentIntegrator.parseActivityResult(r,c,d);if(x!=null){if(x.contents!=null)addCode(x.contents) else clearScanState()}}
+ override fun onActivityResult(r:Int,c:Int,d:Intent?){super.onActivityResult(r,c,d);if(r==TREE_REPORT_REQUEST&&c!=RESULT_OK){clearPendingClose();return};if(r==TREE_REPORT_REQUEST&&c==RESULT_OK){val tree=d?.data?:return;try{contentResolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION);getSharedPreferences("sene_ventas_local",0).edit().putString("report_tree_uri",tree.toString()).apply();WorkerProfiles.all(this).forEach{WorkerArchive.ensureProfileFolders(this,it.id,it.name)};if(pendingFinalReport)sendReport(true) else completeReport(false,tree)}catch(e:Exception){msg("No se pudo guardar el acceso a la carpeta: "+(e.message?:"error"))};return};if(r==SAVE_REPORT_REQUEST&&c==RESULT_OK){val uri=d?.data?:return;try{val file=ReportFile.update(this);contentResolver.openOutputStream(uri)?.use{out->file.inputStream().use{it.copyTo(out)}};msg("Reporte TXT guardado en la ubicación que elegiste")}catch(e:Exception){msg("No se pudo guardar el TXT: "+(e.message?:"error"))};return};if(r==SCAN_REQUEST){if(c!=RESULT_OK){clearScanState();return};val codes=d?.getStringArrayListExtra(SCAN_CODES);if(codes.isNullOrEmpty()){clearScanState();return};val scanned=codes.last();when{scanningLocateProduct->{scanningLocateProduct=false;handleLocateProductScan(scanned)};scanningTicketCorrection->{scanningTicketCorrection=false;handleTicketCorrectionScan(scanned)};correctionStage>0->handleCorrectionProductScan(scanned);else->reviewScannedCodes(codes)};return};val x=IntentIntegrator.parseActivityResult(r,c,d);if(x!=null){if(x.contents!=null){if(mesaAbierta!=0)addCodeMesa(x.contents) else addCode(x.contents)} else clearScanState()}}
 }
 
 class AgregarInventarioActivity:Activity(){
