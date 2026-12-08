@@ -768,7 +768,10 @@ class MainActivity:FragmentActivity(){
   }
   salesClockHandler.postDelayed(this,1000L)
  }}
- private val ticket=linkedMapOf<String,Int>();private var scanningTicketCorrection=false;private var scanningLocateProduct=false;private var correctionStage=0;private var correctionTicketId="";private var correctionAction="";private var correctionOriginalCode="";private lateinit var code:EditText;private lateinit var paid:EditText;private lateinit var ticketView:LinearLayout;private lateinit var totalView:TextView;private lateinit var sell:Button;private var searchQuery="";private var selectedCategory="Todos";private lateinit var gridContainer:LinearLayout;private lateinit var cartTitle:TextView;private lateinit var chipsRow:LinearLayout;private val h=Handler(Looper.getMainLooper())
+ private val ticket=linkedMapOf<String,Int>();// VENTA LIBRE: renglones sin código de barras. Cada uno es su propio
+// renglón del ticket (cantidad 1) con nombre y precio en centavos.
+// No descuentan inventario porque no son productos guardados.
+private data class FreeSaleItem(val id:String,val name:String,val priceCents:Long);private val freeSaleItems=ArrayList<FreeSaleItem>();private var freeSaleCounter=0;private var scanningTicketCorrection=false;private var scanningLocateProduct=false;private var correctionStage=0;private var correctionTicketId="";private var correctionAction="";private var correctionOriginalCode="";private lateinit var code:EditText;private lateinit var paid:EditText;private lateinit var ticketView:LinearLayout;private lateinit var totalView:TextView;private lateinit var sell:Button;private var searchQuery="";private var selectedCategory="Todos";private lateinit var gridContainer:LinearLayout;private lateinit var cartTitle:TextView;private lateinit var chipsRow:LinearLayout;private val h=Handler(Looper.getMainLooper())
  private var reportDialog:AlertDialog?=null
  private lateinit var countdownView:TextView
  private lateinit var lastSyncView:TextView
@@ -1664,7 +1667,10 @@ class MainActivity:FragmentActivity(){
   val count=countedTickets.size
   v.addView(txt("HOY  ·  $count ventas     "+Store.moneyCents(sumCents),14f).apply{gravity=Gravity.CENTER})
   val linkButton=button("VINCULAR SENE VENTAS",false){startActivity(Intent(this,ActivationActivity::class.java))};v.addView(linkButton);hideLinkButtonWhenActive(this,linkButton)
-  v.addView(button("ESCANEAR PRODUCTO"){openScanner()})
+  val scanRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+scanRow.addView(button("ESCANEAR PRODUCTO"){openScanner()},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(8);topMargin=dp(7);bottomMargin=dp(7)})
+scanRow.addView(button("VENTA LIBRE",false){showFreeSaleDialog()},LinearLayout.LayoutParams(0,-2,1f).apply{topMargin=dp(7);bottomMargin=dp(7)})
+v.addView(scanRow)
   code=input("Código de barras");v.addView(code)
   v.addView(button("AGREGAR AL TICKET",false){addCode(code.text.toString());code.setText("")})
   v.addView(TextView(this).apply{text="PRODUCTOS";textSize=20f;typeface=Typeface.create("sans-serif",Typeface.BOLD);setTextColor(SENE_TEXT);setPadding(dp(4),dp(14),dp(4),dp(6))})
@@ -1745,7 +1751,32 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
   }
   offerSupplierInventory(c,null)
  }
- private fun refresh(){if(!::ticketView.isInitialized)return;val p=Store.products(this);ticketView.removeAllViews();val ticketPairs=ArrayList<Pair<Double,Int>>();if(ticket.isEmpty())ticketView.addView(TextView(this).apply{text="Ticket vacío";textSize=16f;setTextColor(SENE_MUTED);setPadding(dp(8),dp(8),dp(8),dp(8))});for((c,q) in ticket.toMap()){var product:JSONObject?=null;for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==c){product=x;break}};val x=product?:continue;ticketPairs.add(x.optDouble("price") to q);val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(4),dp(6),dp(4),dp(6))};val name=TextView(this).apply{text=x.optString("name")+"\n"+Store.money(x.optDouble("price"))+" c/u";textSize=13f;setTextColor(SENE_TEXT)};row.addView(name,LinearLayout.LayoutParams(0,-2,1f));val minus=Button(this).apply{text="−";textSize=18f;minWidth=dp(42);setOnClickListener{val n=(ticket[c]?:0)-1;if(n<=0)ticket.remove(c)else ticket[c]=n;refresh();refreshGrid()}};row.addView(minus);row.addView(TextView(this).apply{text=q.toString();textSize=16f;gravity=Gravity.CENTER;setTextColor(SENE_TEXT);setPadding(dp(8),0,dp(8),0)});val plus=Button(this).apply{text="+";textSize=18f;minWidth=dp(42);setOnClickListener{val current=ticket[c]?:0;val stock=x.optInt("stock");if(current>=stock)msg("No puedes agregar más unidades. Stock disponible: $stock")else{ticket[c]=current+1;refresh();refreshGrid()}}};row.addView(plus);ticketView.addView(row);ticketView.addView(View(this).apply{setBackgroundColor(SENE_BORDER)},LinearLayout.LayoutParams(-1,dp(1)))};val totalCents=ticketTotalCents(ticketPairs);val entered=parseAmount(paid.text.toString());val enteredCents=entered?.let{Store.moneyToCents(it)};val diffCents=(enteredCents?:0L)-totalCents;totalView.text="TOTAL: "+Store.moneyCents(totalCents)+"\n"+if(diffCents>=0)"Cambio a dar: "+Store.moneyCents(diffCents) else "Falta: "+Store.moneyCents(-diffCents);if(::sell.isInitialized){val ready=enteredCents!=null&&enteredCents>=totalCents&&totalCents>0L&&!due();sell.text="COBRAR";sell.background=if(ready)rounded(GREEN_MAIN,14)else rounded(0xFF9E9E9E.toInt(),14);sell.setTextColor(0xFFFFFFFF.toInt());sell.isEnabled=!due();sell.alpha=if(due())0.45f else 1f};if(::paid.isInitialized&&entered!=null)paid.background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER);if(::cartTitle.isInitialized)cartTitle.text="CARRITO ("+ticket.values.sum()+")"}
+// VENTA LIBRE: pide nombre y precio de un producto sin código y lo
+// agrega al mismo ticket que los productos escaneados. El precio usa
+// parseAmount, como el resto de la app: punto o coma como separador
+// (100, 100.50 y 100.05 válidos; "100,500" se rechaza). No descuenta
+// inventario: solo suma al total de la venta y a la caja.
+private fun showFreeSaleDialog(){
+ val nameField=input("Nombre del producto")
+ val priceField=input("Precio $",true)
+ val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
+ layout.addView(nameField);layout.addView(priceField)
+ val dialog=AlertDialog.Builder(this).setTitle("VENTA LIBRE").setMessage("Producto sin código de barras. Escribe el nombre y el precio; se agrega al mismo ticket.").setView(layout)
+  .setPositiveButton("AGREGAR",null).setNegativeButton("CANCELAR",null).create()
+ dialog.setOnShowListener{
+  dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+   val name=nameField.text.toString().trim()
+   if(name.isBlank()){nameField.error="Escribe el nombre del producto";return@setOnClickListener}
+   val price=parseAmount(priceField.text.toString())
+   if(price==null||price<=0){priceField.error="Escribe un precio válido";return@setOnClickListener}
+   freeSaleCounter++
+   freeSaleItems.add(FreeSaleItem("LIBRE-"+freeSaleCounter,name,Store.moneyToCents(price)))
+   dialog.dismiss();refresh();msg("Venta libre agregada al ticket: "+name)
+  }
+ }
+ dialog.show()
+}
+ private fun refresh(){if(!::ticketView.isInitialized)return;val p=Store.products(this);ticketView.removeAllViews();val ticketPairs=ArrayList<Pair<Double,Int>>();if(ticket.isEmpty()&&freeSaleItems.isEmpty())ticketView.addView(TextView(this).apply{text="Ticket vacío";textSize=16f;setTextColor(SENE_MUTED);setPadding(dp(8),dp(8),dp(8),dp(8))});for((c,q) in ticket.toMap()){var product:JSONObject?=null;for(i in 0 until p.length()){val x=p.optJSONObject(i)?:continue;if(x.optString("code")==c){product=x;break}};val x=product?:continue;ticketPairs.add(x.optDouble("price") to q);val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(4),dp(6),dp(4),dp(6))};val name=TextView(this).apply{text=x.optString("name")+"\n"+Store.money(x.optDouble("price"))+" c/u";textSize=13f;setTextColor(SENE_TEXT)};row.addView(name,LinearLayout.LayoutParams(0,-2,1f));val minus=Button(this).apply{text="−";textSize=18f;minWidth=dp(42);setOnClickListener{val n=(ticket[c]?:0)-1;if(n<=0)ticket.remove(c)else ticket[c]=n;refresh();refreshGrid()}};row.addView(minus);row.addView(TextView(this).apply{text=q.toString();textSize=16f;gravity=Gravity.CENTER;setTextColor(SENE_TEXT);setPadding(dp(8),0,dp(8),0)});val plus=Button(this).apply{text="+";textSize=18f;minWidth=dp(42);setOnClickListener{val current=ticket[c]?:0;val stock=x.optInt("stock");if(current>=stock)msg("No puedes agregar más unidades. Stock disponible: $stock")else{ticket[c]=current+1;refresh();refreshGrid()}}};row.addView(plus);ticketView.addView(row);ticketView.addView(View(this).apply{setBackgroundColor(SENE_BORDER)},LinearLayout.LayoutParams(-1,dp(1)))};for(item in freeSaleItems){ticketPairs.add(item.priceCents/100.0 to 1);val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(4),dp(6),dp(4),dp(6))};val name=TextView(this).apply{text=item.name+"\n"+Store.moneyCents(item.priceCents)+" (venta libre)";textSize=13f;setTextColor(SENE_TEXT)};row.addView(name,LinearLayout.LayoutParams(0,-2,1f));val minus=Button(this).apply{text="−";textSize=18f;minWidth=dp(42);setOnClickListener{freeSaleItems.remove(item);refresh()}};row.addView(minus);row.addView(TextView(this).apply{text="1";textSize=16f;gravity=Gravity.CENTER;setTextColor(SENE_TEXT);setPadding(dp(8),0,dp(8),0)});ticketView.addView(row);ticketView.addView(View(this).apply{setBackgroundColor(SENE_BORDER)},LinearLayout.LayoutParams(-1,dp(1)))};val totalCents=ticketTotalCents(ticketPairs);val entered=parseAmount(paid.text.toString());val enteredCents=entered?.let{Store.moneyToCents(it)};val diffCents=(enteredCents?:0L)-totalCents;totalView.text="TOTAL: "+Store.moneyCents(totalCents)+"\n"+if(diffCents>=0)"Cambio a dar: "+Store.moneyCents(diffCents) else "Falta: "+Store.moneyCents(-diffCents);if(::sell.isInitialized){val ready=enteredCents!=null&&enteredCents>=totalCents&&totalCents>0L&&!due();sell.text="COBRAR";sell.background=if(ready)rounded(GREEN_MAIN,14)else rounded(0xFF9E9E9E.toInt(),14);sell.setTextColor(0xFFFFFFFF.toInt());sell.isEnabled=!due();sell.alpha=if(due())0.45f else 1f};if(::paid.isInitialized&&entered!=null)paid.background=rounded(0xFFFFFFFF.toInt(),14,SENE_BORDER);if(::cartTitle.isInitialized)cartTitle.text="CARRITO ("+(ticket.values.sum()+freeSaleItems.size)+")"}
 
  private fun refreshChips(){
   if(!::chipsRow.isInitialized)return
@@ -1796,7 +1827,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
  }
  private fun sellTicket(){
   if(due()){showReportAlert();return}
-  if(ticket.isEmpty()){msg("Ticket vacío. Escanea un producto.");return}
+  if(ticket.isEmpty()&&freeSaleItems.isEmpty()){msg("Ticket vacío. Escanea un producto o agrega una venta libre.");return}
   val products=Store.products(this);val list=mutableListOf<Pair<JSONObject,Int>>()
   for((productCode,quantity) in ticket){
    var found:JSONObject?=null
@@ -1806,7 +1837,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
    list.add(found to quantity)
   }
   // F-11: el total se suma en centavos enteros (ver ticketTotalCents).
-  val total=ticketTotalCents(list.map{it.first.optDouble("price") to it.second})/100.0
+  val total=(ticketTotalCents(list.map{it.first.optDouble("price") to it.second})+freeSaleItems.sumOf{it.priceCents})/100.0
   val payment=parseAmount(paid.text.toString())?:0.0
   if(payment<total){msg("Falta dinero");return}
   val change=payment-total;val availableCash=Store.cashBalance(this)
@@ -1820,15 +1851,27 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
     .put("price",item.optDouble("price")).put("subtotal",Store.moneyToCents(item.optDouble("price")*quantity)/100.0)
     .put("worker",shift.optString("worker")).put("employeeId",shift.optString("employeeId")).put("type","SALE"))
   }
+  // VENTA LIBRE: se guarda como renglón de la misma venta, con su nombre
+  // y precio, marcado como sin código (code vacío + freeSale). No toca el
+  // inventario: no es un producto guardado.
+  for(item in freeSaleItems){
+   saleItems.add(JSONObject().put("ts",saleTs).put("time",saleTime).put("ticketId",ticketId)
+    .put("code","").put("name",item.name).put("qty",1)
+    .put("price",item.priceCents/100.0).put("subtotal",item.priceCents/100.0)
+    .put("worker",shift.optString("worker")).put("employeeId",shift.optString("employeeId")).put("type","SALE")
+    .put("freeSale",true))
+  }
   // M10: primero las ventas y luego el stock, con verificación del stock guardado.
   Store.addSales(this,saleItems)
   Store.saveProducts(this,products)
   val reloadedProducts=Store.products(this);var stockOk=true
   for((soldItem,soldQty) in list){var found=false;for(i in 0 until reloadedProducts.length()){val pr=reloadedProducts.optJSONObject(i)?:continue;if(pr.optString("code")==soldItem.optString("code")){found=true;if(pr.optInt("stock")!=soldItem.optInt("stock"))stockOk=false;break}};if(!found)stockOk=false}
   if(!stockOk)Store.saveProducts(this,products)
+  // VENTA LIBRE: no viaja en P (no tiene código ni mueve inventario),
+  // pero su monto ya va en TOT, que es el total de la venta.
   SeneSync.emitSale(this,ticketId,list.map{it.first.optString("code") to it.second},total,shift.optString("employeeId"),shift.optString("shiftId"),saleTs)
-  val units=list.sumOf{it.second}
-  ticket.clear();paid.setText("")
+  val units=list.sumOf{it.second}+freeSaleItems.size
+  ticket.clear();freeSaleItems.clear();paid.setText("")
   showTicketBarcode(ticketId,total,saleItems)
   msg("Venta guardada: "+units+" piezas | Total "+Store.money(total)+" | Cambio "+Store.money(change))
   draw()
@@ -1936,7 +1979,7 @@ private fun reviewScannedCodes(codes:ArrayList<String>){
   val shift=Store.shift(this)
   if(final){
    // La salida de asistencia (AS) ya se registró en completeReport, antes de construir el paquete.
-   SeneNotifications.cancelShiftEnd(this);pendingCountedCash=null;closingInProgress=false;Store.saveShift(this,null);ticket.clear();startActivity(Intent(this,InicioTurnoActivity::class.java));finish()
+   SeneNotifications.cancelShiftEnd(this);pendingCountedCash=null;closingInProgress=false;Store.saveShift(this,null);ticket.clear();freeSaleItems.clear();startActivity(Intent(this,InicioTurnoActivity::class.java));finish()
   } else if(shift!=null){
    shift.put("lastReport",System.currentTimeMillis()).put("reportCount",shift.optInt("reportCount",0)+1);Store.saveShift(this,shift);reportDialog?.dismiss();sell.isEnabled=true;sell.alpha=1f;updateReportCountdown();msg(if(packageSent)"Reporte guardado. Se envía solo al servidor." else "Reporte guardado en el teléfono. No había nada que enviar.")
   }
