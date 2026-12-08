@@ -783,7 +783,8 @@ private lateinit var mesaTotalView:TextView
 private lateinit var mesaPaid:EditText
 private lateinit var mesaSell:Button
 private lateinit var mesaCode:EditText
-private lateinit var mesaCartTitle:TextViewprivate var scanningTicketCorrection=false;private var scanningLocateProduct=false;private var correctionStage=0;private var correctionTicketId="";private var correctionAction="";private var correctionOriginalCode="";private lateinit var code:EditText;private lateinit var paid:EditText;private lateinit var ticketView:LinearLayout;private lateinit var totalView:TextView;private lateinit var sell:Button;private var searchQuery="";private var selectedCategory="Todos";private lateinit var gridContainer:LinearLayout;private lateinit var cartTitle:TextView;private lateinit var chipsRow:LinearLayout;private val h=Handler(Looper.getMainLooper())
+private lateinit var mesaCartTitle:TextView
+private var scanningTicketCorrection=false;private var scanningLocateProduct=false;private var correctionStage=0;private var correctionTicketId="";private var correctionAction="";private var correctionOriginalCode="";private lateinit var code:EditText;private lateinit var paid:EditText;private lateinit var ticketView:LinearLayout;private lateinit var totalView:TextView;private lateinit var sell:Button;private var searchQuery="";private var selectedCategory="Todos";private lateinit var gridContainer:LinearLayout;private lateinit var cartTitle:TextView;private lateinit var chipsRow:LinearLayout;private val h=Handler(Looper.getMainLooper())
  private var reportDialog:AlertDialog?=null
  private lateinit var countdownView:TextView
  private lateinit var lastSyncView:TextView
